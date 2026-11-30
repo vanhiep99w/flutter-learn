@@ -4,6 +4,7 @@ const withMDX = createMDX();
 
 /** @type {import('next').NextConfig} */
 const config = {
+  agentRules: false,
   output: 'export',
   distDir: 'dist',
   trailingSlash: true,
