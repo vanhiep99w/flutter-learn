@@ -1,0 +1,11 @@
+{
+  "title": "Kiểm thử và phát hành",
+  "pages": [
+    "index",
+    "unit-widget-integration-test",
+    "accessibility-va-i18n",
+    "flavors-va-ci",
+    "release-mobile",
+    "deploy-web-va-desktop"
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "title": "Trạng thái và điều hướng",
+  "pages": [
+    "index",
+    "stateful-widget-va-lifecycle",
+    "state-chia-se",
+    "chon-state-management",
+    "navigator-va-go-router"
+  ]
+}
