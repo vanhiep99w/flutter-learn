@@ -1,6 +1,6 @@
 # Học Flutter SDK và Dart
 
-Tài liệu tiếng Việt, không phải tài liệu chính thức. Nội dung chuẩn nằm trong `content/docs/`: một trang lộ trình, 9 nhóm và 39 bài khung. Mỗi `meta.json` đặt thứ tự các mục trong sidebar. Bắt đầu ở [Flutter SDK và Dart là gì?](content/docs/nen-tang/flutter-va-dart.mdx).
+Tài liệu tiếng Việt, không phải tài liệu chính thức. Nội dung chuẩn nằm trong `content/docs/`: một trang lộ trình, 8 nhóm và 38 bài khung. Mỗi `meta.json` đặt thứ tự các mục trong sidebar. Bắt đầu ở [Flutter SDK và Dart là gì?](content/docs/nen-tang/flutter-va-dart.mdx).
 
 ## Chạy tại máy
 

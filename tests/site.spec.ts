@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
 
 const firstLesson = '/docs/nen-tang/flutter-va-dart/';
+const setupLesson = '/docs/nen-tang/cai-dat-va-chay-ung-dung/';
+const setupTitle = 'Cài Flutter SDK và chạy ứng dụng đầu tiên';
 
 test('root redirects to the first lesson and the roadmap links to all groups', async ({ page }) => {
   await page.goto('/');
@@ -15,23 +17,52 @@ test('root redirects to the first lesson and the roadmap links to all groups', a
   expect(await page.evaluate(() => document.getElementById(decodeURIComponent(location.hash.slice(1)))?.textContent))
     .toContain('Lộ trình học');
   const groups = article.locator('a[href^="/docs/"]');
-  await expect(groups).toHaveCount(10); // Nine groups and the first lesson link.
+  await expect(groups).toHaveCount(9); // Eight groups and the first lesson link.
+  await expect(page.getByRole('button', { name: 'Bắt đầu', exact: true })).toHaveCount(0);
   await article.getByRole('link', { name: 'Ngôn ngữ Dart', exact: true }).click();
   await article.getByRole('link', { name: 'Kiểu dữ liệu và null safety', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Kiểu dữ liệu và null safety' })).toBeVisible();
 });
 
-test('static search finds a placeholder and navigates to it', async ({ page }) => {
+test('foundations links to the merged setup guide and project structure', async ({ page }) => {
+  await page.goto('/docs/nen-tang/');
+  const article = page.locator('#nd-page .prose');
+  await expect(article.getByRole('link', { name: 'Cấu trúc dự án và pubspec.yaml' }))
+    .toHaveAttribute('href', '/docs/nen-tang/cau-truc-du-an/');
+  await article.getByRole('link', { name: setupTitle, exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`${setupLesson}$`));
+  await article.getByRole('listitem').getByRole('link', { name: 'Chạy ứng dụng đầu tiên', exact: true }).click();
+  await expect.poll(() => decodeURIComponent(new URL(page.url()).hash)).toBe('#chạy-ứng-dụng-đầu-tiên');
+  await expect(article.locator('[id="chạy-ứng-dụng-đầu-tiên"]')).toBeVisible();
+});
+
+test('Cloudflare preview redirects old getting started URLs', async ({ request }) => {
+  test.skip(process.env.TEST_DEV === '1', 'Next dev does not use Cloudflare Pages redirects');
+  for (const [from, to] of [
+    ['/docs/bat-dau/', '/docs/nen-tang/'],
+    ['/docs/bat-dau/cai-dat-sdk/', setupLesson],
+    ['/docs/bat-dau/ung-dung-dau-tien/', setupLesson],
+    ['/docs/bat-dau/cau-truc-du-an/', '/docs/nen-tang/cau-truc-du-an/'],
+  ]) {
+    const response = await request.get(from, { maxRedirects: 0 });
+    expect(response.status(), from).toBe(301);
+    expect(new URL(response.headers().location, response.url()).pathname).toBe(to);
+  }
+});
+
+test('static search finds the merged setup guide and navigates to it', async ({ page }) => {
   await page.goto('/docs/');
   const index = page.waitForResponse((response) => response.url().endsWith('/api/search.json') && response.ok());
   await page.locator('[data-search-full]').first().click();
   const dialog = page.getByRole('dialog');
   await dialog.getByPlaceholder('Search').fill('flutter doctor');
-  expect((await index).headers()['content-type']).toContain('application/json');
-  const result = dialog.getByText('Cài Flutter SDK và chạy flutter doctor', { exact: true }).first();
+  const searchResponse = await index;
+  expect(searchResponse.headers()['content-type']).toContain('application/json');
+  expect(await searchResponse.text()).not.toContain('/docs/bat-dau');
+  const result = dialog.getByText(setupTitle, { exact: true }).first();
   await expect(result).toBeVisible();
   await result.click();
-  await expect(page.getByRole('heading', { name: 'Cài Flutter SDK và chạy flutter doctor' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: setupTitle, exact: true })).toBeVisible();
 });
 
 test('wide article grows into the collapsed sidebar track', async ({ page }, testInfo) => {
