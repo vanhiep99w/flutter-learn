@@ -3,10 +3,10 @@ title: "State chia sẻ"
 description: "Phân biệt state cục bộ và state ứng dụng, từ InheritedWidget đến ChangeNotifier."
 ---
 
-Bạn đang dựng một màn hình quản lý công việc có hai widget đứng cạnh nhau: `FilterBar` cho phép chọn trạng thái lọc, còn `TaskList` hiển thị các công việc khớp bộ lọc đó. Nếu đặt biến `_filter` bên trong `FilterBar`, `TaskList` sẽ không có cách nào đọc được vì cả hai là widget anh em. Bài này hướng dẫn bạn chia sẻ state giữa hai widget đó một cách gọn gàng bằng các công cụ sẵn có trong Flutter SDK — từ **lift state up** với `setState`, sang `ValueNotifier` và `ChangeNotifier`, tới `InheritedNotifier` và quy tắc sở hữu `dispose()`.
+`FilterBar` cho chọn bộ lọc, còn `TaskList` hiển thị kết quả. Nếu `_filter` nằm trong `FilterBar`, widget anh em `TaskList` không đọc được nó. Đưa `_filter` lên widget cha để cả hai dùng chung giá trị.
 
 <Callout type="info" title="Phạm vi bài viết">
-  Bài này giả định bạn đã quen `StatefulWidget`, `setState()` và vòng đời cơ bản ở bài [StatefulWidget và vòng đời](/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/). Toàn bộ ví dụ chỉ dùng API sẵn có trong Flutter SDK, chưa đi vào so sánh Provider, Riverpod hay Bloc — phần đó nằm ở bài kế tiếp.
+  Xem [StatefulWidget và vòng đời](/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/) để ôn `setState()` và `dispose()`. Ví dụ bên dưới chỉ cần Flutter SDK.
 </Callout>
 
 ## Mục lục
@@ -101,7 +101,7 @@ page -> taskList: Data visibleTasks
 
 ### Cài đặt hai widget anh em bằng setState
 
-Đoạn mã dưới đây cài đặt trọn vẹn `TaskBoardPage`, `FilterBar` và `TaskList` theo đúng nguyên tắc một nguồn sự thật. Chú ý cách `TaskItem` được thiết kế bất biến (`@immutable` + `copyWith`) và cách `_visibleTasks`, `_activeCount` chỉ là getter.
+`TaskBoardPage` sở hữu danh sách và bộ lọc; `FilterBar` phát sự kiện và `TaskList` nhận kết quả. `TaskItem` bất biến và cập nhật qua `copyWith`; `_visibleTasks` và `_activeCount` được tính từ state hiện tại.
 
 ```dart
 import 'package:flutter/material.dart';

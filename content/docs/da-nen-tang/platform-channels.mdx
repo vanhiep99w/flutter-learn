@@ -5,10 +5,10 @@ description: "Trao đổi dữ liệu với mã native qua method channel hoặc
 
 Ứng dụng Flutter của bạn cần đọc một chỉ số hệ thống hoặc gọi một SDK nội bộ chỉ có bản Android (Kotlin), nhưng trên [pub.dev](https://pub.dev) không có plugin phù hợp. Bạn không muốn kéo nguyên một thư viện nặng chỉ để gọi một hàm native nhỏ, cũng không thể gọi thẳng API Android từ mã Dart vì Dart chạy trong runtime tách biệt với hệ điều hành.
 
-Câu trả lời của Flutter cho ranh giới này là **platform channels** — cơ chế truyền thông điệp bất đồng bộ giữa mã Dart (phía client) và mã native của hệ điều hành (phía host). Bài này đi thẳng vào một ví dụ hoàn chỉnh chỉ trên **Android (Kotlin)** với cùng một hợp đồng kênh/tên hàm/kiểu dữ liệu ở cả hai phía, cách phân biệt `MissingPluginException` với `PlatformException`, quy tắc thread và vòng đời (lifecycle) để không làm đơ UI hay rò rỉ bộ nhớ, và tiêu chí chọn giữa `MethodChannel`, `EventChannel` và **Pigeon**.
+**Platform channels** truyền thông điệp bất đồng bộ giữa Dart (client) và mã native (host). Trên Android, Dart gọi một phương thức Kotlin qua `MethodChannel`; hai phía phải khớp tên kênh, tên phương thức và kiểu dữ liệu.
 
 <Callout type="info" title="Phạm vi và mức độ kiểm chứng">
-  Bài này tập trung vào cách tự viết và vận hành cầu nối native; nếu bạn đang cân nhắc chọn gói có sẵn trên pub.dev hay kiến trúc federated plugin, hãy xem trước [Packages và plugins](/docs/da-nen-tang/packages-va-plugins/). Phần mã Dart và bộ unit test dùng `TestDefaultBinaryMessengerBinding` trong bài đã được chạy kiểm chứng trực tiếp bằng **Flutter 3.50.1** (Dart **3.14.0**) trong dự án tách biệt; phần mã Kotlin trong `MainActivity.kt` được đối chiếu với mẫu dự án Android của Flutter 3.50.1 và tài liệu/Javadoc chính thức của Flutter (chưa chạy trên thiết bị hay Android Emulator trong môi trường kiểm tra).
+  Kiểm tra [Packages và plugins](/docs/da-nen-tang/packages-va-plugins/) trước khi tự viết cầu nối native. Mã Dart và unit test dùng `TestDefaultBinaryMessengerBinding` đã chạy trên Flutter 3.50.1 / Dart 3.14.0. Mã Kotlin đã đối chiếu với dự án mẫu và tài liệu Flutter; chưa chạy trên thiết bị hoặc Android Emulator.
 </Callout>
 
 ## Mục lục

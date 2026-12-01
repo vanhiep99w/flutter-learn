@@ -4,7 +4,7 @@ description: "Quản lý input, controller, focus và phản hồi lỗi nhập 
 ---
 
 <Callout type="info">
-  Bài này hướng dẫn bạn tự xây một form **Thêm nhiệm vụ** hoàn chỉnh chỉ bằng Flutter SDK, không cài thêm package ngoài: gắn `GlobalKey<FormState>`, viết `validator` đồng bộ, biết lúc nào nên dùng `TextEditingController` kèm `dispose()`, chặn submit lặp, phân tách lỗi đồng bộ với lỗi từ server và kiểm tra `mounted` sau `await`. Cuối bài có 5 kịch bản thao tác thật và bộ widget test để bạn tự kiểm chứng trên máy.
+  Form **Thêm nhiệm vụ** chỉ dùng Flutter SDK. Bạn sẽ kiểm tra các trường bằng `Form`, chặn lần bấm **Lưu** thứ hai trong khi chờ phản hồi và hiển thị lỗi server ngay tại trường cần sửa.
 </Callout>
 
 ## Mục lục
@@ -35,11 +35,11 @@ Một form thêm nhiệm vụ chỉ có ba ô nhập (tiêu đề, thời lượ
 - Mạng chập chờn làm request chờ gần một giây, người dùng sốt ruột bấm nút Back quay lại màn hình trước -> vừa lúc request xong, ứng dụng ném lỗi `This widget has been unmounted` hoặc `setState() called after dispose()`.
 - Mọi ô nhập đều tạo `TextEditingController` nhưng quên `dispose()`, hoặc tạo luôn `GlobalKey<FormState>()` bên trong `build()` khiến dữ liệu đang gõ bị xóa sạch mỗi lần giao diện vẽ lại.
 
-Tin tốt là Flutter SDK đã có sẵn đủ công cụ để giải quyết trọn vẹn từng vấn đề trên mà chưa cần cài thêm thư viện form ngoài. Trong bài này, mình sẽ đi thẳng qua một màn hình thêm nhiệm vụ hoàn chỉnh, giải thích từng quyết định thiết kế để bạn áp dụng được ngay cho các form thật trong dự án.
+Giữ `GlobalKey<FormState>` ngoài `build()`. Nếu tạo key mới mỗi lần rebuild, Flutter sẽ không giữ trạng thái form cũ.
 
 ## Toàn cảnh màn hình thêm nhiệm vụ
 
-Để có thể tự kiểm tra cả trường hợp gửi lặp lẫn bấm Back giữa chừng, ví dụ của chúng ta gồm hai màn hình nhỏ và một lớp giả lập server viết thuần Dart:
+`TaskListPage` mở `AddTaskPage` để nhập nhiệm vụ. `FakeTaskRepository` mô phỏng phản hồi server để kiểm tra thao tác bấm **Lưu** hai lần hoặc quay lại giữa lúc đang gửi:
 
 - `TaskListPage`: hiển thị danh sách nhiệm vụ hiện có (khởi tạo sẵn một mục tên `"Viết tài liệu form"` để bạn thử lỗi trùng từ server), đếm số lần `createTask` thực sự được gọi, và có nút **Thêm nhiệm vụ** mở `AddTaskPage` qua `Navigator.push`.
 - `AddTaskPage`: chứa biểu mẫu ba ô nhập:
@@ -202,7 +202,7 @@ Và đừng bao giờ đặt `_isSubmitting = false` chỉ ở cuối nhánh th�
 
 ### Luồng đầy đủ của hàm submit
 
-Khung dưới đây tách từng đoạn trong `_submit()` của `AddTaskPage` theo đúng thứ tự chạy để bạn đối chiếu với sơ đồ phía trên:
+Đọc `_submit()` theo thứ tự chạy: kiểm tra dữ liệu, bắt đầu gửi, rồi xử lý kết quả hoặc lỗi tại đúng trường.
 
 ```code-walkthrough
 title: Giải phẫu hàm _submit() trong _AddTaskPageState

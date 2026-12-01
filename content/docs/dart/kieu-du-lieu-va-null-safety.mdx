@@ -5,7 +5,7 @@ description: "Tìm hiểu type inference, giá trị nullable và cách thu hẹ
 
 Khi ứng dụng Flutter nhận một payload hồ sơ người dùng từ API (thường là `Map` giải mã từ JSON), dữ liệu hiếm khi gọn gàng như trên bản thiết kế. Trường `bio` có thể là `null`, `nickname` có thể không gửi về, còn `age` đôi khi lại thành chuỗi `'26'` thay vì số nguyên `26`. Nếu bạn dùng `dynamic` hoặc thêm `!` cho qua lỗi gạch đỏ của trình soạn thảo, chương trình biên dịch trơn tru nhưng sẽ văng lỗi ngay khi gặp một hồ sơ thiếu dữ liệu.
 
-Bài này lấy đúng bài toán đọc và chuẩn hóa hồ sơ người dùng làm sợi chỉ xuyên suốt. Sau khi đọc xong, bạn sẽ biết cách chọn giữa `var`, `final` và khai báo kiểu tường minh, phân biệt `Object?` với `dynamic`, dùng flow promotion cùng các toán tử `?.`/`??` để xử lý dữ liệu thiếu, nhận diện rủi ro của `!`/`late`, và đọc hiểu mã lỗi từ `dart analyze`.
+Kiểm tra kiểu trước khi lấy dữ liệu từ hồ sơ. Flow promotion thu hẹp kiểu sau phép kiểm tra; `?.` và `??` xử lý giá trị thiếu mà không cần ép bỏ null bằng `!`.
 
 <Callout type="info" title="Phạm vi và môi trường kiểm chứng">
   Các ví dụ Dart CLI và kết quả `dart analyze` trong bài đã được chạy thực tế trên Dart SDK 3.14.0 (tương thích Dart 3.2 trở lên nhờ tính năng promote private `final` field). Bạn có thể chạy toàn bộ ví dụ bằng `dart analyze` và `dart run` mà không cần tạo project Flutter đầy đủ.

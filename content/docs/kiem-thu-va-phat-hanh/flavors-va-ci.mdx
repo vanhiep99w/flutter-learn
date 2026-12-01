@@ -5,7 +5,7 @@ description: "Tách cấu hình môi trường, chạy kiểm thử tự động
 
 Hình dung nhóm bạn sắp gửi ứng dụng quản lý nhiệm vụ **TaskBoard** cho đội QA thử nghiệm song song với bản phát hành cho người dùng thật. Chưa kịp mở rộng tính năng thì một chuỗi sự cố quen thuộc ập đến: một lập trình viên chạy bản local nhưng quên đổi URL nên xóa nhầm dữ liệu trên máy chủ thật; QA muốn cài cả bản `staging` lẫn bản `prod` trên cùng một chiếc điện thoại nhưng hệ điều hành cứ báo trùng ứng dụng và ghi đè nhau; một Pull Request lỗi lint và gãy test vẫn được merge vì không ai chạy kiểm tra tự động; rồi đến lúc chuẩn bị ký bản release trên CI thì có người hỏi có nên đẩy file `upload-keystore.jks` lên Git hoặc nhét API secret vào `--dart-define` cho gọn hay không.
 
-Bài này giải quyết trọn bốn nút thắt đó theo đúng thứ tự bạn cần quyết định trong dự án thật: chốt số lượng môi trường `dev` / `staging` / `prod`, phân biệt rõ phần việc của Android flavors, iOS schemes và `--dart-define`, thiết kế CI jobs có pin (khóa cứng) phiên bản Flutter và toolchain để chạy `analyze` / `test` / `build` ổn định, và giữ bí mật ký bản build an toàn trên runner tạm thời.
+Tách `dev`, `staging` và `prod` khi nhóm cần dữ liệu riêng hoặc cần cài nhiều bản cùng lúc. Dùng flavors và schemes để cấu hình bản native, `--dart-define` cho giá trị build không bí mật và CI để chạy `analyze`, `test`, `build` với phiên bản toolchain cố định.
 
 <Callout type="info" title="Phạm vi, giả định và mức độ kiểm chứng">
   Bài này tiếp nối ứng dụng **TaskBoard** từ bài [Unit, widget và integration test](/docs/kiem-thu-va-phat-hanh/unit-widget-integration-test/) và chuẩn bị đầu vào cho bài [Phát hành Android và iOS](/docs/kiem-thu-va-phat-hanh/release-mobile/). Phần mã Dart `AppConfig`, tệp `config/*.json`, 4 bài unit test, `dart format`, `flutter analyze`, `flutter test --dart-define-from-file` và hành vi khác nhau giữa JIT và AOT của `String.fromEnvironment` đã được chạy kiểm chứng cục bộ trên **Flutter 3.50.1** và **Dart 3.14.0** trong một dự án tạm riêng ngoài repo. Riêng cấu hình Xcode (cần macOS), quy trình GitHub Actions YAML và các bước giải mã keystore/keychain là **mẫu hướng dẫn có nêu rõ giả định** — bài viết không kết nối hay triển khai lên CI hoặc kho ứng dụng thật.
@@ -533,11 +533,11 @@ Dưới đây là 5 lớp phiên bản bạn nên khóa cứng trong kho mã ngu
 2. **Lockfile phụ thuộc (`pubspec.lock`)**: Với **ứng dụng** Flutter (khác với thư viện đăng pub.dev), hãy commit `pubspec.lock` vào Git và chạy `flutter pub get --enforce-lockfile` trên CI. Cờ `--enforce-lockfile` (đã kiểm chứng trên Flutter 3.50.1) sẽ làm job thất bại ngay nếu ai đó sửa `pubspec.yaml` mà quên cập nhật `pubspec.lock`, đảm bảo CI không tự ý kéo bản vá phụ thuộc ngoài dự kiến.
 3. **Java / Gradle (Android)**: Khóa đúng phiên bản JDK khớp với `sourceCompatibility` và `jvmTarget` trong `android/app/build.gradle.kts` (template hiện đại dùng **Java 17**), và commit `android/gradle/wrapper/gradle-wrapper.properties` để Gradle Wrapper tự tải đúng bản Gradle đã kiểm chứng.
 4. **Runner macOS, Xcode & CocoaPods (iOS)**: Chỉ định hình ảnh runner cụ thể (ví dụ `macos-15` thay vì `macos-latest`), chọn đúng bản Xcode bằng `sudo xcode-select -s /Applications/Xcode_<version>.app` nếu runner cài sẵn nhiều bản, và commit `ios/Podfile.lock` cùng `Gemfile.lock` (nếu dùng Fastlane/Bundler) như hướng dẫn ở [Continuous delivery with Flutter](https://docs.flutter.dev/deployment/cd).
-5. **Phiên bản GitHub Actions**: Trong workflow mẫu bên dưới mình ghi rõ tag major kèm chú thích, nhưng với repo sản xuất bạn nên pin action bên thứ ba bằng **full commit SHA** (ví dụ `uses: subosito/flutter-action@<40-char-sha> # v2.x.y`) để tránh rủi ro một tag cũ bị ghi đè.
+5. **Phiên bản GitHub Actions:** Ví dụ dùng tag major. Với repo sản xuất, pin action bên thứ ba bằng commit SHA đầy đủ (ví dụ `uses: subosito/flutter-action@<40-char-sha> # v2.x.y`) vì tag có thể bị trỏ sang commit khác.
 
 ### Mẫu workflow GitHub Actions cho analyze, test và build
 
-Workflow dưới đây là **mẫu hướng dẫn cho bài PR gate và build không ký** của **TaskBoard**, giúp bạn thấy toàn bộ cấu trúc từ pin toolchain đến cổng chất lượng.
+Workflow kiểm tra pull request của TaskBoard và tạo bản build không ký. Các bước ký và phát hành chạy ở job riêng.
 
 *Giả định của mẫu*: dự án dùng GitHub Actions, Flutter `3.50.1`, Java `17`, tệp cấu hình không nhạy cảm `config/staging.json` nằm trong repo, và bạn tự thay các tag action bằng commit SHA đã rà soát trong repo thật của mình.
 

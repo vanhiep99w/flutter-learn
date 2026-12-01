@@ -4,7 +4,7 @@ description: "Dùng tham số có tên, hàm bậc cao, List, Set và Map."
 ---
 
 <Callout type="info">
-  Bài này tiếp nối [Kiểu dữ liệu và null safety](/docs/dart/kieu-du-lieu-va-null-safety/) và dùng Dart SDK CLI (đã chạy kiểm chứng trên Dart `3.14.0`). Phần thiết kế lớp và generics sẽ đi sâu ở bài sau; ở đây mình chỉ dùng một lớp `Task` tối giản làm dữ liệu mẫu.
+  Ôn lại [Kiểu dữ liệu và null safety](/docs/dart/kieu-du-lieu-va-null-safety/) nếu cần. Ví dụ dùng Dart CLI, đã chạy trên Dart 3.14.0.
 </Callout>
 
 ## Mục lục
@@ -37,7 +37,7 @@ Khi viết một màn hình danh sách công việc trong Flutter hay một scri
 
 Nếu thiết kế hàm không khéo, lời gọi sẽ nhanh chóng biến thành `filterTasks(tasks, true, false, 3)` — nhìn vào không ai biết `true` và `false` là cờ gì. Nếu xử lý collection không cẩn thận, một lệnh `sort()` tưởng vô hại lại âm thầm xáo trộn luôn danh sách gốc ở màn hình trước.
 
-Để nối mọi mảnh ghép của bài này lại với nhau, mình dùng chung một mô hình `Task` tối giản gồm mã, tiêu đề, mức ưu tiên (`1` đến `3`), số giờ ước tính, tập `tags` và trạng thái hoàn thành:
+Mỗi `Task` có mã, tiêu đề, mức ưu tiên (`1` đến `3`), số giờ ước tính, tập `tags` và trạng thái hoàn thành:
 
 ```dart
 class Task {
@@ -59,7 +59,7 @@ class Task {
 }
 ```
 
-Ngay trong constructor của `Task`, bạn đã thấy một đặc trưng rất "Dart" (và xuất hiện dày đặc trong mọi widget Flutter): danh sách tham số nằm trong cặp `{ ... }` kèm từ khóa `required`. Mình sẽ bắt đầu từ chính cơ chế tham số này.
+Constructor của `Task` đặt tham số có tên trong `{ ... }`. Từ khóa `required` buộc nơi gọi phải truyền tham số đó.
 
 ## Tham số hàm: positional, named và required
 
@@ -448,7 +448,7 @@ Khi nào thì **nên** mutate tại chỗ? Khi collection đó là biến cục 
 
 ## Chạy ví dụ hoàn chỉnh bằng Dart CLI
 
-Dưới đây là tệp `task_summary.dart` gom toàn bộ kỹ thuật trong bài: tham số positional/named/`required`, callback `typedef`, `List`/`Set`/`Map`, `fold`, collection-if/for/spread, lazy `Iterable` và sắp xếp không làm biến đổi `backlog` gốc. Bạn có thể lưu thành một tệp độc lập và chạy ngay bằng Dart CLI, chưa cần tạo cả project Flutter.
+Lưu đoạn mã vào `task_summary.dart` rồi chạy bằng Dart CLI, không cần tạo dự án Flutter. Chương trình lọc và tổng hợp nhiệm vụ mà không đổi thứ tự của `backlog` gốc.
 
 ```dart title="task_summary.dart"
 typedef TaskPredicate = bool Function(Task task);

@@ -5,10 +5,10 @@ description: "Dùng Inspector, logging và debugger để thu hẹp phạm vi l�
 
 Một buổi chiều chuẩn bị gửi bản thử nghiệm cho nhóm, màn hình danh sách nhiệm vụ **TaskBoard** bỗng phát sinh liền bốn rắc rối: dòng tiêu đề dài bị tràn ngang kèm sọc vàng-đen trên máy màn hình nhỏ; bấm lọc từ khóa nhưng danh sách trả về khác kỳ vọng; cuộn nhanh qua 1.500 mục thì khung hình khựng cục; và nếu mở rồi đóng trang chi tiết nhiều lần, ứng dụng nặng dần theo thời gian. Phản xạ quen thuộc là rải hàng chục dòng `print()`, đoán mò rồi sửa đại một widget — cách làm này vừa tốn thời gian vừa dễ sửa nhầm chỗ.
 
-**Flutter DevTools** (còn gọi là Dart DevTools — cả hai tên chỉ cùng một bộ công cụ) giúp bạn nhìn trực tiếp cây widget, log có cấu trúc, call stack khi tạm dừng, thời gian dựng từng khung hình (frame) và đối tượng đang nằm trên bộ nhớ. Bài này đi theo đúng thứ tự xử lý ngoài thực tế: từ triệu chứng cụ thể chọn đúng **build mode** và **target**, mở DevTools từ IDE hoặc CLI, rồi đi trọn quy trình thao tác kèm bước tự kiểm chứng kết quả cho **Inspector**, **Logging & Debugger**, **Performance** (kèm **Chrome DevTools** cho Web) và **Memory**.
+**Flutter DevTools** hiển thị cây widget, log, call stack, thời gian dựng khung hình và đối tượng trong bộ nhớ. Chọn Inspector khi sai bố cục, Debugger khi sai logic, Performance khi khựng và Memory khi bộ nhớ tăng. Với Flutter web, dùng Chrome DevTools để ghi trace hiệu năng.
 
 <Callout type="info" title="Phạm vi và môi trường kiểm chứng">
-  Bài này tập trung vào quy trình chẩn đoán bằng công cụ trong Flutter DevTools và cách chuẩn bị mã nguồn để đọc được tín hiệu rõ ràng. Các phân tích sâu hơn về nguyên nhân jank, tối ưu danh sách lớn và vòng đời lỗi layout/state nằm ở hai bài liền kề [Jank và bộ nhớ](/docs/xu-ly-su-co/jank-va-memory/) và [Lỗi layout và state thường gặp](/docs/xu-ly-su-co/loi-layout-va-state/).
+  Để phân tích nguyên nhân sau khi thu được dấu hiệu, xem [Jank và bộ nhớ](/docs/xu-ly-su-co/jank-va-memory/) hoặc [Lỗi layout và state thường gặp](/docs/xu-ly-su-co/loi-layout-va-state/).
 
   Toàn bộ lệnh CLI (`dart devtools --help`, `flutter run --help`), mã ứng dụng mẫu `devtools_lab` và 3 bài kiểm thử tự kiểm trong bài đã được kiểm chứng cục bộ trên **Flutter 3.50.1**, **Dart 3.14.0** và **DevTools 2.61.0** (`flutter analyze` không có cảnh báo, `flutter test -r expanded` pass 3/3). Từ Flutter 3.47 trở đi, template `flutter create` dùng `import 'package:material_ui/material_ui.dart';`; nếu máy bạn dùng Flutter bản cũ hơn, chỉ cần đổi dòng đó thành `import 'package:flutter/material.dart';` mà giữ nguyên phần mã còn lại.
 </Callout>
@@ -310,7 +310,7 @@ Theo [hướng dẫn debug từ mã nguồn của Flutter](https://docs.flutter.
 - **`debugPrint(...)`** (từ `package:flutter/foundation.dart`): dùng khi bạn chỉ cần in nhanh một đoạn dài ra console mà không bị Android logcat cắt dòng do throttling. Điểm dễ quên: `debugPrint()` **vẫn chạy ở release mode** nếu bạn không bọc trong `if (kDebugMode)` hoặc gán lại `debugPrint = (String? message, {int? wrapWidth}) {};` ở bản release.
 - **`print(...)`**: chỉ nên dùng tạm lúc thử nghiệm nhanh và xóa trước khi commit; trên Android lượng log lớn rất dễ bị rớt dòng.
 
-Đoạn mã dưới đây (trích từ `TaskDiagnosticsController` trong ứng dụng mẫu) ghi nhận đầy đủ ngữ cảnh mỗi lần lọc mà chỉ chạy ở debug mode:
+Ở debug mode, `TaskDiagnosticsController` ghi từ khóa, tổng số nhiệm vụ, số kết quả và số lần chạy bộ lọc. Đối chiếu các trường này khi danh sách hiển thị khác kỳ vọng:
 
 ```dart
 import 'dart:convert';
@@ -448,7 +448,7 @@ Trên **Timeline events**, một frame phức tạp có hàng chục sự kiện
 - Dùng **`Timeline.startSync('tên_mốc')`** kết hợp `try { ... } finally { Timeline.finishSync(); }` cho hàm đồng bộ (đặt `finishSync()` trong `finally` để không bao giờ bị lệch cặp start/finish khi hàm ném lỗi).
 - Dùng **`TimelineTask`** (`task.start(...)` ... `try { ... } finally { task.finish(); }`) cho tác vụ bất đồng bộ (`Future` / `async`), vì một tác vụ `async` có thể tạm nhường event loop rồi mới chạy tiếp.
 
-Đoạn so sánh dưới đây vừa tách việc lọc/sắp xếp 1.500 mục ra khỏi `build()` (tránh tính lại mỗi lần widget cha rebuild), vừa gắn mốc `TaskBoard.filterTasks` để quan sát trực tiếp trong **Timeline events** (hoặc trong **Chrome DevTools Performance** khi chạy Web):
+Đưa lọc và sắp xếp 1.500 mục ra khỏi `build()` để không tính lại mỗi lần widget cha rebuild. Gắn mốc `TaskBoard.filterTasks` để tìm thao tác đó trong **Timeline events** hoặc **Chrome DevTools Performance**.
 
 ```code-diff
 title: Tách tính toán lọc khỏi build() và gắn mốc Timeline để đo chính xác

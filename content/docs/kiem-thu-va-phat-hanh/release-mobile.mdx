@@ -5,7 +5,7 @@ description: "Chuẩn bị versioning, ký bản build và phân phối qua các
 
 Ứng dụng chạy mượt bằng `flutter run` trên máy cá nhân vẫn cách một bản phát hành thực thụ khá xa. Ở chế độ debug, Flutter dùng chứng chỉ ký tạm, tự bật quyền truy cập mạng trên Android để nối DevTools, giữ lại toàn bộ thông tin gỡ lỗi và không cần đối chiếu mã định danh hay số phiên bản với bất kỳ kho ứng dụng nào. Khi chuyển sang phát hành, hai hệ sinh thái Android và iOS tách thành hai đường ống hoàn toàn khác nhau: Android đóng gói **Android App Bundle** (`.aab`) và ký bằng khóa tải lên (**upload key**), còn iOS bắt buộc build trên macOS có Xcode để tạo **archive** (`.xcarchive`) và xuất gói `.ipa` gắn với chứng chỉ phân phối của Apple.
 
-Bài này dẫn bạn đi trọn quy trình chuẩn bị một bản release di động có thể kiểm chứng được — từ danh sách kiểm tra trước khi build (**preflight**), quy ước `version` / `build number`, thiết lập chữ ký riêng cho Android và iOS, thử nghiệm qua kênh nội bộ và TestFlight, cho tới giám sát lỗi sau khi ra mắt và ứng phó khi gặp sự cố trong giới hạn rollback của hai kho ứng dụng.
+Trước khi tạo `.aab` hoặc `.ipa`, chốt phiên bản, build number và chứng chỉ ký. Thử đúng artifact qua kênh nội bộ hoặc TestFlight trước khi mở rộng phân phối; kế hoạch ứng phó sau phát hành cần tính đến giới hạn rollback của từng kho.
 
 <Callout type="info" title="Phạm vi bài viết và môi trường kiểm chứng">
   Bài này kế thừa kiến thức về tách môi trường và CI ở bài [Flavors và CI](/docs/kiem-thu-va-phat-hanh/flavors-va-ci/). Quy trình không chạy bước tải tệp thực tế lên Google Play hay App Store Connect, không nhúng bí mật thật và không chốt cứng các quy định có thể thay đổi theo thời điểm của hai kho ứng dụng (như mức `targetSdk` tối thiểu hằng năm, số lượng tester hay thời gian xét duyệt — hãy đối chiếu trực tiếp trang tài liệu chính thức của Google Play và Apple trước mỗi đợt nộp bản).
@@ -572,7 +572,7 @@ Chốt lại cho chiến lược phát hành thực tế: **đừng bao giờ k�
 
 ## Bước tự kiểm
 
-Để chắc chắn quy trình trong bài hoạt động đúng trên máy bạn mà không đụng tới kho ứng dụng thật hay repo sản phẩm, hãy làm lần lượt bốn bước sau trong một thư mục tạm tách biệt (ví dụ `mktemp -d` trên macOS/Linux).
+Dùng một thư mục tạm (ví dụ tạo bằng `mktemp -d`) để chạy bốn bước sau mà không sửa repo sản phẩm hay tải tệp lên kho ứng dụng.
 
 <Steps>
 <Step>

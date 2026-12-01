@@ -5,7 +5,7 @@ description: "Tìm điểm vào chương trình, khai báo dependencies và tài
 
 Vừa chạy xong `flutter create`, bạn mở thư mục dự án ra và thấy hàng loạt thư mục: `android`, `ios`, `linux`, `macos`, `web`, `windows`, `lib`, `test`, kèm theo `.dart_tool`, `pubspec.yaml`, `pubspec.lock`, `analysis_options.yaml`... Tổng cộng hơn 130 tệp ngay từ phút đầu. Rất dễ lúng túng: viết code ở đâu, file nào tuyệt đối không nên sửa tay, file nào commit lên Git, và tại sao thêm một tấm ảnh vào dự án mà chạy lên vẫn báo `Unable to load asset`?
 
-Bài này dùng chính ứng dụng mặc định sinh ra từ `flutter create my_first_app` để bóc tách từng nhóm thư mục, giải thích cách `pubspec.yaml` nối với `pubspec.lock`, phân biệt rạch ròi `dependencies` với `dev_dependencies`, và hướng dẫn bạn khai báo một asset thật rồi tự kiểm chứng trọn vẹn trên máy.
+Trong dự án do `flutter create my_first_app` sinh ra, `lib/` chứa mã ứng dụng và `test/` chứa kiểm thử. Khai báo dependencies và assets trong `pubspec.yaml`; `pubspec.lock` ghi lại các phiên bản dependency đã được giải quyết.
 
 <Callout type="info" title="Phạm vi bài này">
   Các cây thư mục, đoạn mã và kết quả dòng lệnh trong bài được kiểm chứng trực tiếp trên **Flutter 3.50.1** (kèm **Dart 3.14.0**). Nếu bạn chưa cài SDK hoặc chưa chạy thử ứng dụng đầu tiên, hãy xem trước bài [Cài Flutter SDK và chạy ứng dụng đầu tiên](/docs/nen-tang/cai-dat-va-chay-ung-dung/).

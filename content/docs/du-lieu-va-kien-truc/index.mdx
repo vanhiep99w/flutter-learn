@@ -25,7 +25,7 @@ Nhóm **Dữ liệu và kiến trúc** giải quyết trọn chuỗi đó trên 
 
 ## Luồng dữ liệu TaskBoard xuyên suốt bốn bài
 
-Thay vì học từng thư viện rời rạc, cả bốn bài trong nhóm đều lắp thêm một mảnh ghép vào cùng một luồng tải và hiển thị danh sách nhiệm vụ của **TaskBoard**. Nhìn bức tranh tổng thể trước giúp bạn thấy rõ ranh giới trách nhiệm giữa các lớp, tránh để tầng giao diện chạm thẳng vào socket hay cơ sở dữ liệu.
+Trong TaskBoard, UI hiển thị trạng thái do ViewModel cung cấp. Repository đọc dữ liệu từ API hoặc kho cục bộ; widget không gọi trực tiếp vào các nguồn I/O này.
 
 ### Bốn khúc của cùng một lần mở ứng dụng
 

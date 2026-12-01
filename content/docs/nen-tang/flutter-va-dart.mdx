@@ -5,10 +5,10 @@ description: "Phân biệt ngôn ngữ Dart, Flutter SDK và các lớp của Fl
 
 Mở một dự án tạo bằng `flutter create`, bạn thấy ngay một điều dễ gây rối: mọi file mã nguồn đều có đuôi `.dart`, terminal lúc dùng lệnh `flutter`, lúc lại gọi `dart`, còn trong `lib/main.dart` thì `int`, `final`, `const` nằm chen chúc cạnh `Widget`, `Scaffold` và `setState`. Nếu không tách rõ phần nào là ngôn ngữ, phần nào là framework, bạn rất dễ tra nhầm tài liệu, gõ nhầm lệnh, hoặc không biết phải sửa ở đâu khi giao diện đứng yên.
 
-Bài này dùng một thay đổi nhỏ trong ứng dụng bộ đếm mặc định để vạch rõ ranh giới giữa **Dart** và **Flutter SDK**. Sau khi đọc xong, bạn có thể nhìn vào một đoạn mã Flutter và chỉ ra đâu là Dart, đâu là Flutter, biết khi nào dùng lệnh `dart` hay `flutter`, và chọn được bước học tiếp theo phù hợp.
+Trong app đếm, Dart tính giá trị mới. Flutter hiển thị con số và gọi hàm xử lý khi người dùng chạm nút. Phân biệt hai phần này giúp bạn biết nên dùng lệnh `dart` hay `flutter`.
 
 <Callout type="info" title="Phạm vi bài này">
-  Bài này dừng ở mức nhận diện vai trò giữa ngôn ngữ Dart, Flutter framework và công cụ dòng lệnh để bạn bắt tay vào học mà không rối. Chi tiết cách Flutter Engine, Impeller, Embedder và ba cây `Widget` – `Element` – `RenderObject` vẽ từng khung hình nằm ở bài [Kiến trúc Flutter](/docs/nen-tang/kien-truc-flutter/). Các lệnh và đoạn mã trong bài đã được kiểm chứng trên Flutter 3.50.1 (kèm Dart 3.14.0).
+  Các lệnh và đoạn mã đã chạy trên Flutter 3.50.1 / Dart 3.14.0. Để xem đường đi từ mã Dart đến một khung hình, đọc [Kiến trúc Flutter](/docs/nen-tang/kien-truc-flutter/).
 </Callout>
 
 ## Mục lục
@@ -42,7 +42,7 @@ int nextCount(int current, {int step = 1, int max = 10}) {
 
 Đoạn mã trên không nhắc gì đến màn hình, nút bấm hay màu sắc. Nó chỉ nhận vào con số hiện tại, cộng thêm bước nhảy `step`, rồi trả về `0` nếu vượt ngưỡng `max`.
 
-Tiếp theo, bạn nối hàm `nextCount` đó vào `_MyHomePageState` trong `lib/main.dart` và cập nhật dòng chữ hiển thị. Bản so sánh dưới đây cho thấy đúng ba dòng thay đổi so với lớp `_MyHomePageState` mặc định (đã rút gọn chú thích mẫu để dễ theo dõi):
+Trong `lib/main.dart`, import `counter_logic.dart`, gọi `nextCount` trong `_MyHomePageState` và cập nhật dòng chữ để người dùng biết mỗi lần bấm tăng `2`:
 
 ```code-diff
 title: Thay đổi trong _MyHomePageState (lib/main.dart)
@@ -127,7 +127,7 @@ Tách `nextCount` ra khỏi `lib/main.dart` không phải để bày vẽ cấu 
 
 ### Dòng nào là Dart, dòng nào là Flutter?
 
-Hãy đi qua từng đoạn trong hai file vừa sửa để soi rõ ranh giới này. Khi bạn bấm qua từng bước bên dưới, chú ý cách cú pháp ngôn ngữ và các lớp giao diện đan xen ngay trên cùng một dòng code.
+Ở từng bước bên dưới, chú ý phần nào cập nhật con số và phần nào đưa con số đó lên giao diện.
 
 ```code-walkthrough
 title: Phân biệt Dart và Flutter trong app đếm
@@ -287,7 +287,7 @@ void main() {
 }
 ```
 
-Phiên terminal dưới đây ghi lại kết quả chạy thực tế bốn lệnh liên tiếp trên cùng thư mục dự án `counter_demo` (Flutter 3.50.1 / Dart 3.14.0, đã rút gọn đường dẫn máy cục bộ để dễ đọc):
+Chạy bốn lệnh sau trong thư mục `counter_demo` và so sánh chương trình Dart thuần với ứng dụng Flutter. Kết quả mẫu lấy từ Flutter 3.50.1 / Dart 3.14.0; đường dẫn cục bộ đã được rút gọn.
 
 ```terminal-session
 title: So sánh hành vi của lệnh dart và flutter trên cùng một dự án
@@ -370,7 +370,7 @@ Nói ngắn gọn: với mọi thao tác đụng đến **chạy app, test widge
 
 ## Những lỗi dễ gặp khi mới bắt đầu
 
-Biết lý thuyết là một chuyện, lúc gõ lệnh thật vẫn có vài cái bẫy lặp đi lặp lại rất đều với người mới.
+Các lỗi sau thường đến từ việc dùng sai công cụ hoặc nhầm ranh giới giữa phần Dart thuần và phần Flutter.
 
 <Callout type="warn" title="1. Chạy app Flutter bằng dart run lib/main.dart">
   Nếu màn hình terminal đổ ra hàng loạt lỗi bắt đầu bằng `Error: Dart library 'dart:ui' is not available on this platform`, nguyên nhân gần như chắc chắn là bạn (hoặc nút Run mặc định của editor) vừa chạy file Flutter bằng `dart run` thay vì `flutter run`. Hãy chạy lại bằng `flutter run`, hoặc dùng `flutter test` nếu bạn đang chạy test.

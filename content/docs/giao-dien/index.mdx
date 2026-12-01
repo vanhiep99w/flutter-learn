@@ -5,7 +5,7 @@ description: "Xây màn hình theo mô hình widget, constraints và giao diện
 
 Dựng được một màn hình Flutter chạy lên ở chế độ mặc định thường khá nhanh, nhưng chỉ cần đưa vào sử dụng thật là hàng loạt vấn đề bắt đầu lộ ra: tiêu đề dài làm bật dải sọc vàng-đen `RenderFlex overflowed`, thả danh sách vào `Column` thì ứng dụng báo lỗi chiều cao vô hạn, bật dark mode khiến chữ chìm vào nền, hay bấm nút lưu hai lần liên tiếp lại sinh ra hai bản ghi trùng nhau. Nếu chỉ chép mẫu widget rời rạc rồi vá lỗi theo cảm tính, sửa được trên máy này lại vỡ ở kích thước màn hình khác.
 
-Thay vì học thuộc từng widget độc lập, nhóm **Widget và giao diện** xâu chuỗi cả sáu bài xoay quanh **một màn hình quản lý nhiệm vụ** lớn dần qua từng lớp: từ danh sách tick đầu việc nhỏ nhất, xử lý bố cục và cuộn hàng trăm mục, bổ sung form thêm mới an toàn, thích ứng với dark mode lẫn màn hình rộng, cho tới thêm phản hồi chuyển động có kiểm soát.
+Bắt đầu với một danh sách có ô tick, rồi xử lý tiêu đề dài, cuộn nhiều dòng và thêm form. Khi màn hình đã chạy ổn, thử đổi theme, kéo giãn cửa sổ và thêm animation cho thao tác thêm hoặc xóa nhiệm vụ.
 
 <Callout type="info" title="Điều kiện bắt đầu và mốc đầu ra">
   Bạn nên hoàn thành nhóm [Nền tảng](/docs/nen-tang/) (chạy được app mẫu bằng `flutter run`) và nắm phần cốt lõi của [Ngôn ngữ Dart](/docs/dart/) như class, null safety và `async/await`. Sau sáu bài này, bạn có thể tự dựng một màn hình hoàn chỉnh chịu được dữ liệu dài, co giãn cửa sổ, cỡ chữ lớn và kiểm chứng hành vi bằng `flutter test`. Phần chia sẻ state giữa nhiều màn hình và điều hướng theo route nằm ở nhóm tiếp theo: [Trạng thái và điều hướng](/docs/trang-thai-va-dieu-huong/).

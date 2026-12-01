@@ -4,7 +4,7 @@ description: "Nhận diện framework, engine và lớp tích hợp hệ điều
 ---
 
 <Callout type="info">
-  Bài này giúp bạn lần theo một cú chạm nút từ hệ điều hành đến lúc màn hình đổi, đồng thời phân biệt rõ ba tầng kiến trúc (Framework, Engine, Embedder) và ba cây đối tượng (Widget, Element, RenderObject). Bạn chưa cần viết C++ hay tự tạo `RenderObject` để đọc bài này.
+  Khi bạn chạm nút, hệ điều hành chuyển sự kiện qua embedder vào Flutter. Framework cập nhật cây giao diện, còn engine dựng khung hình mới nếu nội dung hiển thị thay đổi. Có thể quan sát luồng này mà không cần viết C++ hay tự tạo `RenderObject`.
 </Callout>
 
 ## Mục lục
@@ -266,14 +266,14 @@ Bảng dưới đây đặt ba khái niệm cạnh nhau để bạn tra nhanh kh
 
 ## Ví dụ kiểm chứng bằng widget test
 
-Thay vì tin vào lý thuyết, bạn có thể tự chứng minh cả bốn điểm cốt lõi của bài ngay bằng một file widget test chạy với `flutter test`:
+Chạy `flutter test` để kiểm tra bốn hành vi sau của widget và khung hình:
 
 - `Text` tạo `StatelessElement`, không phải `RenderObjectElement`, còn `RenderParagraph` nằm ở `RichText` bên dưới.
 - Chạm nút gọi `setState()` chỉ mới lên lịch frame (`hasScheduledFrame == true`), chưa đổi giao diện ngay cho tới khi nhịp frame chạy (`tester.pump()`).
 - Sau khi `count` đổi từ `0` sang `1`, chính `Element` và `RenderParagraph` cũ được tái sử dụng (`identical(...) == true`).
 - Khi gọi `setState(() {})` mà state không đổi, `build()` chạy lần thứ ba nhưng hai `RenderParagraph` không hề repaint.
 
-Trong ví dụ dưới đây, mình bọc hai `Text` trong `RepaintBoundary` riêng để cô lập vùng vẽ của từng nhãn khi đo bằng `debugOnProfilePaint`. Nếu không đặt `RepaintBoundary`, hiệu ứng gợn sóng (ink splash) của nút bấm dùng chung vùng vẽ với nhãn bên cạnh sẽ khiến cả vùng đó cùng được quét lại trong pha Paint.
+Bọc hai `Text` trong hai `RepaintBoundary` riêng khi đo bằng `debugOnProfilePaint`. Nếu hai nhãn dùng chung vùng vẽ với nút, hiệu ứng gợn sóng của nút có thể làm cả vùng được vẽ lại dù chữ không đổi.
 
 ```dart
 import 'package:flutter/material.dart';

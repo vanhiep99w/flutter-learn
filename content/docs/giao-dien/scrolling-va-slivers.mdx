@@ -5,7 +5,7 @@ description: "Chọn ListView hoặc CustomScrollView theo cách màn hình cầ
 
 Bạn cần dựng một màn hình danh sách nhiệm vụ: phía trên là khung tóm tắt tiến độ Sprint, phía dưới là vài trăm đầu việc có thể cuộn. Bạn thả một `ListView` vào trong `Column` hoặc `SingleChildScrollView` để cả trang cuộn chung, rồi ứng dụng lập tức văng lỗi `Vertical viewport was given unbounded height.` Bạn tìm cách sửa nhanh, thêm `shrinkWrap: true` cùng `NeverScrollableScrollPhysics()`, thấy hết lỗi nên tưởng đã ổn — nhưng thật ra bạn vừa vô hiệu hóa toàn bộ cơ chế dựng lười (lazy build) của `ListView`.
 
-Bài này đi qua cùng một màn hình danh sách nhiệm vụ có header theo ba mức tăng dần: `SingleChildScrollView` + `Column`, `ListView.builder` và `CustomScrollView` với slivers. Sau khi đọc và chạy thử bộ test kiểm chứng ở cuối bài, bạn sẽ biết cách chọn API đơn giản nhất cho từng màn hình, giải thích được cơ chế lazy build theo `Viewport` và `cacheExtent`, tránh lỗi nested/unbounded và hiểu rõ cái giá thật sự của `shrinkWrap: true`.
+Với ít mục, `SingleChildScrollView` kết hợp `Column` là đủ. Với nhiều mục, dùng `ListView.builder` để dựng theo nhu cầu. Nếu header và nhiều nhóm nội dung cần cuộn cùng nhau, dùng `CustomScrollView` với slivers.
 
 <Callout type="info" title="Phiên bản kiểm chứng và lệnh import">
   Các ví dụ và kết quả `flutter test` trong bài được kiểm chứng trên **Flutter 3.50.1** và **Dart 3.14.0**. Từ Flutter 3.47 trở đi, dự án tạo mới bằng `flutter create` import `package:material_ui/material_ui.dart`. Nếu máy bạn đang dùng Flutter bản cũ hơn, hãy đổi dòng đầu thành `import 'package:flutter/material.dart';` — toàn bộ phần mã mẫu và test phía dưới vẫn giữ nguyên.
@@ -81,7 +81,7 @@ Bảng sau đối chiếu trực tiếp ba cách dựng cùng một màn hình g
 
 ## Dữ liệu và thành phần dùng chung cho bài toán
 
-Để so sánh công bằng ba cách cuộn, mình sẽ giữ nguyên dữ liệu `TaskItem`, khung tóm tắt `TaskSummaryHeader` và từng dòng `TaskTile` xuyên suốt cả bài. Mỗi `TaskTile` có chiều cao cố định `64 px` và nhận một callback tùy chọn `onBuilt` để ghi nhận chính xác mục nào đã bị Flutter gọi `build()`.
+Ba phiên bản dùng cùng `TaskItem`, `TaskSummaryHeader` và `TaskTile`. Mỗi `TaskTile` cao `64 px`; callback `onBuilt` ghi lại mục nào đã chạy `build()` để bạn đối chiếu số dòng được dựng.
 
 ```dart
 import 'package:material_ui/material_ui.dart';
@@ -336,7 +336,7 @@ Nếu bạn đặt `ListView.builder` trực tiếp bên trong `Column` (mà qu�
 Vertical viewport was given unbounded height.
 ```
 
-Đoạn mã dưới đây tái hiện đúng lỗi này (tình huống rất phổ biến khi muốn header phía trên cuộn chung với `ListView.builder` phía dưới):
+Đặt một `ListView.builder` không có giới hạn chiều cao bên dưới header để tái hiện lỗi. Việc bọc hai phần trong cùng `SingleChildScrollView` không tự cấp chiều cao hữu hạn cho `ListView`.
 
 ```dart
 // LỖI: SingleChildScrollView truyền maxHeight = Infinity cho Column,
@@ -461,7 +461,7 @@ Một số sliver cốt lõi bạn sẽ dùng thường xuyên nhất:
 
 ### Ghép header tóm tắt và danh sách 200 nhiệm vụ bằng slivers
 
-Khung dưới đây đi lần lượt qua bốn mảnh ghép của `SliverTaskBoardScreen`. Toàn bộ lớp này nằm trong cùng một `CustomScrollView`, không có bất kỳ vùng cuộn lồng nào.
+`SliverTaskBoardScreen` đặt thanh ứng dụng, header và danh sách vào cùng một `CustomScrollView`, không lồng vùng cuộn dọc thứ hai.
 
 ```code-walkthrough
 title: Màn hình nhiệm vụ dùng CustomScrollView và slivers (lib/main.dart)

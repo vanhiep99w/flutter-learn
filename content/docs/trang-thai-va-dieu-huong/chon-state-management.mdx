@@ -5,7 +5,7 @@ description: "So sánh Provider, Riverpod và Bloc theo phạm vi, vòng đời 
 
 Mới tạo dự án Flutter xong, câu hỏi xuất hiện gần như ngay lập tức là: *nên cài Provider, Riverpod hay BLoC?* Nếu chọn gói ngay từ ngày đầu trước khi hiểu trạng thái nào thực sự cần chia sẻ, bạn rất dễ gánh thêm mã khung lặp lại ở chỗ lẽ ra chỉ cần vài dòng `setState`, hoặc ngược lại, trộn dữ liệu cache từ server vào chung state giao diện.
 
-Bài này đưa ra lộ trình nâng cấp từng nấc từ công cụ có sẵn của Flutter SDK đến khi thực sự cần package, làm rõ ranh giới giữa state UI và dữ liệu repository/cache, rồi so sánh Provider, Riverpod và BLoC ở mức đánh đổi thực tế, review code và kiểm thử.
+Giữ state cục bộ bằng công cụ của Flutter SDK khi chỉ một màn hình cần nó. Cân nhắc Provider, Riverpod hoặc BLoC khi trạng thái cần nhiều nơi dùng chung hoặc luồng cập nhật khó kiểm thử. Dữ liệu từ API và cache vẫn thuộc về repository.
 
 <Callout type="info" title="Phạm vi bài viết">
   Bài giả định bạn đã quen `setState`, `InheritedWidget` và `ChangeNotifier` ở hai bài trước là [StatefulWidget và vòng đời](/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/) và [State chia sẻ](/docs/trang-thai-va-dieu-huong/state-chia-se/). Mục tiêu ở đây là giúp bạn **chọn đúng công cụ cho đúng bài toán**, không thay thế tài liệu hướng dẫn chi tiết của cả ba thư viện.

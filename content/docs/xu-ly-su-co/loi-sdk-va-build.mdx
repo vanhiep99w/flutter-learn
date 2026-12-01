@@ -5,10 +5,10 @@ description: "Đọc log và kiểm tra đồng bộ SDK, toolchain và cấu h�
 
 Bạn vừa pull code mới, nâng Android Studio/Xcode hoặc đổi sang máy khác, gõ `flutter run` hay `flutter build` thì terminal đổ ra hàng trăm dòng đỏ — hoặc thậm chí báo không tìm thấy lệnh `flutter` hay không thấy thiết bị. Phản xạ phổ biến nhất là chạy ngay `flutter clean`, xóa sạch thư mục cache rồi chạy `flutter upgrade` cho hết lỗi. Làm vậy thường xóa mất dấu vết ban đầu, kéo thêm biến số mới vào sự cố và biến một lỗi cấu hình 5 phút thành buổi gỡ rối hàng giờ.
 
-Bài này là **runbook** (sổ tay xử lý sự cố từng bước) giúp bạn khoanh vùng lỗi môi trường và lỗi build theo đúng thứ tự: **chụp dữ kiện trước khi dọn -> đọc lỗi gốc đầu tiên -> kiểm tra `flutter doctor -v` -> rẽ đúng nhánh `PATH`, thiết bị, dependency hoặc toolchain theo target -> quyết định xử lý tại chỗ hay escalation**.
+Giữ lại log trước khi dọn cache. Tìm lỗi gốc đầu tiên, chạy `flutter doctor -v`, rồi kiểm tra đúng nhánh: `PATH`, thiết bị, dependency hay toolchain của nền tảng đích.
 
 <Callout type="info" title="Phạm vi áp dụng và môi trường kiểm chứng">
-  Dùng bài này khi lệnh CLI không chạy, không nhận thiết bị, `flutter pub get` thất bại hoặc quá trình biên dịch native (Gradle, Xcode, Web, Desktop) dừng lỗi. Nếu ứng dụng đã build và chạy được nhưng sai giao diện, sai state hoặc giật/tăng RAM, hãy chuyển sang [Debug với Flutter DevTools](/docs/xu-ly-su-co/devtools/), [Lỗi layout và state thường gặp](/docs/xu-ly-su-co/loi-layout-va-state/) hoặc [Jank và bộ nhớ](/docs/xu-ly-su-co/jank-va-memory/).
+  Nếu app đã build và chạy nhưng có lỗi giao diện, sai state, giật hoặc tăng RAM, xem [Debug với Flutter DevTools](/docs/xu-ly-su-co/devtools/), [Lỗi layout và state thường gặp](/docs/xu-ly-su-co/loi-layout-va-state/) hoặc [Jank và bộ nhớ](/docs/xu-ly-su-co/jank-va-memory/).
 
   Các lệnh CLI (`which -a`, `flutter doctor -v`, `flutter devices`, `flutter config --list`, `flutter analyze --suggestions`, `flutter clean --help`), cấu trúc file template Gradle Kotlin DSL và kịch bản lỗi `dart pub get` trong bài đã được kiểm chứng cục bộ trên **Linux x64** với **Flutter 3.50.1** và **Dart 3.14.0**. Các lệnh đặc thù của **Windows** và **macOS/Xcode** được đối chiếu trực tiếp từ tài liệu chính thức của Flutter và Dart, chưa chạy build thực tế trên hai hệ điều hành đó trong phiên kiểm chứng này.
 </Callout>
@@ -423,7 +423,7 @@ Push-Location android; .\gradlew.bat :app:assembleDebug --stacktrace; Pop-Locati
 
 Nếu lỗi báo một plugin yêu cầu phiên bản AGP hoặc Kotlin mới hơn phiên bản đang khai báo (và bạn đã kiểm tra bằng `flutter analyze --suggestions` cũng như đối chiếu `distributionUrl` trong `gradle-wrapper.properties` và bản JDK tương ứng), bạn chỉ cập nhật **đúng cặp phiên bản cần thiết** trong `android/settings.gradle.kts`.
 
-Ví dụ dưới đây **minh họa** một thay đổi có phạm vi hẹp trên `android/settings.gradle.kts` khi nâng đồng bộ AGP và Kotlin plugin theo yêu cầu của dự án (con số phiên bản chỉ để minh họa cú pháp; hãy dùng đúng bộ phiên bản tương thích với Flutter SDK và Gradle Wrapper của dự án bạn theo [hướng dẫn migration Java/Gradle của Flutter](https://docs.flutter.dev/release/breaking-changes/android-java-gradle-migration-guide)):
+Sửa đúng hai khai báo AGP và Kotlin trong `android/settings.gradle.kts`. Phiên bản trong ví dụ chỉ để tham khảo cú pháp; dùng bộ tương thích với Flutter SDK và Gradle Wrapper theo [hướng dẫn migration Java/Gradle của Flutter](https://docs.flutter.dev/release/breaking-changes/android-java-gradle-migration-guide):
 
 ```code-diff
 title: Minh họa cập nhật đồng bộ AGP và Kotlin trong android/settings.gradle.kts

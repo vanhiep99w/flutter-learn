@@ -5,7 +5,7 @@ description: "Tính đến bàn phím, chuột, URL, đa cửa sổ và giới h
 
 Ứng dụng quản lý nhiệm vụ **TaskBoard** của bạn đang chạy mượt trên Android và iOS. Đến lúc nhóm muốn mở thêm bản Web cho người dùng xem nhanh trên trình duyệt và bản Desktop trên macOS, Windows, Linux, bạn chạy thử `flutter run -d chrome` hoặc `flutter run -d macos` rồi gặp ngay một chuỗi va vấp quen thuộc: bản Web không biên dịch được vì một tệp dùng chung lỡ `import 'dart:io'`; bấm F5 tại `/tasks/42` bị mất dữ liệu hoặc trả 404; người dùng máy tính nhấn `Ctrl+K` / `Cmd+K` hay chuột phải chẳng thấy phản hồi; nút xuất `tasks_backup.json` văng lỗi hệ thống tệp; còn lời gọi API từng chạy êm trên điện thoại bỗng bị Chrome chặn vì CORS.
 
-Chạy được cùng một mã nguồn Dart lên trình duyệt và máy tính chỉ là nửa đầu câu chuyện. Nửa còn lại là **điều chỉnh hành vi ứng dụng** để tôn trọng ranh giới sandbox của trình duyệt và thói quen dùng chuột, bàn phím, cửa sổ của người dùng máy tính. Bài này đi thẳng vào những điều chỉnh trong mã nguồn **TaskBoard** để app thật sự dùng được trên Web và Desktop, còn các bước build release, Wasm, tối ưu tải trang và đóng gói bộ cài sẽ tách gọn sang bài [Triển khai web và đóng gói desktop](/docs/kiem-thu-va-phat-hanh/deploy-web-va-desktop/).
+Trên web, hãy giữ deep link hoạt động khi tải lại trang và tránh phụ thuộc vào filesystem native. Trên desktop, kiểm tra lại phím tắt, chuột và bố cục khi kéo cửa sổ. Để tạo bản release từ mã đã chạy ổn, xem [Triển khai web và đóng gói desktop](/docs/kiem-thu-va-phat-hanh/deploy-web-va-desktop/).
 
 <Callout type="info" title="Phạm vi và môi trường kiểm chứng">
   Bài này kế thừa ứng dụng mẫu **TaskBoard** từ các bài [Theme và giao diện thích ứng](/docs/giao-dien/theming-va-responsive/), [Navigator, go_router và deep link](/docs/trang-thai-va-dieu-huong/navigator-va-go-router/), [Lưu trữ cục bộ](/docs/du-lieu-va-kien-truc/luu-tru-cuc-bo/) và [Packages và plugins](/docs/da-nen-tang/packages-va-plugins/). Toàn bộ đoạn mã kiểm tra nền tảng, conditional imports, widget `DesktopTaskWorkspace` và 5 bài test trong trang đã được kiểm chứng cục bộ bằng `flutter analyze`, `flutter test`, `dart compile js` và `dart compile wasm` trên **Flutter 3.50.1** / **Dart 3.14.0**. Từ Flutter 3.47 trở đi, template mặc định dùng `import 'package:material_ui/material_ui.dart';`; nếu dự án bạn dùng bản Flutter cũ hơn, hãy đổi sang `import 'package:flutter/material.dart';` mà không cần sửa phần logic còn lại.
@@ -295,7 +295,7 @@ Với người dùng chuột trên máy tính và Web, bốn điều chỉnh nh�
 
 ### Giải phẫu DesktopTaskWorkspace trên app nhiệm vụ
 
-Đoạn mã dưới đây là màn hình `DesktopTaskWorkspace` đã kiểm thử thành công bằng `flutter test`, kết hợp trọn bộ điều chỉnh: phím tắt theo hệ điều hành (`Cmd+K` trên macOS kể cả khi chạy Web, `Ctrl+K` trên Windows/Linux), `Focus(autofocus: true)`, giữ nguyên state khi co giãn cửa sổ qua mốc `840 dp`, hover chuột, menu chuột phải và `SelectionArea`.
+`DesktopTaskWorkspace` nhận `Cmd+K` trên macOS (kể cả tab web) và `Ctrl+K` trên Windows/Linux. `Focus(autofocus: true)` giúp workspace nhận phím khi mở; khi chiều rộng qua mốc `840 dp`, bố cục đổi nhưng trạng thái vẫn được giữ. Màn hình cũng hỗ trợ hover, menu chuột phải và chọn văn bản bằng `SelectionArea`.
 
 Hãy đi từng bước qua 5 vùng quyết định trong màn hình này:
 
@@ -848,7 +848,7 @@ Widget test không thay thế hoàn toàn trình duyệt hay trình quản lý c
 
 ## Tài liệu tham khảo và bước tiếp theo
 
-Các tài liệu chính thức dùng để đối chiếu cho bài này:
+Tài liệu tham khảo:
 
 - [Flutter Web FAQ — App-centric vs content-centric](https://docs.flutter.dev/platform-integration/web/faq)
 - [Configuring the URL strategy on the web](https://docs.flutter.dev/ui/navigation/url-strategies)

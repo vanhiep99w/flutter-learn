@@ -4,7 +4,7 @@ description: "Phân biệt widget tree với element tree và xác định phạ
 ---
 
 <Callout type="info">
-  Bài này giúp bạn dựng một màn hình danh sách việc nhỏ có thể chạy được, rồi dùng chính màn hình đó để hiểu `Widget` là bản cấu hình bất biến, phân biệt `StatelessWidget` và `StatefulWidget`, xác định phạm vi của `BuildContext`, tránh bẫy khi `build()` chạy lại, gắn `Key` đúng chỗ lúc đảo thứ tự và soi cây thật bằng Flutter Inspector. Bài này **không** đi sâu vào các callback vòng đời (`initState`, `didUpdateWidget`, `dispose`) — phần đó nằm ở [StatefulWidget và vòng đời](/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/).
+  Khi đảo thứ tự danh sách, dấu tick cần đi theo nhiệm vụ chứ không đứng yên ở vị trí cũ. Hành vi này phụ thuộc vào cách Flutter ghép `Widget` với `Element` và giữ `State`. Xem [StatefulWidget và vòng đời](/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/) để tra các callback như `initState`, `didUpdateWidget` và `dispose`.
 </Callout>
 
 ## Mục lục
@@ -39,14 +39,14 @@ Cả hai lỗi quen mặt này cùng bắt nguồn từ một hiểu nhầm: coi
 
 ## Dựng một màn hình nhỏ để quan sát cả ba khái niệm
 
-Thay vì học lý thuyết rời rạc, mình sẽ dùng xuyên suốt một màn hình nhỏ tên `TaskChecklistScreen`. Màn hình này chỉ có bốn mảnh ghép nhưng gom đủ mọi tình huống bạn gặp ngoài thực tế:
+`TaskChecklistScreen` hiển thị danh sách nhiệm vụ có ô tick, nút **Đảo thứ tự** và nút **Mở menu**. Màn hình gồm bốn phần:
 
 - `SummaryBanner` là một `StatelessWidget` nhận số lượng việc và đọc màu chữ từ `Theme.of(context)`.
 - `TaskRow` là một `StatefulWidget` tự giữ trạng thái đánh dấu `_done` của riêng từng dòng.
 - `TaskChecklistScreen` giữ danh sách `_tasks`, gắn `ValueKey(task.id)` cho từng `TaskRow` và có nút **Đảo thứ tự**.
 - Nút **Mở menu** được bọc trong `Builder` để lấy đúng `BuildContext` nằm bên dưới `Scaffold`.
 
-Bạn có thể dán toàn bộ đoạn code sau vào `lib/main.dart` của một project mới tạo bằng `flutter create` và chạy bằng `flutter run`. Các bước trong khung dưới đây đi lần lượt qua bốn phần cần chú ý.
+Dán đoạn code vào `lib/main.dart` của dự án tạo bằng `flutter create`, rồi chạy `flutter run`.
 
 ```code-walkthrough
 title: Màn hình danh sách đầu việc nhỏ (lib/main.dart)
@@ -287,7 +287,7 @@ Cũng từ mô hình `Widget` là cấu hình bất biến, bạn sẽ hiểu ng
 | Tự kích hoạt rebuild được không? | Không có `setState()`; chỉ rebuild khi cha truyền cấu hình mới hoặc `InheritedWidget` đổi | Có thể tự gọi `setState()` khi dữ liệu nội bộ thay đổi |
 | Ví dụ trong màn hình mẫu | `TaskChecklistApp`, `SummaryBanner` | `TaskChecklistScreen`, `TaskRow` |
 
-Trong bài này mình chỉ dừng ở cấu trúc tách `Widget` và `State` để bạn chọn đúng loại widget. Khi cần khởi tạo tài nguyên, phản ứng lúc `widget` cấu hình đổi hoặc dọn dẹp controller, bạn hãy đọc tiếp [StatefulWidget và vòng đời](/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/).
+Khi cần khởi tạo tài nguyên, phản ứng với thay đổi cấu hình `widget` hoặc dọn dẹp controller, xem [StatefulWidget và vòng đời](/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/).
 
 ## BuildContext chính là Element và phạm vi tra ngược cây
 
@@ -554,7 +554,7 @@ Bảng dưới đây gom nhanh năm lỗi phổ biến nhất liên quan tới `
 
 ## Tự kiểm tra trên máy của bạn
 
-Thay vì chỉ đọc rồi tin, bạn hãy chạy bộ widget test dưới đây để tự tay xác nhận năm khẳng định quan trọng nhất của bài:
+Chạy widget test để kiểm tra năm hành vi của màn hình:
 
 1. `BuildContext` nhận trong `build()` là cùng một đối tượng với `Element` tại vị trí đó (`identical == true`).
 2. `Scaffold.of(context)` ném `FlutterError` khi đứng trên `Scaffold`, và mở được `Drawer` khi lấy `innerContext` qua `Builder`.

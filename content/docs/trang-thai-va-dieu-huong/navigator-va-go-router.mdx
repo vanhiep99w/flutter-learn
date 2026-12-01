@@ -5,7 +5,7 @@ description: "So sánh điều hướng bằng stack với route khai báo, bao 
 
 Bạn vừa làm xong màn hình danh sách công việc (`TaskListPage`), chạm vào một mục để mở màn hình chỉnh sửa rồi quay lại cập nhật danh sách. Nếu ứng dụng chỉ chạy trên điện thoại với các luồng đi tới và quay lui đơn giản, `Navigator.push()` cùng `Navigator.pop()` giải quyết gọn trong vài dòng code. Nhưng chỉ cần sản phẩm thêm một yêu cầu quen thuộc — bấm đường link `https://app.example/tasks/42` từ email để nhảy thẳng vào công việc số 42, hoặc chạy trên Flutter Web nơi người dùng bấm F5 và nút Back/Forward của trình duyệt — cách đẩy màn hình thủ công bắt đầu hụt hơi.
 
-Bài này dẫn bạn đi trọn hành trình từ `Navigator` (điều hướng mệnh lệnh theo ngăn xếp) sang `go_router` (điều hướng khai báo theo URL) trên cùng bài toán danh sách vào chi tiết `/tasks/:id`. Bạn sẽ biết rõ khi nào gọi `context.go()` hay `context.push()`, vì sao nút Back đôi khi ném lỗi khi vào từ deep link, cách cấu hình URL Web và cách xử lý lỗi route gọn gàng.
+Dùng `Navigator.push()` và `Navigator.pop(result)` khi mở một màn hình rồi nhận kết quả trả về. Dùng `go_router` khi cần mở thẳng `/tasks/:id` từ một URL và xử lý lịch sử trình duyệt.
 
 <Callout type="info" title="Phạm vi và môi trường kiểm chứng">
   Bài viết giả định bạn đã nắm `StatefulWidget`, `BuildContext`, `ChangeNotifier` và `Future`/`async-await` từ các bài [StatefulWidget và vòng đời](/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/) và [State chia sẻ](/docs/trang-thai-va-dieu-huong/state-chia-se/). Toàn bộ mã mẫu và 5 widget test trong bài được kiểm chứng cục bộ trên **Flutter 3.50.1**, **Dart 3.14.0** và **`go_router` 18.1.5**. Từ Flutter 3.47 trở đi, template `flutter create` dùng `import 'package:material_ui/material_ui.dart';`; nếu máy bạn dùng bản Flutter cũ hơn, hãy đổi dòng import đầu tiên sang `import 'package:flutter/material.dart';` — toàn bộ phần mã còn lại giữ nguyên.
@@ -69,7 +69,7 @@ Hãy tưởng tượng `Navigator` giống một **chồng đĩa** ở quán ăn
 
 ### Ví dụ chạy được: sửa công việc và trả dữ liệu về danh sách
 
-Đoạn mã dưới đây cài đặt trọn vẹn luồng danh sách -> mở màn hình sửa -> bấm **Lưu và quay lại** để trả `TaskItem` đã cập nhật về danh sách (hoặc bấm Back để hủy mà không đổi dữ liệu). Bạn có thể dán vào `lib/navigator_example.dart` và gọi `runApp(const NavigatorTaskApp())` để chạy ngay.
+Bấm **Lưu và quay lại** để trả `TaskItem` đã sửa về danh sách. Bấm Back để hủy và giữ nguyên dữ liệu.
 
 ```dart
 import 'package:material_ui/material_ui.dart';
@@ -297,7 +297,7 @@ after:
 
 ### Cấu hình đầy đủ cho /tasks/:id, query parameter và deep link
 
-Khung từng bước dưới đây trình bày trọn vẹn tệp `lib/go_router_example.dart` đã chạy và kiểm chứng qua `flutter test`. Hãy bấm qua từng bước để thấy cách sáu phần phối hợp với nhau: cây tuyến lồng nhau, đọc tham số đường dẫn/query, `redirect` + `errorBuilder`, vòng đời `GoRouter`, kết hợp `go` với `push` trả kết quả, và xử lý quay lại an toàn khi mở deep link.
+Trong `lib/go_router_example.dart`, đọc cây route theo thứ tự từ `/` đến `/tasks/:id`. Kiểm tra cả trường hợp đi từ danh sách lẫn mở thẳng deep link: tham số, kết quả từ `push()` và hành vi Back khác nhau ở hai đường vào.
 
 ```code-walkthrough
 title: Cấu hình GoRouter cho /tasks/:id, deep link và lỗi route (lib/go_router_example.dart)

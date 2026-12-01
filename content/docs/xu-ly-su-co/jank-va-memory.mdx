@@ -5,7 +5,7 @@ description: "Đo thời gian dựng frame, phát hiện cấp phát bất thư�
 
 Hình dung bạn vừa dựng xong một màn hình danh sách giao dịch có ảnh thu nhỏ và thanh tìm kiếm. Bạn chạy thử bằng `flutter run` trên máy ảo thấy cuộn bị khựng, còn biểu đồ bộ nhớ thì đi lên sau mỗi lần mở trang chi tiết. Rất nhiều người lúc này lập tức tối ưu theo cảm giác: rải `const` khắp nơi, bọc `RepaintBoundary` cho mọi thẻ, hoặc gọi `imageCache.clear()` liên tục — mà không biết ứng dụng đang nghẽn ở CPU, ở GPU, hay thực chất chỉ là cơ chế cache đang hoạt động bình thường.
 
-Bài này cho bạn một quy trình phân loại có bằng chứng để tách rạch ròi **jank** (khung hình dựng quá hạn và bị rớt) khỏi **memory growth** (bộ nhớ tăng theo thời gian). Bạn sẽ biết cách đo đúng trong **profile mode trên thiết bị thật**, tính **frame budget theo refresh rate của màn hình đích**, xác định nghẽn nằm ở **UI thread hay Raster thread**, phân biệt **dao động GC / cache có trần với memory leak thật**, và kiểm tra lại ngay sau khi sửa bằng chính bài đo ban đầu.
+Đo ở profile mode trên thiết bị thật trước khi tối ưu. Với **jank**, đối chiếu thời gian của UI và raster thread với frame budget của màn hình. Với **memory growth**, so snapshot ở cùng trạng thái để phân biệt GC, cache có trần và rò rỉ bộ nhớ.
 
 <Callout type="info" title="Phạm vi, kiến thức nền và môi trường kiểm chứng">
   Bài này nối tiếp [Debug với Flutter DevTools](/docs/xu-ly-su-co/devtools/) và [Widget, Element và BuildContext](/docs/giao-dien/widget-tree/). Các đoạn mã Dart/Flutter và 8 test tự động ở cuối bài được kiểm chứng bằng `flutter analyze` và `flutter test` trên **Flutter 3.50.1 / Dart 3.14.0**. Từ Flutter 3.47 trở đi, dự án mới tạo bằng `flutter create` dùng `import 'package:material_ui/material_ui.dart';`; nếu dự án của bạn đang dùng Flutter bản cũ hơn, hãy đổi dòng đó thành `import 'package:flutter/material.dart';`.
@@ -174,7 +174,7 @@ Nhìn vào biểu đồ trên, dù `rasterDuration` chỉ `5.2 ms` (dưới xa m
 
 Thay vì giả định 60 Hz, bạn có thể đọc trực tiếp tần số quét của màn hình hiện tại qua `View.of(context).display.refreshRate` và đăng ký nhận `FrameTiming` từ engine qua `SchedulerBinding.instance.addTimingsCallback`. Trong chế độ debug và profile, engine gửi batch `FrameTiming` khoảng mỗi `100 ms`; ở release mode là khoảng mỗi `1 giây` (và khi không có callback nào đăng ký ở release, cơ chế theo dõi này gần như không tốn overhead).
 
-Đoạn mã dưới đây cho thấy hàm phân loại frame động theo refresh rate và widget quan sát vòng đời gọn gàng, luôn gọi `removeTimingsCallback` trong `dispose()`:
+Tính ngưỡng từ refresh rate trước khi phân loại frame. Khi widget rời cây, gọi `removeTimingsCallback` trong `dispose()` để ngừng nhận kết quả đo.
 
 ```dart
 import 'package:flutter/scheduler.dart';

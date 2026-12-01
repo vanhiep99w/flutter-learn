@@ -4,7 +4,7 @@ description: "Chọn animation ngầm định hoặc controller khi cần điề
 ---
 
 <Callout type="info" title="Phạm vi và môi trường kiểm chứng">
-  Bài này dùng phản hồi **thêm và xóa nhiệm vụ** để giúp bạn chọn đúng giữa implicit animation và explicit animation với `AnimationController`, hiểu vai trò của `Curve`, `Ticker` và `dispose()`, tôn trọng cài đặt giảm chuyển động và viết widget test khóa hành vi. Toàn bộ mã nguồn và 5 widget test trong bài đã được kiểm chứng bằng `flutter analyze` và `flutter test` trên Flutter 3.50.1 / Dart 3.14.0.
+  Dùng implicit animation để đổi màu thẻ hoặc chuyển dòng thông báo. Dùng `AnimationController` khi cần chờ thẻ thu gọn trước khi xóa. Mã mẫu và 5 widget test đã chạy bằng `flutter analyze` và `flutter test` trên Flutter 3.50.1 / Dart 3.14.0.
 </Callout>
 
 ## Mục lục
@@ -181,7 +181,7 @@ Hai công cụ giúp chuyển đổi con số `0.0..1.0` đó thành chuyển đ
 | Biến mất khỏi màn hình (xóa nhiệm vụ) | `Curves.easeInCubic` hoặc `Curves.easeIn` | Bắt đầu nhẹ rồi tăng tốc rút ra khỏi tầm mắt dứt khoát |
 | Đổi trạng thái tại chỗ (đổi màu thẻ hoàn thành) | `Curves.easeInOut` | Mềm ở cả hai đầu, không tạo cảm giác giật |
 
-Trong ví dụ của bài, `AnimatedTaskTile` dùng một `CurvedAnimation` duy nhất với `curve: Curves.easeOutCubic` lúc vào và `reverseCurve: Curves.easeInCubic` lúc xóa, rồi ghép `Tween<Offset>(begin: const Offset(0, -0.15), end: Offset.zero)` cho hiệu ứng trượt nhẹ từ trên xuống. Một chi tiết kỹ thuật đáng nhớ: `CurvedAnimation` đăng ký một status listener lên `parent` để theo dõi chiều chạy của `reverseCurve`, nên bạn nên gọi `_curvedAnimation.dispose()` khi hủy `State`.
+`AnimatedTaskTile` dùng `Curves.easeOutCubic` khi thẻ trượt vào và `Curves.easeInCubic` khi thẻ trượt ra. `Tween<Offset>` nội suy từ `Offset(0, -0.15)` đến `Offset.zero`. Gọi `_curvedAnimation.dispose()` để gỡ status listener mà `CurvedAnimation` gắn vào animation cha.
 
 ### Thu hẹp phạm vi rebuild bằng AnimatedBuilder và tham số child
 
@@ -283,13 +283,13 @@ Future<void> _handleDelete() async {
 
 ## Ví dụ tối giản: phản hồi thêm và xóa nhiệm vụ
 
-Bây giờ mình ghép cả hai cơ chế vào một màn hình tối giản tên `TaskFeedbackScreen`:
+`TaskFeedbackScreen` dùng hai loại animation cho hai nhóm thao tác:
 - **Implicit animation**: `AnimatedSwitcher` ở thanh trạng thái (đổi dòng `"Đã thêm: ..."` / `"Đã xóa: ..."`) và `AnimatedContainer` ở từng thẻ (đổi màu khi tick hoàn thành).
 - **Explicit animation**: `AnimatedTaskTile` dùng `AnimationController` + `CurvedAnimation` + `Tween<Offset>` để chạy hiệu ứng xuất hiện khi thêm nhiệm vụ mới, và chạy ngược `reverse()` trước khi xóa hẳn nhiệm vụ khỏi danh sách.
 
 ### Giải phẫu AnimatedTaskTile từng bước
 
-Khung dưới đây đi lần lượt qua bảy điểm mấu chốt trong `_AnimatedTaskTileState`.
+Theo dõi cách `_AnimatedTaskTileState` khởi động controller, chạy ngược trước khi xóa và xử lý chế độ giảm chuyển động:
 
 ```code-walkthrough
 title: Giải phẫu _AnimatedTaskTileState (explicit + implicit + reduce motion)

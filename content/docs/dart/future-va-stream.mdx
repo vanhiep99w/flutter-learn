@@ -5,7 +5,7 @@ description: "Xử lý kết quả bất đồng bộ, lỗi và vòng đời c�
 
 Hình dung bạn đang xây màn hình theo dõi đơn giao đồ ăn trong Flutter. Ngay khi mở màn hình, ứng dụng cần gọi API lấy thông tin tóm tắt của đơn hàng một lần duy nhất, đồng thời nhận liên tục các cập nhật trạng thái từ tài xế cho tới khi giao xong. Nếu bạn gộp cả hai bài toán vào một cách xử lý — hoặc tin rằng gắn từ khóa `async` sẽ tự đẩy việc nặng sang luồng nền và gọi `cancel()` sẽ tự tắt mọi tác vụ bên dưới — ứng dụng rất dễ gặp ba sự cố khó chịu: rò rỉ bộ đếm nền sau khi thoát trang, mất dấu dòng gây lỗi trong stack trace, và khựng khung hình UI.
 
-Bài này dùng đúng kịch bản theo dõi đơn hàng để phân biệt `Future` (một kết quả) với `Stream` (chuỗi sự kiện), cách dùng `async`/`await` và `await for`, giữ nguyên stack trace khi bắt lỗi, chọn giữa single-subscription và broadcast stream, phân biệt rạch ròi giữa hủy lắng nghe với hủy tác vụ, và nhận diện giới hạn của event loop với tác vụ CPU-bound trước khi chuyển sang isolates.
+Dùng `Future` để lấy thông tin đơn hàng một lần. Dùng `Stream` để nhận các trạng thái tiếp theo, từ **Đang chuẩn bị** đến **Đã giao**.
 
 <Callout type="info" title="Phạm vi và môi trường kiểm chứng">
   Các ví dụ Dart CLI trong bài đã được kiểm tra bằng `dart analyze` và chạy thực tế trên Dart SDK 3.14.0 (tương thích Dart 3.5 trở lên, có dùng `(f1, f2).wait` của Records). Bạn có thể chạy toàn bộ ví dụ trong một thư mục tạm bằng `dart run` mà không cần khởi tạo project Flutter.
@@ -327,7 +327,7 @@ Dart chia mọi `Stream` thành hai loại dựa trên số lượng người ng
 - **Single-subscription stream (mặc định):** Đây là loại do hàm `async*` và `StreamController<T>()` tạo ra. Nó chỉ chấp nhận **đúng một listener** trong suốt vòng đời. Đổi lại, nó đảm bảo tính toàn vẹn cho chuỗi dữ liệu: sự kiện thêm vào trước khi có listener được đệm lại (buffer), và listener có thể `pause()`/`resume()` để điều tiết tốc độ xử lý (*backpressure* — ngăn nguồn phát bắn sự kiện nhanh hơn tốc độ tiêu thụ). Dùng loại này cho đọc tệp, phản hồi HTTP stream, hoặc một phiên làm việc riêng lẻ.
 - **Broadcast stream:** Tạo bằng `StreamController<T>.broadcast()` hoặc chuyển đổi từ stream sẵn có qua `.asBroadcastStream()`. Nó cho phép **nhiều listener** cùng nghe một lúc, nhưng **không đệm sự kiện cũ** cho người đến sau: sự kiện phát ra khi chưa có ai lắng nghe sẽ bị bỏ qua, và listener đăng ký muộn chỉ thấy các sự kiện từ thời điểm đó trở đi. Dùng loại này cho bus sự kiện, thông báo thay đổi trạng thái kết nối, hoặc trạng thái đơn hàng cần hiển thị đồng thời ở nhiều widget.
 
-Đoạn code dưới đây minh họa trực tiếp hai hành vi khác nhau này:
+Phát sự kiện trước khi đăng ký listener để thấy điểm khác nhau: single-subscription stream giữ lại sự kiện, còn broadcast stream không phát lại sự kiện cũ.
 
 ```dart
 import 'dart:async';
@@ -539,7 +539,7 @@ Nói ngắn gọn về ranh giới lựa chọn:
 
 ## Ví dụ Dart CLI hoàn chỉnh và kết quả chạy thực tế
 
-Đoạn mã dưới đây gộp 5 thí nghiệm cốt lõi của bài vào một file độc lập `order_async_demo.dart` (chạy song song `.wait`, giữ stack trace với `Error.throwWithStackTrace`, hủy subscription có `onCancel`, dừng sớm `Future` bằng `CancellationToken`, và chứng minh CPU-bound trong hàm `async` chặn event loop):
+Lưu `order_async_demo.dart` rồi chạy bằng Dart CLI. Kiểm tra thứ tự hoàn thành của các Future chạy song song, stack trace khi có lỗi, callback hủy `Stream` và nhịp event loop khi có tác vụ nặng.
 
 ```dart
 import 'dart:async';

@@ -4,7 +4,7 @@ description: "Kiểm tra semantics, điều hướng bàn phím, phóng chữ v�
 ---
 
 <Callout type="info" title="Phạm vi và môi trường kiểm chứng">
-  Bài này dùng màn hình **Bảng nhiệm vụ** làm ví dụ xuyên suốt để hướng dẫn bạn hoàn thiện accessibility (trợ năng) và internationalization/localization (quốc tế hóa và bản địa hóa) trước khi phát hành. Toàn bộ cấu hình `l10n.yaml`, bộ file ARB (`en`, `vi`, `ar`), mã nguồn màn hình và 6 widget test trong bài đã được kiểm chứng thực tế bằng `flutter gen-l10n`, `flutter analyze` và `flutter test -r expanded` trên **Flutter 3.50.1** / **Dart 3.14.0** (với `material_ui` 1.11.1).
+  Cấu hình `l10n.yaml`, file ARB (`en`, `vi`, `ar`), mã màn hình và 6 widget test đã được kiểm tra bằng `flutter gen-l10n`, `flutter analyze` và `flutter test -r expanded` trên Flutter 3.50.1 / Dart 3.14.0 với `material_ui` 1.11.1.
 </Callout>
 
 ## Mục lục
@@ -38,7 +38,7 @@ Hãy hình dung bạn vừa hoàn thành màn hình **Bảng nhiệm vụ** vớ
 
 Điểm chung của **accessibility** (khả năng tiếp cận cho người dùng dùng công nghệ hỗ trợ hoặc cài đặt hệ thống đặc thù) và **internationalization / localization** (thiết kế ứng dụng để dịch và thích ứng theo ngôn ngữ, vùng miền) nằm ở một nguyên tắc: **tách ý nghĩa khỏi cách vẽ cố định**. Khi màn hình mô tả rõ vai trò, trạng thái, thứ tự đọc và dùng tài nguyên ngôn ngữ tách rời, nó tự đứng vững trước nhiều thiết bị và thói quen sử dụng khác nhau.
 
-Trong bài này, bạn sẽ đi từ gốc đến ngọn trên cùng một màn hình **Bảng nhiệm vụ**: chỉnh cây semantics cho screen reader, kiểm soát focus/bàn phím, chịu được phóng chữ `200%` và độ tương phản WCAG, thiết lập đúng pipeline `gen_l10n` hiện hành (không dùng synthetic package đã bị gỡ bỏ), rồi khóa lại bằng bộ widget test và checklist kiểm tra thực tế.
+Kiểm tra **Bảng nhiệm vụ** bằng screen reader, bàn phím và cỡ chữ `200%`. Nội dung giao diện lấy từ file ARB qua `gen_l10n`; các kiểm thử cần kiểm tra cả bố cục RTL, focus và cách trình đọc màn hình gọi tên từng điều khiển.
 
 ## Cây Semantics và cách screen reader đọc màn hình nhiệm vụ
 
@@ -462,7 +462,7 @@ Còn một bẫy rất thực tế với **BiDi (Bidirectional text — văn b�
 
 ## Ví dụ tổng hợp: màn hình Bảng nhiệm vụ đạt chuẩn accessibility và đa ngôn ngữ
 
-Khung dưới đây dẫn bạn đi qua từng điểm mấu chốt trong `lib/main.dart` của màn hình **Bảng nhiệm vụ** — bản mã nguồn đầy đủ đã được biên dịch và chạy qua toàn bộ 6 widget test trên Flutter 3.50.1.
+Trong `lib/main.dart`, widget gốc thiết lập locale; màn hình lấy chuỗi đã dịch và khai báo semantics cho từng thao tác. Mã mẫu đã qua 6 widget test trên Flutter 3.50.1.
 
 ```code-walkthrough
 title: Các điểm quyết định về accessibility và i18n trong TaskBoardScreen

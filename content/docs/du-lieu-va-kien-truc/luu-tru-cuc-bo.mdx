@@ -7,7 +7,7 @@ Người dùng mở ứng dụng quản lý nhiệm vụ, chọn bộ lọc "ch�
 
 Cách gộp chung đó chạy ổn vào ngày đầu tiên, nhưng sớm để lộ ba rắc rối thực tế: token phiên nằm dạng văn bản thuần trong file cấu hình của máy, mỗi lần sửa một nhiệm vụ bạn phải mã hóa và ghi đè lại cả cục JSON, còn khi thêm một trường dữ liệu mới thì không có cơ chế nâng cấp schema rõ ràng.
 
-Bài này dùng cùng một ứng dụng mẫu — **TaskBoard** — với bốn mảnh dữ liệu quen thuộc (bộ lọc UI, file sao lưu, kho nhiệm vụ và token phiên giả định) để giúp bạn chọn đúng cơ chế lưu trữ cục bộ, phân biệt ba API của `shared_preferences`, xử lý tương thích đa nền tảng, lên kế hoạch migration và đặt đúng kỳ vọng bảo mật cho dữ liệu nhạy cảm.
+Trong TaskBoard, lưu bộ lọc bằng preferences và dùng file cho bản sao lưu. Danh sách nhiệm vụ cần kho truy vấn được, còn token phiên cần cơ chế lưu trữ dành cho dữ liệu nhạy cảm.
 
 <Callout type="info" title="Phạm vi và dữ liệu mẫu">
   Bài giả định bạn đã quen `Future`/`async` và parse JSON ở bài [HTTP và JSON](/docs/du-lieu-va-kien-truc/http-va-json/). Mọi chuỗi token và bản ghi nhiệm vụ trong bài đều là **dữ liệu demo** (`demo_...`), không phải thông tin xác thực thật. Khi tổ chức tầng trừu tượng cho các kho lưu trữ này, bạn có thể đọc nối tiếp sang bài [Repository và ViewModel](/docs/du-lieu-va-kien-truc/repository-va-view-model/).
@@ -235,7 +235,7 @@ Một lỗi âm thầm rất dễ gặp khi lưu file JSON là gọi thẳng `sn
 
 Cách xử lý tiêu chuẩn là **ghi nguyên tử (atomic write)**: ghi toàn bộ nội dung mới ra một tệp tạm cùng thư mục (`tasks_backup.json.tmp`) kèm `flush: true`, sau đó gọi `rename()` sang tên tệp đích. Trên cùng một hệ thống tệp, thao tác đổi tên thay thế tệp đích trong một bước duy nhất nên tệp đích luôn ở trạng thái cũ hoàn chỉnh hoặc mới hoàn chỉnh.
 
-Ví dụ dưới đây viết bằng Dart thuần (`dart:io` + `dart:convert`) để bạn tách lớp lưu file khỏi `path_provider` — khi chạy thật bạn truyền `await getApplicationDocumentsDirectory()`, còn khi viết unit test bạn truyền thư mục tạm `Directory.systemTemp.createTemp(...)`.
+Truyền thư mục lưu vào lớp ghi file (`dart:io` và `dart:convert`). Ứng dụng Flutter lấy thư mục từ `await getApplicationDocumentsDirectory()`; unit test dùng `Directory.systemTemp.createTemp(...)`.
 
 ```dart title="lib/storage/task_snapshot_file_store.dart"
 import 'dart:convert';
@@ -460,7 +460,7 @@ Hiểu lớp bên dưới của từng hệ điều hành sẽ giúp bạn trán
 
 ### Ví dụ lưu token phiên giả định và ranh giới bảo mật
 
-Đoạn mã dưới đây bọc `FlutterSecureStorage` sau một interface `SessionTokenStore` gọn gàng. Mọi giá trị minh họa đều dùng tiền tố `demo_` và có nhánh tự phục hồi nếu bản mã hóa bị hỏng sau khi khôi phục máy.
+`SessionTokenStore` bọc `FlutterSecureStorage` để phần còn lại của ứng dụng không phụ thuộc API của plugin. Các giá trị có tiền tố `demo_`; nếu không giải mã được dữ liệu đã lưu, ứng dụng cần xử lý lỗi và khôi phục phiên thay vì tiếp tục dùng dữ liệu lỗi.
 
 ```dart title="lib/storage/session_token_store.dart"
 import 'package:flutter/foundation.dart';

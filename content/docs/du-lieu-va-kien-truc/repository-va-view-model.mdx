@@ -5,7 +5,7 @@ description: "Tách UI khỏi nguồn dữ liệu bằng repository, service và
 
 Hình dung bạn vừa hoàn thiện xong tầng gọi API ở bài [HTTP và JSON](/docs/du-lieu-va-kien-truc/http-va-json/) và nhanh tay đặt thẳng lời gọi mạng, bước `jsonDecode`, cùng ba biến `_isLoading`, `_error`, `_tasks` vào trong `State` của màn hình danh sách việc cần làm. Lúc mới có mỗi danh sách đơn giản, mọi thứ chạy ổn. Nhưng chỉ cần thêm nút **Thử lại** khi mất mạng, thêm nút **Làm mới** mà không xóa trắng danh sách cũ, rồi muốn viết unit test cho luồng lỗi đó mà không cần dựng cả cây widget hay gọi máy chủ thật, toàn bộ màn hình lập tức dính chặt vào nhau.
 
-Bài này tách màn hình danh sách việc cần làm đó thành bốn phần gọn gàng — **View**, **ViewModel**, **Repository** và **Service** — rồi đi trọn một luồng **load / retry / refresh** có **`FakeTaskRepository`** để kiểm thử trong vài mili-giây. Bạn cũng sẽ chốt rõ ba quy tắc nền tảng: ranh giới I/O nằm ở đâu, ai sở hữu và gọi `dispose()`, hướng phụ thuộc chạy theo chiều nào, và quan trọng không kém — khi nào nên dừng ở kiến trúc nhẹ hơn thay vì ép mọi màn hình nhỏ đều chia đủ bốn lớp.
+View hiển thị trạng thái, ViewModel điều phối **load / retry / refresh**, Repository cung cấp dữ liệu và Service xử lý I/O. Thay Repository thật bằng `FakeTaskRepository` để kiểm thử luồng tải và lỗi mà không gọi máy chủ.
 
 <Callout type="info" title="Phạm vi và môi trường kiểm chứng">
   Bài này giả định bạn đã quen `StatefulWidget`, `ChangeNotifier` và `ListenableBuilder` ở bài [State chia sẻ](/docs/trang-thai-va-dieu-huong/state-chia-se/), cũng như cách tách lỗi HTTP/JSON ở bài [HTTP và JSON](/docs/du-lieu-va-kien-truc/http-va-json/). Toàn bộ mã nguồn và 9 bài unit/widget test trong trang đã được kiểm chứng cục bộ bằng `flutter analyze` (0 cảnh báo) và `flutter test -r expanded` trên **Flutter 3.50.1** và **Dart 3.14.0** mà không cần package bên thứ ba. Từ Flutter 3.47 trở đi, template `flutter create` dùng `import 'package:material_ui/material_ui.dart';`; nếu máy bạn dùng bản Flutter cũ hơn, chỉ cần đổi dòng đó thành `import 'package:flutter/material.dart';` — toàn bộ mã còn lại giữ nguyên.
@@ -300,7 +300,7 @@ class TaskDto {
 }
 ```
 
-Tiếp theo, `lib/data/services/task_api_service.dart` chỉ làm đúng một việc: gọi tầng truyền tải HTTP với `timeout`, kiểm tra `statusCode`, rồi giải mã JSON thành `List<TaskDto>`. Ví dụ dưới đây định nghĩa giao diện `HttpTransport` siêu gọn để bạn chạy thử ngay bằng Flutter SDK thuần không cần cài thêm package; trong ứng dụng thật dùng `package:http`, bạn chỉ việc viết một adapter 5 dòng gọi `http.Client.get(uri)` và `utf8.decode(response.bodyBytes)` như đã xây ở bài [HTTP và JSON](/docs/du-lieu-va-kien-truc/http-va-json/).
+Trong `lib/data/services/task_api_service.dart`, `TaskApiService` gọi `HttpTransport` với `timeout`, kiểm tra `statusCode` rồi giải mã phản hồi thành `List<TaskDto>`. Với `package:http`, adapter gọi `http.Client.get(uri)` và dùng `utf8.decode(response.bodyBytes)` như trong [HTTP và JSON](/docs/du-lieu-va-kien-truc/http-va-json/).
 
 ```dart
 import 'dart:async';
@@ -1186,7 +1186,7 @@ Mặc định mình chọn cách tiếp cận **bắt đầu nhỏ và chỉ tá
 | Tính năng gọi API có trạng thái tải/lỗi/retry, hoặc sắp thêm cache offline | Đủ 4 lớp: `View`, `ViewModel`, `Repository`, `Service` | Tách rõ biên giới I/O và `TaskRepository` interface để kiểm thử nhanh bằng `FakeRepository` và thêm cache sau này mà không sửa UI. |
 | Quy trình nghiệp vụ phức tạp lặp lại qua nhiều `ViewModel` (ví dụ ghép giỏ hàng, mã giảm giá và thanh toán) | Thêm một lớp `UseCase` / domain service **riêng cho tính năng đó** | Chỉ tách thêm khi thật sự có logic trùng lặp giữa nhiều `ViewModel`; tránh tạo `GetTasksUseCase` một dòng chỉ gọi lại `repository.fetchTasks()`. |
 
-Một điểm dễ gây nhầm lẫn nữa là đánh đồng "Repository và ViewModel" với một thư viện quản lý state duy nhất. Trong bài này, `TaskListViewModel` dùng `ChangeNotifier` có sẵn trong Flutter SDK để bạn không phải cài thêm gì. Nhưng ranh giới bốn lớp giữ nguyên y hệt nếu dự án của bạn chọn `AsyncNotifier` của Riverpod hay `Cubit`/`Bloc` của `flutter_bloc` — những thư viện đó chỉ thay cách `ViewModel` phát trạng thái và cách tiêm phụ thuộc, không thay thế vai trò của `Repository` hay `Service` (xem phân tích chi tiết ở bài [Chọn cách quản lý state](/docs/trang-thai-va-dieu-huong/chon-state-management/)).
+`TaskListViewModel` dùng `ChangeNotifier` có sẵn trong SDK. Nếu đổi sang `AsyncNotifier` của Riverpod hay `Cubit`/`Bloc` của `flutter_bloc`, phần thay đổi là cách phát trạng thái và truyền dependency. Repository vẫn cung cấp dữ liệu; Service vẫn giao tiếp với nguồn I/O. Xem [Chọn cách quản lý state](/docs/trang-thai-va-dieu-huong/chon-state-management/) để so sánh các lựa chọn.
 
 Nói ngắn gọn: hãy giữ **ranh giới giữa UI và I/O** thật rõ từ sớm, còn số lượng lớp trung gian thì chỉ tăng đúng lúc bài toán đòi hỏi.
 

@@ -5,7 +5,7 @@ description: "Chọn lớp kiểm thử theo phạm vi và tách phụ thuộc �
 
 Mỗi lần sửa một màn hình nhỏ — ví dụ thêm nút lọc nhiệm vụ đã xong hoặc đổi luật kiểm tra tiêu đề rỗng — bạn lại phải mở máy ảo, chờ build lại app rồi bấm thử từng nút bằng tay. Làm vậy vài lần đầu thì nhanh, nhưng chỉ cần app có thêm vài nhánh lỗi mạng hay trạng thái tải, kiểm thử thủ công sẽ bỏ sót lỗi rất dễ dàng. Ngược lại, nếu bạn cố nhồi mọi trường hợp vào integration test chạy trên thiết bị thật, bộ test sẽ vừa chậm vừa dễ gãy vặt.
 
-Bài này dùng đúng **một tính năng nhỏ** — danh sách nhiệm vụ có thể tải dữ liệu, thêm mới, đánh dấu hoàn thành và ẩn việc đã xong — để viết trọn vẹn cả ba lớp kiểm thử trong Flutter bằng `flutter_test` và `integration_test`. Trọng tâm của bài là giúp bạn biết mỗi lớp đang trả lời câu hỏi riêng nào, nắm chắc cơ chế `Finder`, `pump` / `pumpAndSettle`, cách viết **Fake** để tách phụ thuộc, lệnh chạy chính xác theo từng nền tảng, và ranh giới mà `integration_test` không thể chạm tới.
+Với danh sách nhiệm vụ, dùng unit test để kiểm tra logic lọc và xác thực tiêu đề, widget test để kiểm tra phản ứng của giao diện và integration test để kiểm tra một luồng từ đầu đến cuối trên đích chạy.
 
 <Callout type="info" title="Phạm vi và môi trường kiểm chứng">
   Bài này giả định bạn đã quen `ChangeNotifier`, `ListenableBuilder` và mô hình tách repository ở bài [Repository và ViewModel](/docs/du-lieu-va-kien-truc/repository-va-view-model/). Toàn bộ mã nguồn và 7 bài unit/widget test trong bài đã được kiểm chứng cục bộ bằng `flutter analyze` (0 cảnh báo) và `flutter test -r expanded` (7/7 pass) trên **Flutter 3.50.1** và **Dart 3.14.0** mà không cài thêm package ngoài SDK. File `integration_test/app_test.dart` đã được kiểm tra tĩnh bằng `flutter analyze`, nhưng chưa chạy đầu-cuối trên thiết bị thật vì môi trường kiểm chứng này chưa cài CMake cho Linux desktop và không gắn Android Emulator/ChromeDriver. Từ Flutter 3.47 trở đi, template `flutter create` dùng `import 'package:material_ui/material_ui.dart';`; nếu máy bạn dùng Flutter bản cũ hơn, chỉ cần đổi dòng đó thành `import 'package:flutter/material.dart';` và giữ nguyên phần mã còn lại.
@@ -1089,7 +1089,7 @@ Chạy `flutter devices` để xem máy bạn đang sẵn Android Emulator, iOS 
 
 ## Tài liệu tham khảo và bài tiếp theo
 
-Các nguồn chính thức từ Flutter và Dart được dùng để kiểm chứng lệnh và API trong bài:
+Tài liệu tham khảo:
 
 - [Testing Flutter apps (docs.flutter.dev)](https://docs.flutter.dev/testing/overview) — Tổng quan ba lớp kiểm thử và lưu ý giới hạn native UI của `integration_test`.
 - [An introduction to widget testing (docs.flutter.dev)](https://docs.flutter.dev/cookbook/testing/widget/introduction) và [Find widgets using finders](https://docs.flutter.dev/cookbook/testing/widget/finders).

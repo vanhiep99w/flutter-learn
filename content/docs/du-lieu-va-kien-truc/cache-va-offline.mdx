@@ -7,7 +7,7 @@ Người dùng mở **TaskBoard** khi đang ở tầng hầm gửi xe, trên chu
 
 Giải pháp không phải là đoán xem máy có đang online hay không rồi cầu mong request thành công. Giải pháp là thiết kế luồng **đọc ưu tiên kho cục bộ** (*offline-first read*): hiển thị ngay bản sao đã lưu trên thiết bị, đánh giá độ tươi của dữ liệu, âm thầm làm mới ở nền và giữ nguyên danh sách đang hiện nếu lượt làm mới thất bại.
 
-Bài này dùng đúng kịch bản **đọc danh sách nhiệm vụ lúc mất mạng** của TaskBoard để làm rõ năm khái niệm nền tảng (*local cache*, *freshness*, *stale data*, *refresh failure*, *source of truth*), giải thích vì sao bạn không được đồng nhất trạng thái kết nối mạng với Internet, và tách riêng bài toán **ghi dữ liệu khi mất mạng (hàng đợi và xung đột)** sang phần nâng cao. Cuối bài có bộ unit test chạy thật trên Dart thuần cùng kịch bản tái hiện thủ công để bạn tự kiểm chứng.
+Kiểm tra riêng hai tình huống: đọc nhiệm vụ đã lưu khi mất mạng và ghi thay đổi lúc offline. Đọc offline cần quy tắc về độ mới của cache và cách báo lỗi refresh; ghi offline còn cần hàng đợi đồng bộ và cách xử lý xung đột. Có tín hiệu Wi-Fi không có nghĩa là API truy cập được.
 
 <Callout type="info" title="Phạm vi và dữ liệu mẫu">
   Bài này nối tiếp cách gọi API và phân loại lỗi ở [HTTP và JSON](/docs/du-lieu-va-kien-truc/http-va-json/) và cách chọn kho lưu trữ ở [Lưu trữ cục bộ](/docs/du-lieu-va-kien-truc/luu-tru-cuc-bo/). Toàn bộ bản ghi nhiệm vụ và mốc thời gian trong bài đều là dữ liệu minh họa. Phần unit test ở cuối bài đã được chạy kiểm chứng trực tiếp bằng Dart SDK 3.14.0 trong thư mục tách biệt ngoài dự án.
@@ -97,7 +97,7 @@ Nói ngắn gọn: **mất dữ liệu đã hiển thị vì một lần refresh
 
 ## Ba kịch bản đọc từ cache trên cùng một kiến trúc
 
-Để thấy rõ sự khác biệt giữa *fresh hit*, *stale-while-revalidate* và *refresh failure*, sơ đồ tương tác dưới đây chạy ba kịch bản đọc danh sách nhiệm vụ trên cùng một kiến trúc gồm bốn thành phần của TaskBoard. Bạn có thể chuyển từng kịch bản hoặc bấm bước tiếp theo để quan sát đường đi cụ thể; các thành phần bị làm mờ là những thành phần không tham gia vào kịch bản đang chọn.
+Chuyển giữa *fresh hit*, *stale-while-revalidate* và *refresh failure*. So sánh dữ liệu nào hiển thị ngay và khi nào repository gọi API.
 
 ```d2 mode=flow layout=dagre title="Ba kịch bản đọc danh sách nhiệm vụ trong CachedTaskRepository"
 # @flow
@@ -171,7 +171,7 @@ Quan sát kỹ sự khác nhau ở hai kịch bản cuối: ở kịch bản 2, 
 
 ## Triển khai CachedTaskRepository theo mô hình stale-while-revalidate
 
-Bây giờ mình sẽ chuyển trực tiếp thiết kế trên thành mã Dart thuần, không khóa cứng vào một thư viện lưu trữ cụ thể nào. Bạn có thể lắp SQLite (`sqflite`/`drift`) hoặc lớp lưu tệp nguyên tử từ bài [Lưu trữ cục bộ](/docs/du-lieu-va-kien-truc/luu-tru-cuc-bo/) vào đằng sau giao diện `LocalTaskCache`, và lắp `TaskApiClient` từ bài [HTTP và JSON](/docs/du-lieu-va-kien-truc/http-va-json/) vào đằng sau `RemoteTaskSource`.
+`LocalTaskCache` có thể dùng SQLite (`sqflite`/`drift`) hoặc lớp ghi tệp nguyên tử trong [Lưu trữ cục bộ](/docs/du-lieu-va-kien-truc/luu-tru-cuc-bo/). `RemoteTaskSource` có thể bọc `TaskApiClient` từ [HTTP và JSON](/docs/du-lieu-va-kien-truc/http-va-json/). Hai interface giúp kiểm thử logic cache bằng Dart thuần, không cần mở cơ sở dữ liệu hay gọi mạng.
 
 ### Hợp đồng dữ liệu và kho đệm cục bộ
 

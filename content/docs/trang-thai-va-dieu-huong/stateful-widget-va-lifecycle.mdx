@@ -4,7 +4,7 @@ description: "Dùng setState, keys và các callback vòng đời để giữ tr
 ---
 
 <Callout type="info">
-  Bài này dùng một màn hình tải danh sách việc cần làm có thể chạy được để chỉ rõ lúc nào đọc `InheritedWidget`, cách phối hợp `initState`, `didChangeDependencies`, `didUpdateWidget` và `dispose`, vì sao `setState` phải đồng bộ, cách kiểm tra `mounted` sau `await`, dọn dẹp tài nguyên, chặn dữ liệu cũ đè dữ liệu mới và phân biệt vòng đời `State` với vòng đời toàn ứng dụng. Bạn nên đọc trước [Widget, Element và BuildContext](/docs/giao-dien/widget-tree/) và [Future, async/await và Stream](/docs/dart/future-va-stream/).
+  Khi màn hình tải việc cần làm, hãy đọc dữ liệu phụ thuộc vào tổ tiên trong `didChangeDependencies`, tải lại khi cấu hình đổi và bỏ qua kết quả đến sau khi màn hình bị đóng. Nếu chưa quen `BuildContext` hoặc `await`, xem [Widget, Element và BuildContext](/docs/giao-dien/widget-tree/) và [Future, async/await và Stream](/docs/dart/future-va-stream/).
 </Callout>
 
 ## Mục lục
@@ -38,7 +38,7 @@ Hình dung bạn xây một màn hình tải danh sách việc cần làm theo n
 2. Bạn bấm sang mục **Hôm nay** (mạng đang chậm), rồi đóng màn hình ngay lập tức. Nửa giây sau request trả về và gọi `setState()`, màn hình báo lỗi `setState() called after dispose()`.
 3. Bạn sửa lỗi trên bằng cách thêm `if (!mounted) return;`, nhưng khi bấm nhanh **Hôm nay** rồi đổi sang **Chờ xử lý**, danh sách **Chờ xử lý** hiện ra xong lại bị danh sách **Hôm nay** về muộn đè mất — trong khi nút **Chờ xử lý** vẫn đang được chọn.
 
-Cả ba lỗi này không đến từ việc Dart chạy sai, mà từ việc bạn đặt logic tải dữ liệu, đọc ngữ cảnh tổ tiên hoặc cập nhật UI sai thời điểm trong vòng đời của đối tượng `State`. Sau bài này, bạn sẽ biết chính xác mỗi callback chạy khi nào, nên đặt đoạn code nào ở đâu và cách khóa chặt mọi đường chạy bất đồng bộ.
+Cả ba lỗi xảy ra khi mã tải dữ liệu, đọc ngữ cảnh tổ tiên hoặc cập nhật UI chạy sai thời điểm trong vòng đời `State`.
 
 ## Bức tranh toàn cảnh vòng đời một đối tượng State
 
@@ -91,13 +91,13 @@ Có ba chi tiết trên sơ đồ rất dễ bị hiểu nhầm nếu bạn ch�
 
 ## Màn hình tải việc cần làm để quan sát toàn bộ vòng đời
 
-Để mọi quy tắc đều gắn với tình huống thật thay vì các hàm `print` rời rạc, mình dùng xuyên suốt một màn hình tên `TodoWorkspaceScreen` chứa panel `TodoListPanel`:
+`TodoWorkspaceScreen` chứa panel `TodoListPanel`. Panel tải lại danh sách khi người dùng đổi workspace hoặc khi cấu hình truy vấn thay đổi:
 
 - `WorkspaceScope` là một `InheritedWidget` (widget truyền dữ liệu xuống sâu theo cây `BuildContext` mà không phải chuyền qua từng constructor) cung cấp `workspaceId` (`'team-mobile'` hoặc `'team-web'`).
 - `TodoListPanel` là một `StatefulWidget` nhận `category` (`'today'` hoặc `'backlog'`) qua constructor, sở hữu ô tìm kiếm (`TextEditingController`), bộ hẹn giờ trì hoãn gõ phím (`Timer` để **debounce** — chờ người dùng ngừng gõ 300 ms mới gọi tải dữ liệu), và một `AppLifecycleListener` để theo dõi trạng thái toàn ứng dụng.
-- Hàm `demoTodoLoader` cố tình để danh mục `'today'` mất 500 ms còn `'backlog'` chỉ mất 120 ms, giúp bạn quan sát trực tiếp tình huống request cũ về sau request mới.
+- `demoTodoLoader` mất 500 ms với `'today'` và 120 ms với `'backlog'`. Đổi nhanh từ `'today'` sang `'backlog'` để thấy request cũ có thể hoàn tất sau request mới.
 
-Bạn có thể dán toàn bộ đoạn code dưới đây vào `lib/main.dart` của một project mới tạo bằng `flutter create` và chạy bằng `flutter run`. Khung từng bước sau chỉ thẳng vào năm vùng vòng đời quan trọng nhất trong `_TodoListPanelState`.
+Dán đoạn code vào `lib/main.dart` của dự án tạo bằng `flutter create`, rồi chạy `flutter run`.
 
 ```code-walkthrough
 title: Màn hình tải danh sách việc cần làm theo vòng đời State (lib/main.dart)
@@ -798,7 +798,7 @@ Bảng dưới đây tổng hợp các triệu chứng thực tế bạn hay đ�
 
 ## Tự kiểm tra trên máy của bạn
 
-Đừng chỉ đọc rồi gật đầu — bộ widget test dưới đây kiểm chứng tự động toàn bộ 8 khẳng định cốt lõi trong bài bằng `Completer` (công cụ của `dart:async` giúp bạn chủ động quyết định thời điểm một `Future` hoàn tất để tái hiện chính xác race condition).
+Dùng widget test và `Completer` từ `dart:async` để kiểm soát chính xác thứ tự hoàn tất của các lần tải:
 
 ### Chạy bộ widget test kiểm chứng 8 kịch bản
 

@@ -5,7 +5,7 @@ description: "Đi từ state cục bộ đến dữ liệu chia sẻ và route h
 
 Làm xong vài màn hình tĩnh đầu tiên, bạn bắt đầu nối các tương tác thật: gõ vào ô tìm kiếm, chọn chip lọc công việc, đánh dấu hoàn thành rồi chạm vào một mục để mở `/tasks/2?tab=notes`. Lúc này, câu hỏi khó không còn là cú pháp `setState()` viết thế nào, mà là **mỗi mảnh dữ liệu đang đổi kia nên thuộc về lớp nào**. Nếu dồn hết vào một kho toàn cục, widget không liên quan sẽ vẽ lại thừa và tài nguyên dễ bị rò rỉ; nếu giữ tất cả trong `StatefulWidget`, widget anh em không đọc được và chỉ cần bấm F5 trên trình duyệt hay mở từ deep link (đường dẫn mở thẳng vào một màn hình sâu trong ứng dụng) là mất sạch ngữ cảnh.
 
-Nhóm bài **Trạng thái và điều hướng** giúp bạn tách rạch ròi ba lớp trạng thái đó và nối chúng lại thành một luồng thống nhất. Thay vì học thuộc API rời rạc hay cài ngay thư viện quản lý state từ ngày đầu, bạn sẽ đi lần lượt qua vòng đời `StatefulWidget`, chia sẻ state bằng công cụ có sẵn của Flutter SDK, tiêu chí chọn Provider, Riverpod hay BLoC, rồi khép lại bằng `Navigator` và `go_router`.
+Quản lý vòng đời của state cục bộ trước, rồi nâng state lên khi nhiều widget cần đọc hoặc cập nhật nó. Với thông tin phải khôi phục từ deep link, như ID và tab của nhiệm vụ đang mở, hãy đặt nó trong URL.
 
 <Callout type="info" title="Điều kiện đọc và mốc đầu ra của nhóm">
   Nhóm này giả định bạn đã nắm mô hình cây widget ở bài [Widget, Element và BuildContext](/docs/giao-dien/widget-tree/) và xử lý bất đồng bộ cơ bản ở bài [Future, async/await và Stream](/docs/dart/future-va-stream/). Đọc xong bốn bài, bạn sẽ tự phân loại được mọi biến trạng thái vào **UI state**, **shared state** hoặc **route state**, quản lý vòng đời và `dispose()` an toàn, biết khi nào SDK là đủ so với cài package ngoài, và thiết kế được tuyến đường hỗ trợ deep link.
@@ -29,9 +29,9 @@ Tài liệu chính thức của Flutter thường chia trạng thái làm hai nh
 
 ### Bóc tách từng biến state trên luồng bảng công việc
 
-Hãy ghép trực tiếp các ví dụ được mở chi tiết xuyên suốt bốn bài trong nhóm thành một tình huống quen thuộc: bạn mở bảng công việc của một workspace, gõ từ khóa vào ô tìm kiếm, chọn chip lọc trên `FilterBar` để thu gọn `TaskList`, rồi chạm vào công việc số `2` để đi tới địa chỉ `/tasks/2?tab=notes` trên màn hình chi tiết `TaskDetailScreen`.
+Bạn mở bảng công việc của một workspace, gõ từ khóa, chọn chip lọc rồi mở chi tiết một nhiệm vụ. Mỗi thao tác cần lưu thông tin ở một phạm vi khác nhau.
 
-Nhìn trên cùng một luồng đó, mỗi mảnh dữ liệu có phạm vi đọc và vòng đời hoàn toàn khác nhau:
+Ba phạm vi state trong luồng này:
 
 - **UI state (state cục bộ / ephemeral state):** chỉ đúng một widget cần biết và có thể bỏ đi ngay khi widget rời khỏi cây. Ở bài 1, đó là `TextEditingController` của ô tìm kiếm và bộ hẹn giờ `Timer` dùng để **debounce** (chờ người dùng ngừng gõ 300 ms mới gọi tải dữ liệu) bên trong `TodoListPanel`, cùng những chi tiết như ô input đang focus hay một mục đang mở rộng. Đặt chúng ngay trong `StatefulWidget` và dọn sạch trong `dispose()` giúp phạm vi ảnh hưởng nhỏ nhất.
 - **Shared state (state chia sẻ):** từ hai widget trở lên cần đọc hoặc cùng cập nhật một **source of truth** (nguồn sự thật duy nhất). Ở bài 1 và bài 2, đó là `workspaceId` truyền qua `WorkspaceScope` (`InheritedWidget`), bộ lọc `TaskFilter` và danh sách `_tasks` dùng chung giữa `FilterBar` với `TaskList`, hay cờ đang tải và thông báo lỗi trong `TaskBoardController` và `OrderListController` ở bài 3. Lưu ý một ranh giới quan trọng: shared state ở tầng UI chỉ giữ trạng thái sẵn sàng cho màn hình hiển thị, còn nguồn dữ liệu bền vững và chiến lược cache thuộc về `Repository`.

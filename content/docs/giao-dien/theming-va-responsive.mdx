@@ -4,7 +4,7 @@ description: "Dùng Material 3, ThemeData và breakpoint theo không gian thực
 ---
 
 <Callout type="info" title="Phạm vi và môi trường kiểm chứng">
-  Bài này dùng một màn hình **Bảng nhiệm vụ** làm ví dụ xuyên suốt để bạn tổ chức màu sáng/tối bằng Material 3 (`ThemeData`, `ColorScheme`, `ThemeExtension`) và đổi bố cục theo không gian thực tế (`MediaQuery.sizeOf` kết hợp `LayoutBuilder`). Toàn bộ mã mẫu và 6 widget test trong bài đã được kiểm chứng bằng `flutter analyze` và `flutter test` trên Flutter 3.50.1 / Dart 3.14.0.
+  Dùng `ThemeData` và `ColorScheme` của Material 3 để đổi bảng màu; dùng `LayoutBuilder` khi bố cục phụ thuộc vào chiều rộng widget cha cấp. Mã mẫu và 6 widget test đã chạy bằng `flutter analyze` và `flutter test` trên Flutter 3.50.1 / Dart 3.14.0.
 </Callout>
 
 ## Mục lục
@@ -31,7 +31,7 @@ Bạn vừa dựng xong một màn hình **Bảng nhiệm vụ** trông rất g�
 
 Điểm chung của cả ba lỗi này là bạn đang viết giao diện cho **một ảnh chụp cố định** thay vì mô tả quy tắc thích ứng. Ở góc độ màu sắc, mã cứng kiểu `Colors.black87` hay `Colors.grey[100]` không tự đổi theo độ sáng nền. Ở góc độ bố cục, giả định "điện thoại thì hẹp, tablet thì rộng" sụp đổ ngay khi người dùng bật đa cửa sổ (multi-window), xoay máy, dùng điện thoại gập hoặc kéo hẹp trình duyệt.
 
-Trong bài này, bạn sẽ xây một màn hình **Bảng nhiệm vụ** có đủ hai khả năng: tự đổi bộ màu hài hòa giữa light và dark mode bằng Material 3, đồng thời tự sắp xếp lại thanh điều hướng, số cột và thẻ chi tiết theo đúng khoảng không gian mà màn hình đang có.
+**Bảng nhiệm vụ** có một danh sách, thanh điều hướng và khung chi tiết. Khi cửa sổ rộng hơn, thanh điều hướng chuyển vị trí và khung chi tiết nằm cạnh danh sách. Màu của cả hai bố cục lấy từ cùng một hệ thống theme.
 
 ## Tổ chức màu sắc với Material 3, ThemeData và ColorScheme
 

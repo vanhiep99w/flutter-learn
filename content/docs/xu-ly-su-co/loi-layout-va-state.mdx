@@ -5,11 +5,9 @@ description: "Khoanh vùng overflow, constraints vô hạn và cập nhật stat
 
 Một lỗi nhỏ trong cây widget Flutter rất dễ tạo ra hơn 200 dòng chữ đỏ trong console: sọc vàng đen báo `RenderFlex overflowed`, một tràng mười mấy lỗi liên tiếp kết thúc bằng `Null check operator used on a null value`, hoặc màn hình vừa bấm Back thì văng `setState() called after dispose()`. Phản xạ thường thấy là nhìn dòng cuối cùng của terminal, tìm trên mạng một dòng sửa nhanh rồi bọc thử `Expanded`, `shrinkWrap: true` hoặc `if (mounted)` cho tới khi hết chữ đỏ. Cách sửa kiểu đoán mò này dễ chữa nhầm triệu chứng và để lại lỗi ngầm ở màn hình hẹp hoặc rò rỉ bộ nhớ.
 
-Bài này dạy bạn **cách đọc bản báo lỗi (`FlutterErrorDetails`) và stack trace của Flutter** qua ba lỗi thực tế có thể tái hiện ngay trên cùng một màn hình quản lý phiếu hỗ trợ (**TicketDetail**): `RenderFlex overflow`, `Vertical viewport was given unbounded height` và `setState() called after dispose()`. Với mỗi lỗi, mình sẽ đi theo đúng bốn bước: tái hiện gọn, giải mã từng dòng log, bóc tách các cách sửa sai hay thử, rồi chốt bản sửa đúng kèm bài kiểm thử tự động.
+Bắt đầu từ dòng lỗi gốc và stack trace trong `FlutterErrorDetails`. Trên màn hình **TicketDetail**, ba điểm cần kiểm tra là `Row` tràn ngang, `ListView` thiếu giới hạn chiều cao và callback chạy sau khi `State` đã bị hủy.
 
-<Callout type="info" title="Phạm vi và môi trường kiểm chứng">
-  Bài này tập trung vào kỹ năng **đọc log lỗi, đọc stack trace, loại trừ cách sửa sai và tự kiểm chứng bản sửa**. Khi cần đào sâu phần nền tảng đằng sau, bài sẽ dẫn sang các bài chuyên sâu tương ứng.
-
+<Callout type="info" title="Môi trường kiểm chứng">
   Toàn bộ đoạn log lỗi, mã mẫu `error_demos.dart` và 6 bài widget test ở cuối bài đã được chạy và kiểm chứng cục bộ trên **Flutter 3.50.1** và **Dart 3.14.0** (`flutter analyze` không có cảnh báo, `flutter test -r expanded` pass 6/6). Từ Flutter 3.47 trở đi, template `flutter create` dùng `import 'package:material_ui/material_ui.dart';`; nếu máy bạn dùng bản Flutter cũ hơn, hãy đổi dòng đó thành `import 'package:flutter/material.dart';` mà giữ nguyên phần mã còn lại.
 </Callout>
 
@@ -625,7 +623,7 @@ Khi console hiện lỗi mới, bạn có thể đối chiếu nhanh chuỗi nh�
 
 ## Lỗi dễ gặp khi tự gỡ lỗi và đọc log Flutter
 
-Kể cả khi đã hiểu lý thuyết layout và vòng đời `State`, bốn thói quen dưới đây vẫn rất dễ làm bạn mất thời gian oan:
+Khi xử lý sự cố, tránh bốn thói quen sau:
 
 - **Đọc từ đáy terminal lên thay vì cuộn lên lỗi #1:** Với lỗi layout, 90% nội dung ở cuối console là lỗi dây chuyền (`hasSize`, `RenderBox was not laid out`, thậm chí `Null check operator`). Luôn bắt đầu từ khối lỗi đầu tiên xuất hiện sau thao tác vừa chạy.
 - **Chỉ tin dòng `The relevant error-causing widget was:` mà bỏ qua khối `RenderObject`:** Ở lỗi overflow dòng này thường trỏ đúng file của bạn, nhưng ở lỗi unbounded viewport hoặc lỗi nằm trong widget bọc bởi Material/Cupertino, nó có thể trỏ vào `StretchingOverscrollIndicator` hay `CustomMultiChildLayout` bên trong SDK. Khi đó, hãy đọc `constraints:` và cây `descendants` ở cuối khối lỗi (hoặc mở Flutter Inspector).

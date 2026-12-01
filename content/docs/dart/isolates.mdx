@@ -5,7 +5,7 @@ description: "Phân biệt bất đồng bộ I/O với xử lý song song qua i
 
 Bạn gọi API lấy danh sách 40.000 sản phẩm bằng `async`/`await`, màn hình đang quay loading rất mượt. Nhưng ngay khoảnh khắc response tải xong và hàm `jsonDecode` bắt đầu chạy, vòng quay khựng hẳn lại, bấm nút cũng không ăn. Tại sao đã gắn `async` rồi mà giao diện vẫn đứng?
 
-Câu trả lời nằm ở sự khác biệt giữa **chờ I/O** và **tính toán CPU-bound**. Bài này giúp bạn nhìn rõ ranh giới đó, biết khi nào cần tách việc sang **isolate** bằng `Isolate.run`, khi nào nên dựng một worker sống lâu bằng `Isolate.spawn`, cách ước lượng chi phí truyền dữ liệu qua port, và những điểm khác biệt quan trọng khi ứng dụng Flutter chạy trên web với hàm `compute`.
+**Chờ I/O** và **tính toán CPU-bound** là hai việc khác nhau. `await` cho phép chờ I/O mà không giữ luồng xử lý giao diện. Nó không tự chuyển bước parse JSON sang isolate khác; trên native, dùng `Isolate.run` khi phép tính đủ nặng để làm UI khựng.
 
 <Callout type="info" title="Phạm vi và kiến thức nền">
   Bài này nối tiếp [Future, async/await và Stream](/docs/dart/future-va-stream/). Các ví dụ native Dart CLI trong bài đã được chạy kiểm chứng trên Dart SDK `3.14.0`; phần `compute` và giới hạn trong Flutter được đối chiếu với tài liệu chính thức của Flutter và mã nguồn `package:flutter/foundation.dart` (Flutter `3.50.1`).
@@ -118,7 +118,7 @@ Chỉ trong một lời gọi, `Isolate.run()` tự lo trọn vòng đời của
 
 ### Ví dụ chạy thực tế bằng Dart CLI
 
-Để thấy tận mắt sự khác biệt mà không cần dựng cả một dự án Flutter, đoạn mã dưới đây tạo một chuỗi JSON giả lập gồm 40.000 sản phẩm (~3,75 MB), rồi bật một `Timer.periodic` gõ nhịp mỗi `16 ms` đóng vai trò nhịp vẽ 60fps. Hàm `measureWithHeartbeat` đo khoảng trễ lớn nhất giữa hai nhịp (`maxGapMs`) khi chạy cùng hàm `parseAndSummarize` theo hai cách: gắn `async` trên main isolate và đẩy sang `Isolate.run`. Cuối hàm `main()`, bạn kiểm chứng luôn việc sửa biến toàn cục `globalCounter` trong worker.
+Chương trình tạo JSON giả lập gồm 40.000 sản phẩm (khoảng 3,75 MB). Một `Timer.periodic` chạy mỗi `16 ms` để mô phỏng nhịp khung hình 60 Hz. So sánh `maxGapMs` khi parse trên main isolate và bằng `Isolate.run`; sau đó kiểm tra giá trị `globalCounter` ở hai isolate.
 
 ```dart
 import 'dart:async';

@@ -5,7 +5,7 @@ description: "Chẩn đoán các vấn đề thường gặp từ môi trường
 
 Màn hình bỗng hiện dải sọc vàng đen, danh sách cuộn khựng trên điện thoại, hay vừa kéo nhánh mới về thì `flutter run` đổ ra cả trăm dòng đỏ. Phản xạ quen thuộc nhất lúc đó là sửa ngay theo cảm giác: bọc thêm `Expanded`, rải `const`, hoặc gõ `flutter clean` rồi `flutter upgrade` cho hết báo lỗi. Cách làm này thường xóa mất dấu vết ban đầu, kéo thêm biến số mới vào sự cố và khiến một lỗi nhỏ mất hàng giờ khoanh vùng.
 
-Nhóm **Gỡ lỗi và hiệu năng** được tổ chức như một bản đồ điều hướng theo triệu chứng. Thay vì đọc dài từ đầu đến cuối khi đang kẹt lỗi, bạn dừng lại một phút để chốt **mốc quan sát** trước khi sửa, rồi rẽ thẳng vào đúng một trong bốn bài chuyên sâu tùy vấn đề đang nằm ở công cụ quan sát, tốc độ khung hình và bộ nhớ, layout và state, hay môi trường build.
+Trước khi sửa, ghi lại lỗi đầu tiên, thao tác tái hiện và chế độ chạy. Sau đó chọn nhánh theo triệu chứng: công cụ chẩn đoán, hiệu năng và bộ nhớ, layout/state hoặc môi trường build.
 
 <Callout type="info" title="Cách dùng nhóm bài này">
   Bạn có thể dùng nhóm này theo hai cách: **tra nhanh theo triệu chứng** khi đang xử lý sự cố thực tế, hoặc **đọc lần lượt từ bài 1 đến bài 4** để xây thói quen chẩn đoán có hệ thống trước khi đưa ứng dụng lên bản release. Nếu muốn đọc cây widget và vòng đời dễ hơn, nên nắm trước phần nền ở [Widget và giao diện](/docs/giao-dien/) và [Trạng thái và điều hướng](/docs/trang-thai-va-dieu-huong/).

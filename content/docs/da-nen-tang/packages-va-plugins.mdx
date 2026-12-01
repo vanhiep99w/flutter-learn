@@ -5,7 +5,7 @@ description: "Đánh giá tương thích nền tảng và chọn plugin dựa tr
 
 Ứng dụng của bạn cần mở một đường dẫn trình duyệt, chọn ảnh từ máy ảnh hoặc định dạng tiền tệ. Bạn lên [pub.dev](https://pub.dev) tìm thử và thấy ngay năm, sáu gói cùng giải quyết một bài toán. Chọn đại gói đứng đầu kết quả tìm kiếm hoặc gói có nhiều lượt tải nhất là cách nhanh nhất để kéo vào dự án một plugin đã ngừng bảo trì, thiếu bản cài đặt cho Web hoặc làm gãy bản build Xcode sau lần nâng cấp Flutter tiếp theo.
 
-Bài này đưa ra một quy trình chọn dependency thực tế cho ứng dụng Flutter: phân biệt gói thuần Dart với Flutter plugin, đọc đúng phạm vi hỗ trợ nền tảng và chi phí cấu hình native, đánh giá license cùng tín hiệu bảo trì mà không bị đánh lừa bởi lượt tải, rồi quản lý phiên bản an toàn bằng `pubspec.lock`, `flutter pub add` và `flutter pub outdated`.
+Trước khi thêm dependency, hãy kiểm tra gói có chạy trên đích bạn cần, có đòi cấu hình native không và ai sẽ bảo trì nó. Dùng `flutter pub add` để thêm gói và `flutter pub outdated` để xem các phiên bản có thể nâng.
 
 <Callout type="info" title="Phạm vi bài này">
   Các lệnh CLI, cây gói và đầu ra trong bài được chạy kiểm chứng trực tiếp trên **Flutter 3.50.1** (kèm **Dart 3.14.0**) trong một dự án mẫu tách biệt. Nếu bạn chưa quen cấu trúc `pubspec.yaml` hay cách phân biệt `dependencies` với `dev_dependencies`, hãy đọc trước [Cấu trúc dự án và pubspec.yaml](/docs/nen-tang/cau-truc-du-an/).

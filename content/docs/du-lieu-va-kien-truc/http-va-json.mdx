@@ -5,7 +5,7 @@ description: "Gọi API, chuyển đổi JSON và phân biệt lỗi mạng, HTT
 
 Hình dung bạn đang xây màn hình danh sách nhiệm vụ (task) cho một ứng dụng Flutter. Chỉ với một dòng `http.get(...)` đặt thẳng trong màn hình, tính năng chạy êm trên máy cá nhân khi mạng khỏe và backend trả đúng mẫu. Thế nhưng ngoài thực tế, chỉ cần điện thoại mất sóng, máy chủ trả `422`/`503` kèm trang HTML, hoặc backend đổi trường `"done"` từ `bool` sang chuỗi `"false"`, mọi thứ bắt đầu vỡ. Ứng dụng có thể treo vô hạn, sập thẳng với `TypeError`, hoặc hiện chung một thông báo lỗi mơ hồ khiến người dùng không biết nên thử lại hay sửa dữ liệu nhập.
 
-Bài này dùng một API nhiệm vụ minh họa trên tên miền giả lập `tasks.example.invalid` — không cần máy chủ thật hay credential — để xây trọn tầng gọi HTTP bằng `package:http`. Bạn sẽ tổ chức việc tiêm và quản lý quyền sở hữu `http.Client`, kiểm soát mã trạng thái và `timeout`, parse JSON có kiểm tra kiểu, tách rạch ròi ba lớp lỗi (mạng, HTTP status, định dạng dữ liệu), rồi kiểm thử toàn bộ các tình huống đó trong vài mili-giây bằng `MockClient`.
+API demo dùng `tasks.example.invalid`. Tiêm `http.Client` để kiểm tra lỗi mạng, HTTP status và JSON sai kiểu bằng `MockClient`, không cần máy chủ thật hay token.
 
 <Callout type="info" title="Phạm vi và môi trường kiểm chứng">
   Toàn bộ ví dụ và bài test trong trang này đã được kiểm tra bằng `dart analyze` và `dart test` trên Dart SDK 3.14.0 (`environment: sdk: ^3.5.0`) cùng `package:http` 1.6.0 và `package:test` 1.32.0 trong thư mục tạm độc lập. Mọi URL đều dùng tên miền minh họa `tasks.example.invalid`, không gọi mạng thật và không yêu cầu token xác thực.
@@ -34,7 +34,7 @@ Bài này dùng một API nhiệm vụ minh họa trên tên miền giả lập 
 
 ## Hợp đồng HTTP của API nhiệm vụ
 
-Trước khi viết dòng code Dart nào, bạn cần nhìn rõ chính xác những gì đi qua giao thức HTTP. API nhiệm vụ trong bài gồm ba thao tác quen thuộc: lấy danh sách (`GET /api/v1/tasks`), tạo nhiệm vụ mới (`POST /api/v1/tasks`), và xóa nhiệm vụ (`DELETE /api/v1/tasks/{id}`).
+API nhiệm vụ có ba thao tác: lấy danh sách (`GET /api/v1/tasks`), tạo nhiệm vụ (`POST /api/v1/tasks`) và xóa nhiệm vụ (`DELETE /api/v1/tasks/:id`).
 
 Khối minh họa tĩnh dưới đây đặt bốn tình huống cạnh nhau: hai phản hồi thành công (`200 OK`, `201 Created`), một lỗi xác thực dữ liệu (`422 Unprocessable Content`), và một phản hồi tưởng chừng thành công (`200 OK`) nhưng sai kiểu trường `"done"`.
 

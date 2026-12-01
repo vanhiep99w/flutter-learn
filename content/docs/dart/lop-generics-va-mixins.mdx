@@ -5,7 +5,7 @@ description: "Mô hình hóa dữ liệu bằng constructors, interfaces, generi
 
 Khi mới viết một ứng dụng quản lý công việc bằng Dart, cách nhanh nhất là tạo một lớp `Task` với toàn bộ thuộc tính mở công khai, gán trạng thái bằng chuỗi `'done'` rồi nhét mọi thứ vào `Map<String, dynamic>`. Cách đó chạy được ở màn hình đầu tiên, nhưng chỉ cần thêm một tính năng mới là lỗi bắt đầu xuất hiện rải rác: tiêu đề rỗng lọt vào danh sách, trạng thái bị gõ nhầm thành `'donee'`, hay một hàm lưu trữ vô tình nhận sai kiểu dữ liệu mà trình biên dịch không hề báo động.
 
-Bài này đi cùng bạn qua một mô hình nhiệm vụ nhỏ chạy ngay bằng Dart CLI. Bạn sẽ dùng constructor và encapsulation để khóa dữ liệu ngay từ lúc tạo đối tượng, phân biệt rõ khi nào nên dùng `extends` hay `implements`, viết kho lưu trữ an toàn kiểu với generics, và tách hành vi dùng chung bằng `mixin` mà không nhầm nó với đa kế thừa constructor.
+Dùng constructor để chặn trạng thái không hợp lệ ngay khi tạo `Task`. Khi cần thêm kho lưu trữ hoặc hành vi dùng chung, tách hợp đồng bằng `implements`, giữ an toàn kiểu bằng generics và dùng `mixin` cho hành vi phù hợp.
 
 <Callout type="info" title="Phạm vi và kiến thức nền">
   Bài viết giả định bạn đã nắm kiểu dữ liệu, null safety và collections ở hai bài trước ([Kiểu dữ liệu và null safety](/docs/dart/kieu-du-lieu-va-null-safety/), [Hàm và collections](/docs/dart/ham-va-collections/)). Các ví dụ đều chạy trực tiếp bằng Dart CLI (đã kiểm chứng trên Dart SDK 3.14). Bài tập trung vào thiết kế lớp thực dụng trong Dart 3 và chủ động không liệt kê toàn bộ ma trận class modifier; phần `sealed` sẽ có bài riêng ở [Records, patterns và sealed classes](/docs/dart/records-va-patterns/).
@@ -44,7 +44,7 @@ Giả sử bạn đang xây lõi nghiệp vụ cho một ứng dụng quản lý
 - Có kho lưu trữ nhiệm vụ (`Repository`) để lúc viết test lưu trên RAM, còn sau này có thể thay bằng SQLite hoặc API mà không phải sửa logic gọi nó.
 - Cần ghi lại nhật ký thao tác (`audit log`) mỗi khi lưu dữ liệu, và có thể tái sử dụng cơ chế ghi log đó cho các repository khác trong tương lai.
 
-Bốn yêu cầu này ánh xạ thẳng sang bốn công cụ của Dart: **constructor & encapsulation**, **`extends` vs `implements`**, **generics**, và **mixin**. Mình sẽ đi từng phần trên chính tập mã nhiệm vụ này để bạn thấy rõ từng mảnh ghép giải quyết vấn đề nào.
+Constructor kiểm tra dữ liệu của từng nhiệm vụ. Interface và generics giữ cho kho lưu trữ nhận đúng kiểu, còn mixin bổ sung hành vi mà không đổi lớp cha.
 
 ## Constructors và encapsulation cho lớp Task
 
@@ -52,7 +52,7 @@ Một mô hình dữ liệu tốt nên làm cho **trạng thái không hợp l�
 
 ### Cách tổ chức constructor và ẩn trạng thái
 
-Trong đoạn mã dưới đây, hãy bấm qua từng bước để xem cách một lớp `Task` vừa gọn gàng, vừa chặn dữ liệu hỏng ngay tại cửa vào. Mình dùng `enum` (kiểu liệt kê tập giá trị cố định) cho `TaskStatus` để trình biên dịch bắt ngay lỗi gõ nhầm trạng thái.
+`TaskStatus` là một `enum` (tập giá trị cố định). Trình biên dịch bắt lỗi gõ nhầm trạng thái trước khi chương trình chạy; constructor kiểm tra các giá trị vẫn có thể sai lúc chạy.
 
 ```code-walkthrough
 title: Xây dựng lớp Task với constructor và encapsulation

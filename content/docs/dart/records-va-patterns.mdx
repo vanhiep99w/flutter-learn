@@ -7,7 +7,7 @@ Khi màn hình danh sách công việc trong ứng dụng Flutter nhận dữ li
 
 Nếu bạn viết theo thói quen cũ — ép kiểu trực tiếp bằng `raw['progress'] as int` rồi nối dài chuỗi `if/else` — chương trình vẫn biên dịch sạch lỗi nhưng sẽ văng `_TypeError` ngay trên máy người dùng. Chưa kể khi đội sản phẩm thêm một trạng thái nghiệp vụ mới, rất dễ sót một chỗ `switch` nằm sâu trong lớp UI.
 
-Bài này dùng chính bài toán parse và hiển thị dữ liệu nhiệm vụ để bạn áp dụng bốn công cụ ra mắt từ Dart 3: **records**, **destructuring**, **map/object patterns** (xử lý mismatch an toàn thay vì ép kiểu) và **sealed classes** đi kèm **exhaustive switch**.
+Một map pattern có thể kiểm tra trường `progress` trước khi lấy giá trị. Sau khi parse, record phù hợp với nhóm giá trị ngắn; sealed class phù hợp khi từng kết quả cần được xử lý trong `switch`.
 
 <Callout type="info" title="Phạm vi và môi trường kiểm chứng">
   Toàn bộ ví dụ Dart CLI và kết quả `dart analyze` trong bài đã được chạy thực tế trên Dart SDK 3.14.0 (records, patterns và `sealed` yêu cầu ngôn ngữ Dart 3.0 trở lên). Bạn có thể chạy lại mọi ví dụ bằng `dart analyze` và `dart run` mà không cần tạo project Flutter.
@@ -193,7 +193,7 @@ Record dùng **structural typing** (định kiểu theo cấu trúc): trình bi�
 
 Trong khi đó, `class` dùng **nominal typing** (kiểu định danh): hai class có tên khác nhau luôn là hai kiểu hoàn toàn tách biệt, dù bên trong có cùng một bộ field giống hệt nhau.
 
-Hãy xem ngay sự khác biệt khi biên dịch đoạn code dưới đây:
+Chạy `dart analyze` để xem trình biên dịch phân biệt hai trường hợp:
 
 ```dart
 typedef TaskRefRecord = ({String id});
@@ -327,7 +327,7 @@ for (final (label, map) in [('missing key', withoutNote), ('explicit null', with
 
 Chính vì quy tắc số 2, trong `parseTask` ta chỉ đưa các trường **bắt buộc** vào map pattern; trường tùy chọn như `'note'` được đọc tách riêng bằng biểu thức `switch (raw['note'])`.
 
-Hãy đi qua từng bước của hàm `parseTask` (bản rút gọn hai trạng thái `'todo'` và `'done'` để tập trung vào cơ chế khớp; bản đủ ba trạng thái nằm ở phần chương trình CLI phía dưới):
+Phiên bản `parseTask` này nhận hai trạng thái `'todo'` và `'done'`. Chương trình CLI ở phần sau xử lý đủ ba trạng thái.
 
 ```code-walkthrough
 title: Cách parseTask kết hợp map pattern, guard when và fallback lỗi

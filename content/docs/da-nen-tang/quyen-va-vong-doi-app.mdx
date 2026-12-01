@@ -5,7 +5,7 @@ description: "Xử lý cấp quyền, foreground/background và trường hợp 
 
 Hình dung bạn đang làm màn hình check-in sự kiện bằng mã QR. Người dùng bấm bật camera, lỡ tay chọn **Từ chối**, sau đó mới đổi ý sang phần **Cài đặt** của điện thoại bật quyền camera rồi quay lại ứng dụng. Nếu màn hình không lắng nghe vòng đời ứng dụng, nó vẫn đứng im ở thông báo "Không có quyền camera" cho tới khi người dùng tự tắt mở lại app. Tệ hơn, nếu bạn vội vàng gọi `Permission.camera.request()` ngay trong callback `onResume`, chính hộp thoại xin quyền của hệ điều hành sẽ làm ứng dụng mất focus (`inactive`) rồi lấy lại focus (`resumed`), tạo thành vòng lặp bật hộp thoại vô tận.
 
-Bài này dùng đúng kịch bản quyền camera bị từ chối và quay lại từ Settings để giải quyết trọn vẹn bốn việc bạn sẽ gặp trên mọi ứng dụng di động: tách bạch khai báo quyền tĩnh với xin quyền lúc chạy, thiết kế đường lui êm ái (*graceful degradation*) để người dùng vẫn hoàn thành việc khi không có camera, chọn đúng giữa `AppLifecycleListener` và `WidgetsBindingObserver` theo từng nền tảng, và giữ an toàn dữ liệu mà không trông chờ callback nào kịp chạy trước khi hệ điều hành kill tiến trình.
+Khai báo quyền camera trong cấu hình native chưa đủ để mở camera. Hãy xin quyền lúc người dùng cần quét, giữ ô nhập mã vé khi họ từ chối và đọc lại trạng thái quyền khi ứng dụng trở về từ Settings.
 
 <Callout type="info" title="Phạm vi bài này">
   Các ví dụ Dart, bài widget test và độ phân giải gói trong bài được kiểm chứng cục bộ trên **Flutter 3.50.1**, **Dart 3.14.0** và **`permission_handler` 13.0.2** (`flutter analyze` không có cảnh báo, 4/4 widget test đều pass trong dự án mẫu tách biệt). Toàn bộ cấu hình native và mã mẫu chỉ khai báo duy nhất **quyền camera**, không kéo thêm quyền không liên quan. Từ Flutter 3.47 trở đi, template `flutter create` import `package:material_ui/material_ui.dart`; nếu bạn đang dùng bản Flutter cũ hơn, chỉ cần đổi dòng đó thành `package:flutter/material.dart`. Bạn nên đọc trước [StatefulWidget và vòng đời](/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/) và [Packages và plugins](/docs/da-nen-tang/packages-va-plugins/).
@@ -35,7 +35,7 @@ Bài này dùng đúng kịch bản quyền camera bị từ chối và quay l�
 
 ## Kịch bản xuyên suốt: từ chối quyền camera và quay lại từ Settings
 
-Trong toàn bài, ta bám vào một màn hình duy nhất: **`QrCheckInPage`** — màn hình check-in sự kiện. Mục tiêu của người dùng là xác nhận mã vé; camera chỉ là phương tiện tăng tốc để quét mã QR, còn ô nhập mã vé thủ công luôn nằm sẵn ngay bên dưới để không ai bị kẹt ở cửa soát vé.
+Màn hình check-in `QrCheckInPage` luôn cho nhập mã vé thủ công. Camera chỉ giúp quét mã QR nhanh hơn; người dùng vẫn check-in được nếu không cấp quyền.
 
 Trên thực tế, khi người dùng chạm vào nút bật camera, luồng xử lý không chỉ đi theo đường màu hồng ("đồng ý ngay"). Nó rẽ thành ba kịch bản phổ biến mà sơ đồ dưới đây mô tả trên cùng một cấu trúc màn hình — hãy chuyển giữa ba kịch bản để xem đường đi khác nhau thế nào:
 
@@ -360,7 +360,7 @@ Lập trường của mình rất rõ ràng:
 - **Mặc định hãy chọn `AppLifecycleListener`** nếu bạn chỉ cần lắng nghe vòng đời ứng dụng (foreground/background, quay lại từ Settings, hoặc xác nhận thoát app trên desktop). API này tách rạch ròi các chiều chuyển trạng thái (`onHide` khác `onRestart`, `onInactive` khác `onShow`), không cần gắn mixin vào lớp `State`, và không phải viết một khối `switch (state)` dài để tự suy đoán trạng thái trước đó là gì.
 - **Chỉ dùng `WidgetsBindingObserver`** khi màn hình của bạn cần thêm các thông báo hệ thống ngoài vòng đời app mà `AppLifecycleListener` không bọc tới — ví dụ cảnh báo thiếu RAM (`didHaveMemoryPressure`), đổi chế độ sáng/tối hệ thống (`didChangePlatformBrightness`), thay đổi kích thước bàn phím/cửa sổ (`didChangeMetrics`), đổi ngôn ngữ (`didChangeLocales`), hay chặn điều hướng hệ thống (`didPopRoute`).
 
-Ví dụ dưới đây minh họa đúng trường hợp nên giữ `WidgetsBindingObserver` — khi bạn cần dọn bộ nhớ đệm ảnh khi hệ điều hành phát tín hiệu thiếu RAM (`didHaveMemoryPressure`), điều mà `AppLifecycleListener` không có callback tương ứng:
+Dùng `WidgetsBindingObserver` nếu cần nhận `didHaveMemoryPressure` để dọn cache ảnh. `AppLifecycleListener` theo dõi vòng đời ứng dụng nhưng không có callback cho tín hiệu này.
 
 ```dart
 // lib/memory_and_lifecycle_observer.dart
@@ -753,7 +753,7 @@ Bảng dưới đây gom bảy lỗi hay gặp nhất khi kết hợp xin quyề
 
 ## Tự kiểm: xác minh luồng quyền và vòng đời trên máy của bạn
 
-Đừng đợi đến lúc khách hàng báo "bật quyền rồi vẫn không quét được" mới đi dò lỗi. Bạn có thể tự kiểm tra toàn bộ cơ chế của bài này qua bốn bước gọn gàng dưới đây.
+Kiểm tra bốn trường hợp trên cùng màn hình check-in: cấp quyền, từ chối, đổi quyền trong Settings và quay lại ứng dụng.
 
 <Steps>
 <Step>

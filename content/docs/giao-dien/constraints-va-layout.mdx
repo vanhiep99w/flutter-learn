@@ -5,7 +5,7 @@ description: "Áp dụng cơ chế constraints với Row, Column, Flex và Stack
 
 Đặt một dòng chữ dài vào `Row` rồi màn hình bật dải sọc vàng đen `RenderFlex overflowed`, hoặc thả `ListView` vào `Column` rồi ứng dụng văng lỗi trắng tinh — hầu như ai mới viết giao diện Flutter cũng đụng ngay hai tình huống này. Phản xạ phổ biến là thử bọc thêm `Expanded`, `SizedBox` hay `SingleChildScrollView` cho đến khi hết lỗi, nhưng sửa kiểu đoán mò rất dễ đẻ ra lỗi mới ở màn hình hẹp hơn.
 
-Bài này giúp bạn nắm quy tắc truyền kích thước của Flutter, tự tái hiện cả hai lỗi kinh điển, đọc được constraint pass thực tế bằng `LayoutBuilder` và chọn đúng giữa `Expanded`, `Flexible`, `Flex`, `Stack` cùng các giới hạn kích thước phù hợp.
+Kiểm tra constraints trước khi thêm widget bố cục. `LayoutBuilder` cho biết giới hạn widget cha truyền xuống, giúp bạn phân biệt một dòng chữ quá rộng với một danh sách chưa được cấp chiều cao hữu hạn.
 
 ## Mục lục
 
@@ -226,7 +226,7 @@ after:
     )
 ```
 
-Lưu ý điều kiện để cách sửa này hợp lệ: **trục ngang của `Row` phải đang bị ràng buộc hữu hạn** (`320 px` ở đây). Nếu `Row` này lại nằm trong một `SingleChildScrollView(scrollDirection: Axis.horizontal)`, bọc `Expanded` sẽ gây lỗi ngay lập tức — mình sẽ tái hiện bẫy đó ở phần sau.
+`Expanded` chỉ hoạt động khi `Row` có giới hạn hữu hạn trên trục ngang (`320 px` trong ví dụ). Nếu `Row` nằm trong `SingleChildScrollView(scrollDirection: Axis.horizontal)`, trục ngang không có giới hạn hữu hạn và `Expanded` sẽ gây lỗi.
 
 ## Xem constraint pass và phân biệt Expanded với Flexible
 
@@ -234,7 +234,7 @@ Lưu ý điều kiện để cách sửa này hợp lệ: **trục ngang của `
 
 ### Đo trực tiếp constraints bên trong Row
 
-Đoạn mã dưới đây đặt bốn `LayoutBuilder` trong cùng một `Row` nằm gọn trong khung `320×56`: một cái ngay trước `Row`, một cái ở con thường, một cái trong `Expanded`, và một cái trong [`Flexible`](https://api.flutter.dev/flutter/widgets/Flexible-class.html). Các comment ghi lại đúng giá trị `BoxConstraints` thu được khi chạy widget test trên Flutter 3.50.1.
+Bốn `LayoutBuilder` ghi constraints tại bốn điểm: ngoài `Row`, ở một con thường, trong `Expanded` và trong [`Flexible`](https://api.flutter.dev/flutter/widgets/Flexible-class.html). Khung ngoài rộng `320 px` và cao `56 px`.
 
 ```code-walkthrough
 title: Quan sát BoxConstraints tại từng vị trí trong Row rộng 320 px
