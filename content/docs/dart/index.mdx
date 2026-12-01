@@ -3,22 +3,277 @@ title: "Ngôn ngữ Dart"
 description: "Học Dart đủ sâu để viết logic và mô hình dữ liệu cho ứng dụng."
 ---
 
-Đây là trang khung của nhóm **Ngôn ngữ Dart**.
+Nhiều bạn vừa chạy được ứng dụng mẫu ở nhóm [Nền tảng](/docs/nen-tang/) liền nhảy ngay vào dựng màn hình Flutter. Chỉ sau vài buổi, lỗi bắt đầu chồng chéo: cùng một dòng báo đỏ trong `build()`, bạn khó phân biệt đâu là lỗi `null safety` (cơ chế kiểm soát giá trị `null` lúc biên dịch), đâu là lỗi `Future`/`Stream`, còn đâu là lỗi bố cục widget.
+
+Nhóm **Ngôn ngữ Dart** tách riêng phần ngôn ngữ ra khỏi giao diện để bạn giải quyết dứt điểm nền tảng đó trước. Trong sáu bài nối tiếp nhau, bạn đi từ hệ thống kiểu, hàm, lớp và các tính năng Dart 3 cho tới lập trình bất đồng bộ và `Isolate`, đồng thời luyện trực tiếp bằng **Dart CLI** (công cụ dòng lệnh `dart` đi kèm sẵn trong Flutter SDK) để nhận phản hồi trong chưa tới một giây thay vì chờ build cả ứng dụng.
+
+<Callout type="info" title="Mốc đầu ra của nhóm Ngôn ngữ Dart">
+  Mục tiêu của nhóm này không phải là học thuộc toàn bộ đặc tả ngôn ngữ. Bạn hoàn thành nhóm **Ngôn ngữ Dart** khi mô hình hóa được dữ liệu nghiệp vụ an toàn kiểu (không phụ thuộc `dynamic` hay ép kiểu `!`), xử lý được `Future`/`Stream` mà không rò rỉ tài nguyên, nhận diện được khi nào cần tách tác vụ CPU-bound sang `Isolate`, và tự kiểm chứng logic nhanh qua `dart analyze`, `dart run`, `dart test`.
+</Callout>
 
 ## Mục lục
 
-- [Phạm vi dự kiến](#phạm-vi-dự-kiến)
-- [Các bài trong nhóm](#các-bài-trong-nhóm)
+- [Lộ trình sáu bài từ kiểu dữ liệu đến async và isolates](#lộ-trình-sáu-bài-từ-kiểu-dữ-liệu-đến-async-và-isolates)
+  - [Các bài trong nhóm](#các-bài-trong-nhóm)
+- [Chọn điểm bắt đầu theo nền tảng hiện có](#chọn-điểm-bắt-đầu-theo-nền-tảng-hiện-có)
+- [Cách tự luyện Dart CLI trước khi đụng vào UI](#cách-tự-luyện-dart-cli-trước-khi-đụng-vào-ui)
+  - [Khi nào dùng Dart CLI trên máy, khi nào dùng DartPad](#khi-nào-dùng-dart-cli-trên-máy-khi-nào-dùng-dartpad)
+  - [Tạo sandbox luyện tập bằng dart create](#tạo-sandbox-luyện-tập-bằng-dart-create)
+  - [Vòng lặp luyện nhanh cho từng bài](#vòng-lặp-luyện-nhanh-cho-từng-bài)
+- [Lỗi dễ gặp khi chuyển sang học Dart](#lỗi-dễ-gặp-khi-chuyển-sang-học-dart)
+- [Mốc tự kiểm trước khi sang phần giao diện](#mốc-tự-kiểm-trước-khi-sang-phần-giao-diện)
+- [Tài liệu chính thức và bước tiếp theo](#tài-liệu-chính-thức-và-bước-tiếp-theo)
 
-## Phạm vi dự kiến
+## Lộ trình sáu bài từ kiểu dữ liệu đến async và isolates
 
-Học Dart đủ sâu để viết logic và mô hình dữ liệu cho ứng dụng.
+Sáu bài trong nhóm được chia làm ba chặng xếp chồng lên nhau: **nền tảng kiểu và thao tác dữ liệu** (bài 1–2), **mô hình hóa nghiệp vụ với OOP và Dart 3** (bài 3–4), rồi **bất đồng bộ và xử lý song song** (bài 5–6). Mỗi bài tập trung giải quyết một bài toán logic cụ thể bằng Dart CLI, còn chi tiết cú pháp và ví dụ đầy đủ nằm trong từng bài.
 
-## Các bài trong nhóm
+```d2 title="Lộ trình sáu bài của nhóm Ngôn ngữ Dart"
+direction: down
 
-- [Kiểu dữ liệu và null safety](/docs/dart/kieu-du-lieu-va-null-safety/) — Tìm hiểu type inference, giá trị nullable và cách thu hẹp kiểu.
-- [Hàm và collections](/docs/dart/ham-va-collections/) — Dùng tham số có tên, hàm bậc cao, List, Set và Map.
-- [Lớp, generics và mixins](/docs/dart/lop-generics-va-mixins/) — Mô hình hóa dữ liệu bằng constructors, interfaces, generics và mixins.
-- [Records, patterns và sealed classes](/docs/dart/records-va-patterns/) — Dùng destructuring và kiểm tra exhaustiveness để biểu diễn các trường hợp nghiệp vụ.
-- [Future, async/await và Stream](/docs/dart/future-va-stream/) — Xử lý kết quả bất đồng bộ, lỗi và vòng đời của subscription.
-- [Isolates và tác vụ CPU-bound](/docs/dart/isolates/) — Phân biệt bất đồng bộ I/O với xử lý song song qua isolate.
+stage1: "Chặng 1: Kiểu dữ liệu, hàm và collections" {
+  b1: "1. Kiểu dữ liệu và null safety\nStatic typing, nullable và flow promotion"
+  b2: "2. Hàm và collections\nNamed parameters, List/Set/Map và lazy Iterable"
+  b1 -> b2
+}
+
+stage2: "Chặng 2: Mô hình hóa dữ liệu với OOP và Dart 3" {
+  b3: "3. Lớp, generics và mixins\nConstructors, extends/implements, generics và mixin"
+  b4: "4. Records, patterns và sealed classes\nDestructuring và kiểm tra exhaustiveness"
+  b3 -> b4
+}
+
+stage3: "Chặng 3: Bất đồng bộ và xử lý song song" {
+  b5: "5. Future, async/await và Stream\nEvent loop, xử lý lỗi và vòng đời subscription"
+  b6: "6. Isolates và tác vụ CPU-bound\nBộ nhớ tách biệt, Isolate.run/spawn và Flutter Web"
+  b5 -> b6
+}
+
+done: "Mốc đạt được\nViết logic Dart chắc tay trước khi sang Widget và giao diện"
+
+stage1 -> stage2: "Đã vững kiểu, null safety và collections"
+stage2 -> stage3: "Đã thiết kế được model và trạng thái an toàn kiểu"
+stage1 -> stage2.b4: "Đã quen OOP ở TS/Kotlin/Java\n(lướt nhanh bài 2–3)" {
+  style.stroke-dash: 4
+}
+stage3 -> done: "Sẵn sàng sang Widget và giao diện"
+```
+
+Nếu bạn mới học ngôn ngữ kiểu tĩnh, hãy đi trọn sáu bài theo đúng thứ tự từ trên xuống. Nếu bạn đã viết TypeScript, Kotlin, Swift hoặc Java hằng ngày, nhánh đứt nét trên sơ đồ là đường tắt hợp lý: vẫn nên đọc bài 1 để chốt đúng cơ chế sound null safety, lướt nhanh các điểm khác biệt của Dart ở bài 2–3, rồi dồn sức vào bài 4–6.
+
+### Các bài trong nhóm
+
+1. [Kiểu dữ liệu và null safety](/docs/dart/kieu-du-lieu-va-null-safety/) — Tìm hiểu type inference, giá trị nullable và cách thu hẹp kiểu.
+2. [Hàm và collections](/docs/dart/ham-va-collections/) — Dùng tham số có tên, hàm bậc cao, List, Set và Map.
+3. [Lớp, generics và mixins](/docs/dart/lop-generics-va-mixins/) — Mô hình hóa dữ liệu bằng constructors, interfaces, generics và mixins.
+4. [Records, patterns và sealed classes](/docs/dart/records-va-patterns/) — Dùng destructuring và kiểm tra exhaustiveness để biểu diễn các trường hợp nghiệp vụ.
+5. [Future, async/await và Stream](/docs/dart/future-va-stream/) — Xử lý kết quả bất đồng bộ, lỗi và vòng đời của subscription.
+6. [Isolates và tác vụ CPU-bound](/docs/dart/isolates/) — Phân biệt bất đồng bộ I/O với xử lý song song qua isolate.
+
+## Chọn điểm bắt đầu theo nền tảng hiện có
+
+Thay vì đọc dàn trải mọi trang với cùng tốc độ, bạn nên chọn điểm vào dựa trên nền tảng hiện tại:
+
+- **Mới làm quen ngôn ngữ kiểu tĩnh (hoặc chuyển từ JavaScript/Python):** Đọc tuần tự từ bài 1 đến bài 6. Hãy dành thời gian kỹ ở [Kiểu dữ liệu và null safety](/docs/dart/kieu-du-lieu-va-null-safety/) để quen cách trình biên dịch thu hẹp kiểu, và ở [Future, async/await và Stream](/docs/dart/future-va-stream/) để hiểu đúng event loop (vòng lặp sự kiện xử lý từng callback trên một luồng đơn).
+- **Đã quen TypeScript, Kotlin, Swift hoặc Java:** Đọc nhanh bài 1–3 để nắm những điểm đặc thù của Dart — sound null safety kiểm tra nghiêm ngặt cả lúc biên dịch lẫn lúc chạy, phạm vi private (`_ten`) nằm ở mức thư viện (file) chứ không phải lớp, cú pháp `collection-if`/`collection-for` rất hay dùng trong widget, và `mixin` đi kèm từ khóa `on`. Sau đó tập trung sâu vào bài 4–6.
+- **Đã viết màn hình Flutter nhưng hay vướng lỗi kiểu, rò rỉ stream hoặc giật khung hình:** Mở thẳng [Records, patterns và sealed classes](/docs/dart/records-va-patterns/), [Future, async/await và Stream](/docs/dart/future-va-stream/) hoặc [Isolates và tác vụ CPU-bound](/docs/dart/isolates/) tùy triệu chứng đang gặp. Nếu trong code bạn vẫn thường phải thêm `!` hoặc dùng `dynamic` cho qua lỗi đỏ, hãy quay lại bài 1 trước.
+
+## Cách tự luyện Dart CLI trước khi đụng vào UI
+
+Khi cài Flutter SDK ở nhóm [Nền tảng](/docs/nen-tang/), máy bạn đã có sẵn bộ công cụ dòng lệnh `dart`. Luyện Dart bằng CLI tách hoàn toàn việc học ngôn ngữ ra khỏi máy ảo Android, trình duyệt hay cây widget: mỗi lần sửa code, bạn kiểm tra kiểu bằng `dart analyze` và chạy thử bằng `dart run` trong tích tắc.
+
+### Khi nào dùng Dart CLI trên máy, khi nào dùng DartPad
+
+Ngoài CLI trên máy, Dart còn có trình soạn thảo trực tuyến [DartPad](https://dartpad.dev/). Hai công cụ này phục vụ hai tình huống khác nhau:
+
+| Tiêu chí | Dart CLI trên máy (`dart`) | DartPad (`dartpad.dev`) |
+| --- | --- | --- |
+| Thời điểm phù hợp | Luyện xuyên suốt cả 6 bài trong nhóm | Thử nhanh một đoạn cú pháp ngắn (dưới ~30 dòng) trên máy chưa cài SDK |
+| Hỗ trợ đa file, `pubspec.yaml`, `dart test` | Có đầy đủ | Hạn chế, chỉ hợp một file đơn giản |
+| Hỗ trợ `dart:io` và `dart:isolate` | Có đầy đủ trên native | **Không** (chạy biên dịch web trên trình duyệt) |
+| Kiểm tra tĩnh chi tiết (`analysis_options.yaml`) | Tùy chỉnh và chạy bằng `dart analyze` | Chỉ kiểm tra cơ bản trên trình duyệt |
+
+Mình khuyên chọn **Dart CLI trên máy làm môi trường mặc định** ngay từ bài 1. Riêng tới bài 6 ([Isolates và tác vụ CPU-bound](/docs/dart/isolates/)), bạn bắt buộc phải dùng Dart CLI vì `dart:isolate` không chạy được trên nền web của DartPad.
+
+### Tạo sandbox luyện tập bằng dart create
+
+Với những đoạn thử nghiệm nhỏ chỉ một file, bạn có thể lưu một file `hello.dart` trong thư mục tạm rồi chạy trực tiếp `dart analyze hello.dart` và `dart run hello.dart`. Tuy nhiên, để theo suốt cả sáu bài — có sẵn bộ kiểm tra lint chuẩn (`analysis_options.yaml`), chia file giữa `bin/` với `lib/`, và viết unit test trong `test/` — cách gọn nhất là tạo một dự án console riêng bằng `dart create`.
+
+Phiên lệnh dưới đây ghi lại đúng kết quả kiểm chứng thực tế trên **Dart SDK 3.14.0** (đã tạo mới trong thư mục tạm độc lập ngoài dự án Flutter; đường dẫn thư mục và số lượng gói phụ thuộc khi `pub get` có thể thay đổi nhẹ theo phiên bản SDK trên máy bạn):
+
+```terminal-session
+title: Khởi tạo và kiểm tra sandbox Dart CLI bằng dart create
+description: Kết quả chạy thực tế trên Dart SDK 3.14.0 (stable, Linux x64) trong thư mục tạm riêng.
+context:
+  kind: local
+  label: Dart CLI (Dart SDK 3.14.0)
+  cwd: /tmp/dart-practice
+steps:
+  - id: version
+    title: Kiểm tra Dart SDK đi kèm Flutter
+    command: dart --version
+    outputs:
+      - stream: stdout
+        text: |-
+          Dart SDK version: 3.14.0 (stable) (Wed Nov 4 16:28:39 2026 -0800) on "linux_x64"
+    expected: Hiện bản Dart 3.x ổn định (không báo command not found).
+    exitCode: 0
+  - id: create
+    title: Tạo dự án console mẫu
+    command: dart create dart_lab
+    outputs:
+      - stream: stdout
+        text: |-
+          Creating dart_lab using template console...
+
+            .gitignore
+            analysis_options.yaml
+            CHANGELOG.md
+            pubspec.yaml
+            README.md
+            bin/dart_lab.dart
+            lib/dart_lab.dart
+            test/dart_lab_test.dart
+
+          Running pub get...
+            Resolving dependencies...
+            Downloading packages...
+            Changed 50 dependencies!
+
+          Created project dart_lab in dart_lab! In order to get started, run the following commands:
+
+            cd dart_lab
+            dart run
+    expected: Sinh đủ ba thư mục bin/, lib/, test/ cùng pubspec.yaml và analysis_options.yaml.
+    exitCode: 0
+  - id: analyze
+    title: Phân tích tĩnh trước khi chạy
+    context:
+      kind: local
+      label: Dart CLI (trong thư mục dart_lab)
+      cwd: /tmp/dart-practice/dart_lab
+    command: dart analyze
+    outputs:
+      - stream: stdout
+        text: |-
+          Analyzing dart_lab...
+          No issues found!
+    expected: Exit code 0 và không có lỗi hay cảnh báo analyzer.
+    exitCode: 0
+  - id: run
+    title: Chạy điểm vào bin/dart_lab.dart
+    context:
+      kind: local
+      label: Dart CLI (trong thư mục dart_lab)
+      cwd: /tmp/dart-practice/dart_lab
+    command: dart run
+    outputs:
+      - stream: stdout
+        text: |-
+          Hello world: 42!
+    expected: Chương trình thực thi ngay trên terminal mà không cần mở máy ảo hay trình duyệt.
+    exitCode: 0
+  - id: test
+    title: Chạy bộ unit test mẫu
+    context:
+      kind: local
+      label: Dart CLI (trong thư mục dart_lab)
+      cwd: /tmp/dart-practice/dart_lab
+    command: dart test
+    outputs:
+      - stream: stdout
+        text: |-
+          00:00 +0: loading test/dart_lab_test.dart
+          00:00 +0: test/dart_lab_test.dart: calculate
+          00:00 +1: All tests passed!
+    expected: Test mẫu trong test/dart_lab_test.dart chạy qua với exit code 0.
+    exitCode: 0
+```
+
+Sau khi tạo xong `dart_lab`, bạn chỉ cần nhớ vai trò của ba thư mục chính: đặt logic và model trong `lib/`, gọi thử nghiệm từ `bin/dart_lab.dart` (hoặc thêm file mới trong `bin/` rồi chạy `dart run bin/ten_file.dart`), và đặt các ca kiểm chứng vào `test/`.
+
+### Vòng lặp luyện nhanh cho từng bài
+
+Khi học mỗi bài trong nhóm, thay vì chỉ đọc lướt code mẫu, hãy giữ đúng vòng lặp bốn bước ngắn này trong thư mục `dart_lab` của bạn:
+
+<Steps>
+<Step>
+
+#### Tách logic vào một file riêng trong `lib/` hoặc `bin/`
+
+Tự gõ lại ví dụ cốt lõi của bài (hoặc đổi sang dữ liệu bài toán của riêng bạn) mà chưa dính tới `Widget` hay `BuildContext`.
+
+</Step>
+<Step>
+
+#### Chạy `dart analyze` trước khi chạy `dart run`
+
+Tập thói quen đọc thông báo của analyzer (bộ phân tích tĩnh của Dart). Các lỗi về `null safety`, kiểu không khớp hoặc thiếu nhánh `switch` trên `sealed class` đều hiện ra rõ ràng ở bước này.
+
+</Step>
+<Step>
+
+#### Chạy `dart run` rồi cố tình "phá" một giả định
+
+Sau khi bản đúng chạy ra kết quả kỳ vọng, hãy thử bỏ một nhánh `if (x != null)`, xóa một trường hợp trong `switch`, hoặc bỏ `onCancel` trong stream để tận mắt thấy trình biên dịch chặn lỗi hay chương trình rò rỉ ra sao.
+
+</Step>
+<Step>
+
+#### Viết 1–2 kiểm thử nhỏ và chạy `dart test`
+
+Chốt lại hành vi cho cả trường hợp hợp lệ lẫn dữ liệu lỗi (như trường bị `null`, sai kiểu, hoặc chuỗi rỗng). Thói quen test logic thuần Dart này sẽ chuyển thẳng sang cách viết unit test trong Flutter sau này.
+
+</Step>
+</Steps>
+
+## Lỗi dễ gặp khi chuyển sang học Dart
+
+<Callout type="warn" title="Đừng luyện cú pháp Dart ngay trong file widget của ứng dụng Flutter">
+  Nhét thử nghiệm `Map`, `Stream` hay `Isolate` trực tiếp vào hàm `build()` hoặc `onPressed` của một màn hình Flutter khiến bạn tốn thời gian gấp đôi: vừa phải chờ app chạy lại, vừa khó biết lỗi nằm ở Dart hay ở vòng đời widget. Hãy giữ một thư mục Dart CLI riêng để kiểm chứng logic trước, ổn rồi mới đưa vào ứng dụng Flutter.
+</Callout>
+
+- **Gắn `dynamic` hoặc `!` chỉ để hết gạch đỏ:** Cả hai cách này đều tắt bớt bảo vệ của trình biên dịch và đẩy lỗi sang lúc chạy trên máy người dùng. Khi thấy gạch đỏ về kiểu, hãy dừng lại xem bài [Kiểu dữ liệu và null safety](/docs/dart/kieu-du-lieu-va-null-safety/) để thu hẹp kiểu đúng cách.
+- **Thử ví dụ `dart:isolate` hay đọc file bằng `dart:io` trên DartPad:** DartPad biên dịch code sang web nên không hỗ trợ các thư viện chỉ có ở native. Khi gặp lỗi không tìm thấy `dart:isolate`, hãy chạy trên terminal bằng `dart run`.
+- **Cài thêm bản Dart SDK rời bên cạnh Flutter SDK:** Flutter SDK đã đóng gói sẵn bản Dart tương thích. Cài thêm bản rời rất dễ làm lệnh `dart` và `flutter` lệch phiên bản, dẫn tới lỗi xung đột `environment: sdk:` trong `pubspec.yaml`.
+- **Đánh đồng `async`/`await` với chạy song song đa luồng:** `Future` và `Stream` giúp giải phóng event loop khi chờ I/O, nhưng không đẩy vòng lặp tính toán nặng sang nhân CPU khác. Hãy nắm ranh giới này ở bài 5 và bài 6 trước khi xử lý dữ liệu lớn trong app.
+- **Bỏ qua `dart analyze` và chỉ chạy `dart run`:** Nhiều lỗi tiềm ẩn (như biến rơi ngầm về `dynamic`, quên `await` một `Future`, hoặc cảnh báo từ bộ lint) chỉ hiện rõ khi bạn chạy `dart analyze`.
+
+## Mốc tự kiểm trước khi sang phần giao diện
+
+Trước khi bước sang [Widget và giao diện](/docs/giao-dien/), hãy tự kiểm lại năm mốc dưới đây trên chính sandbox Dart CLI của bạn. Nếu làm trọn được cả năm, bạn đã đủ nền Dart để tập trung hoàn toàn vào bố cục và trạng thái trong Flutter:
+
+1. **Chạy thành thạo vòng lặp CLI:** Bạn tự tạo được dự án console bằng `dart create`, sửa code, rồi chạy sạch cả ba lệnh `dart analyze`, `dart run` và `dart test` với exit code `0`.
+2. **Đọc dữ liệu thô an toàn kiểu:** Bạn chuyển được một `Map<String, Object?>` có trường thiếu hoặc sai kiểu sang model rõ ràng bằng flow promotion và toán tử `?.`/`??` mà không cần `dynamic` hay ép kiểu `!` thiếu kiểm tra.
+3. **Thao tác hàm và collections không gây tác dụng phụ:** Bạn chọn đúng giữa `List`, `Set`, `Map`, dùng được named parameters, `collection-if`/`collection-for`, và tránh sửa trực tiếp collection gốc khi lọc hay sắp xếp.
+4. **Mô hình hóa nghiệp vụ bằng OOP và Dart 3:** Bạn dùng được constructor để khóa dữ liệu hợp lệ, chọn đúng giữa `extends`, `implements` và `mixin`, đồng thời biết dùng `sealed class` + `switch` để trình biên dịch bắt thiếu nhánh trạng thái.
+5. **Tách bạch I/O bất đồng bộ với tính toán CPU-bound:** Bạn chọn đúng giữa `Future` và `Stream`, giữ được stack trace khi bắt lỗi, hủy `StreamSubscription` đúng lúc, và giải thích được vì sao việc nặng CPU cần `Isolate.run` hoặc `Isolate.spawn`.
+
+## Tài liệu chính thức và bước tiếp theo
+
+Khi cần tra cứu chi tiết cú pháp hoặc API thư viện chuẩn song song với sáu bài học trong nhóm, hãy mở các nguồn chính thức sau:
+
+- [Tài liệu ngôn ngữ Dart (`dart.dev/language`)](https://dart.dev/language) — đặc tả chính thức cho hệ thống kiểu, null safety, collections, OOP, patterns và concurrency.
+- [Công cụ dòng lệnh `dart` (`dart.dev/tools/dart-tool`)](https://dart.dev/tools/dart-tool) — tài liệu các lệnh `dart create`, `dart analyze`, `dart run`, `dart test` và `dart format`.
+- [Thư viện chuẩn Dart (`api.dart.dev`)](https://api.dart.dev/) — tra cứu API của `dart:core`, `dart:async`, `dart:convert` và `dart:isolate`.
+- [DartPad (`dartpad.dev`)](https://dartpad.dev/) — thử nhanh đoạn mã Dart ngắn trên trình duyệt khi không cần `dart:io` hay `dart:isolate`.
+
+Nếu bạn bắt đầu từ đầu, hãy vào ngay bài đầu tiên về kiểu dữ liệu và null safety. Nếu bạn đã vững cú pháp nền và muốn xử lý ngay phần bất đồng bộ hoặc đã đạt đủ năm mốc tự kiểm, chọn thẻ tương ứng bên dưới:
+
+<Cards>
+  <Card
+    title="Kiểu dữ liệu và null safety"
+    href="/docs/dart/kieu-du-lieu-va-null-safety/"
+    description="Bắt đầu bài đầu tiên trong nhóm: type inference, giá trị nullable và cách thu hẹp kiểu."
+  />
+  <Card
+    title="Future, async/await và Stream"
+    href="/docs/dart/future-va-stream/"
+    description="Đi thẳng phần bất đồng bộ, xử lý lỗi và vòng đời subscription nếu bạn đã vững kiểu và OOP."
+  />
+  <Card
+    title="Widget và giao diện"
+    href="/docs/giao-dien/"
+    description="Chuyển sang nhóm tiếp theo sau khi đã chắc tay phần ngôn ngữ Dart."
+  />
+</Cards>

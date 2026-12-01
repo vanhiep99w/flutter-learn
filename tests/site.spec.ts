@@ -8,7 +8,9 @@ test('root redirects to the first lesson and the roadmap links to all groups', a
   await page.goto('/');
   await expect(page).toHaveURL(new RegExp(`${firstLesson}$`));
   await expect(page.getByRole('heading', { name: 'Flutter SDK và Dart là gì?' })).toBeVisible();
-  await expect(page.getByText('Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.')).toBeVisible();
+  const lesson = page.locator('#nd-page .prose');
+  await expect(lesson.locator('h2[id="mục-lục"]')).toBeVisible();
+  await expect(lesson.getByText(/Đây là trang khung/)).toHaveCount(0);
 
   await page.goto('/docs/');
   const article = page.locator('#nd-page .prose');
@@ -20,16 +22,18 @@ test('root redirects to the first lesson and the roadmap links to all groups', a
   await expect(groups).toHaveCount(9); // Eight groups and the first lesson link.
   await expect(page.getByRole('button', { name: 'Bắt đầu', exact: true })).toHaveCount(0);
   await article.getByRole('link', { name: 'Ngôn ngữ Dart', exact: true }).click();
-  await article.getByRole('link', { name: 'Kiểu dữ liệu và null safety', exact: true }).click();
+  const dartLessons = article.locator('h3[id="các-bài-trong-nhóm"] + ol');
+  await dartLessons.getByRole('link', { name: 'Kiểu dữ liệu và null safety', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Kiểu dữ liệu và null safety' })).toBeVisible();
 });
 
 test('foundations links to the merged setup guide and project structure', async ({ page }) => {
   await page.goto('/docs/nen-tang/');
   const article = page.locator('#nd-page .prose');
-  await expect(article.getByRole('link', { name: 'Cấu trúc dự án và pubspec.yaml' }))
+  const foundationLessons = article.locator('h3[id="các-bài-trong-nhóm"] + ol');
+  await expect(foundationLessons.getByRole('link', { name: 'Cấu trúc dự án và pubspec.yaml', exact: true }))
     .toHaveAttribute('href', '/docs/nen-tang/cau-truc-du-an/');
-  await article.getByRole('link', { name: setupTitle, exact: true }).click();
+  await foundationLessons.getByRole('link', { name: setupTitle, exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`${setupLesson}$`));
   await article.getByRole('listitem').getByRole('link', { name: 'Chạy ứng dụng đầu tiên', exact: true }).click();
   await expect.poll(() => decodeURIComponent(new URL(page.url()).hash)).toBe('#chạy-ứng-dụng-đầu-tiên');

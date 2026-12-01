@@ -3,20 +3,191 @@ title: "Tích hợp đa nền tảng"
 description: "Tận dụng plugin, kết nối mã native và xử lý khác biệt giữa nền tảng."
 ---
 
-Đây là trang khung của nhóm **Tích hợp đa nền tảng**.
+Ứng dụng Flutter của bạn chạy mượt toàn bộ giao diện và lời gọi HTTP thuần Dart, cho tới ngày tính năng mới đụng thẳng ranh giới hệ điều hành: mở đường dẫn ngoài, quét mã QR bằng camera, gọi một SDK nội bộ viết bằng Kotlin/Swift, hoặc đưa cùng mã nguồn sang Web và Desktop. Lúc này, hai phản xạ sai rất dễ kéo dự án vào vòng xoáy lỗi: cài vội gói đầu tiên thấy trên [pub.dev](https://pub.dev/) rồi vỡ bản build trên Web hay Xcode, hoặc nóng tay tự viết `MethodChannel` cho cả những việc đã có plugin chuẩn bảo trì sẵn.
+
+Nhóm **Tích hợp đa nền tảng** sắp xếp bốn bài học thành một lộ trình ra quyết định rõ ràng: ưu tiên package và plugin có sẵn trước, chỉ xuống platform channel hoặc Pigeon khi không có API phù hợp, xử lý chặt quyền truy cập cùng vòng đời hệ điều hành, rồi kiểm tra nền tảng đích (target) an toàn để cùng một mã nguồn thích ứng mượt trên Mobile, Web và Desktop.
+
+<Callout type="info" title="Điều kiện đọc và mốc đầu ra của nhóm">
+  Nhóm này giả định bạn đã nắm [Cấu trúc dự án và pubspec.yaml](/docs/nen-tang/cau-truc-du-an/), [Future, async/await và Stream](/docs/dart/future-va-stream/) và [StatefulWidget và vòng đời](/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/). Hoàn thành bốn bài, bạn sẽ biết chọn đúng lớp tích hợp (Dart thuần, package/plugin hay platform channel/Pigeon), thiết kế luồng xin quyền có đường lui và đồng bộ vòng đời không gây vòng lặp, đồng thời tách kiểm tra target an toàn để mở rộng sang Web và Desktop trước khi sang [Kiểm thử và phát hành](/docs/kiem-thu-va-phat-hanh/).
+</Callout>
 
 ## Mục lục
 
-- [Phạm vi dự kiến](#phạm-vi-dự-kiến)
-- [Các bài trong nhóm](#các-bài-trong-nhóm)
+- [Lộ trình ra quyết định: package trước, channel khi thật sự cần](#lộ-trình-ra-quyết-định-package-trước-channel-khi-thật-sự-cần)
+  - [Bốn lớp câu hỏi trước khi chạm vào mã native](#bốn-lớp-câu-hỏi-trước-khi-chạm-vào-mã-native)
+- [Kiểm tra target an toàn thay cho dart:io](#kiểm-tra-target-an-toàn-thay-cho-dartio)
+- [Lộ trình bốn bài trong nhóm](#lộ-trình-bốn-bài-trong-nhóm)
+  - [Các bài trong nhóm](#các-bài-trong-nhóm)
+  - [Tra nhanh theo tình huống thực tế](#tra-nhanh-theo-tình-huống-thực-tế)
+- [Lỗi dễ gặp khi tích hợp đa nền tảng](#lỗi-dễ-gặp-khi-tích-hợp-đa-nền-tảng)
+- [Mốc tự kiểm trước khi sang Kiểm thử và phát hành](#mốc-tự-kiểm-trước-khi-sang-kiểm-thử-và-phát-hành)
+- [Tài liệu tham khảo và bước tiếp theo](#tài-liệu-tham-khảo-và-bước-tiếp-theo)
 
-## Phạm vi dự kiến
+## Lộ trình ra quyết định: package trước, channel khi thật sự cần
 
-Tận dụng plugin, kết nối mã native và xử lý khác biệt giữa nền tảng.
+Mỗi khi một tính năng cần vượt ra ngoài khung vẽ widget của Flutter, đừng vội mở `MainActivity.kt` hay `AppDelegate.swift`. Tự duy trì mã native kéo theo chi phí kiểm thử trên nhiều phiên bản hệ điều hành, quản lý luồng (thread) và cập nhật mỗi lần nâng cấp Flutter SDK. Mình khuyên luôn đi theo đúng thứ tự ưu tiên từ nhẹ đến nặng trong sơ đồ dưới đây:
 
-## Các bài trong nhóm
+```d2 title="Lộ trình ra quyết định khi tính năng chạm tới hệ điều hành"
+direction: down
 
-- [Packages và plugins](/docs/da-nen-tang/packages-va-plugins/) — Đánh giá tương thích nền tảng và chọn plugin dựa trên phạm vi hỗ trợ.
-- [Platform channels](/docs/da-nen-tang/platform-channels/) — Trao đổi dữ liệu với mã native qua method channel hoặc API sinh từ Pigeon.
-- [Quyền và vòng đời ứng dụng](/docs/da-nen-tang/quyen-va-vong-doi-app/) — Xử lý cấp quyền, foreground/background và trường hợp người dùng từ chối.
-- [Flutter trên web và desktop](/docs/da-nen-tang/web-va-desktop/) — Tính đến bàn phím, chuột, URL, đa cửa sổ và giới hạn plugin.
+need: "Yêu cầu mới trong ứng dụng Flutter"
+
+os_check: "Có cần API hệ điều hành\nhoặc SDK native không?" {
+  shape: diamond
+}
+
+pure_dart: "Tự viết bằng Dart thuần\nhoặc chọn Dart package (pub.dev)\n(Bài 1: Packages và plugins)"
+
+plugin_check: "Có Flutter plugin đáng tin cậy\nhỗ trợ đủ target đích không?" {
+  shape: diamond
+}
+
+use_plugin: "Dùng plugin có sẵn\n(ưu tiên mặc định)\n(Bài 1: Packages và plugins)"
+
+use_channel: "Viết Platform channel\nhoặc sinh API bằng Pigeon\n(Bài 2: Platform channels)"
+
+runtime_guards: "Hai lớp kiểm soát bắt buộc ở biên hệ điều hành" {
+  direction: right
+  perm_life: "Quyền & vòng đời OS\nKhai báo tĩnh, xin quyền lúc chạy,\nđường lui & AppLifecycleListener\n(Bài 3)"
+  target_check: "Kiểm tra target & tách mã\nkIsWeb, defaultTargetPlatform,\nconditional import & hành vi Web/Desktop\n(Bài 4)"
+}
+
+need -> os_check
+os_check -> pure_dart: "Không\n(logic, định dạng, UI)"
+os_check -> plugin_check: "Có\n(camera, tệp, URL, cảm biến...)"
+plugin_check -> use_plugin: "Có"
+plugin_check -> use_channel: "Không có API phù hợp\nhoặc gọi SDK nội bộ"
+use_plugin -> runtime_guards: "Áp dụng cho mọi tích hợp OS"
+use_channel -> runtime_guards: "Áp dụng cho mọi tích hợp OS"
+pure_dart -> runtime_guards.target_check: "Vẫn kiểm tra tương thích Web/Wasm" {
+  style.stroke-dash: 4
+}
+```
+
+Điểm quan trọng nhất trên sơ đồ nằm ở hai khối cuối: **dùng plugin có sẵn không giúp bạn miễn bước kiểm soát quyền, vòng đời và nền tảng đích**. Một plugin mở camera vẫn bắt bạn khai báo manifest native, xử lý khi người dùng từ chối quyền và kiểm tra trạng thái lúc quay lại từ phần Cài đặt; một gói lưu tệp vẫn có thể làm gãy bản Web nếu mã gọi chung còn dính `dart:io`.
+
+### Bốn lớp câu hỏi trước khi chạm vào mã native
+
+Trước khi chốt giải pháp cho một tính năng đa nền tảng, hãy đi nhanh qua bốn câu hỏi sau theo đúng thứ tự:
+
+1. **Có thể giải quyết bằng Dart thuần hoặc package có sẵn không?** Với các tác vụ như định dạng ngày giờ, gọi HTTP hay mở trình duyệt, gói thuần Dart và plugin chuẩn (theo kiến trúc *federated plugin* — tách phần giao diện chung khỏi từng bản cài đặt cho Android, iOS, Web, Desktop) giúp bạn tránh viết lại mã nền tảng. Đừng chọn gói chỉ vì lượt tải cao; hãy soi phạm vi nền tảng, OS tối thiểu, quyền đi kèm và tình trạng bảo trì ở bài 1.
+2. **Khi nào mới tự mở platform channel?** Chỉ khi không có plugin phù hợp trên `pub.dev`, plugin hiện có thiếu đúng tính năng/nền tảng bạn cần, hoặc dự án phải gọi một SDK nội bộ chỉ phân phối dạng Kotlin/Swift. Với cầu nối một-hai hàm nhỏ, `MethodChannel` viết tay là đủ; khi số lượng hàm và model dữ liệu phình lên, hãy chuyển sang **Pigeon** để sinh mã an toàn kiểu ở cả hai phía (bài 2).
+3. **Tính năng có đụng tới quyền riêng tư hoặc chuyển ngữ cảnh khỏi app không?** Nếu người dùng phải cấp quyền (như camera) hoặc rời ứng dụng sang Cài đặt rồi quay lại, hãy tách rạch ròi khai báo tĩnh với xin quyền lúc chạy, thiết kế phương án dự phòng (*graceful degradation* — ứng dụng vẫn hoàn thành việc chính khi thiếu quyền) và đọc lại trạng thái qua `AppLifecycleListener` thay vì gọi xin quyền lặp (bài 3).
+4. **Hành vi thay đổi ra sao trên Web và Desktop?** Trình duyệt chạy trong *sandbox* (môi trường cô lập không cho đọc trực tiếp hệ thống tệp đĩa và áp dụng chính sách CORS), còn Desktop có chuột, phím tắt và cửa sổ co giãn. Ngay cả khi hôm nay bạn mới phát hành Mobile, tách sớm kiểm tra target sẽ giữ mã nguồn sạch cho lần mở rộng tiếp theo (bài 4).
+
+## Kiểm tra target an toàn thay cho dart:io
+
+Một lỗi rất phổ biến khi bắt đầu xử lý khác biệt giữa nền tảng là `import 'dart:io'` ngay trong file UI chung để viết `if (Platform.isAndroid)`. Cách này làm bản Web **lỗi biên dịch ngay cả khi bạn bọc thêm `if (!kIsWeb)`**, vì thư viện `dart:io` không tồn tại trên trình duyệt; đồng thời nó khó giả lập trong unit test.
+
+Thay vì rải `Platform.is*` khắp màn hình, mình khuyên gom toàn bộ kiểm tra nền tảng vào một lớp nhỏ chỉ phụ thuộc `package:flutter/foundation.dart`. Lớp mẫu dưới đây dùng [`kIsWeb`](https://api.flutter.dev/flutter/foundation/kIsWeb-constant.html) kết hợp [`defaultTargetPlatform`](https://api.flutter.dev/flutter/foundation/defaultTargetPlatform.html) và cho phép truyền `platformOverride` để kiểm thử độc lập (đã kiểm chứng không có cảnh báo bằng `flutter analyze` và 3/3 unit test pass trên Flutter 3.50.1 / Dart 3.14.0):
+
+```dart
+import 'package:flutter/foundation.dart';
+
+/// Gom các kiểm tra target vào một lớp để UI không rải if/else theo OS.
+class PlatformCapabilities {
+  const PlatformCapabilities({
+    this.isWeb = kIsWeb,
+    this.platformOverride,
+  });
+
+  final bool isWeb;
+  final TargetPlatform? platformOverride;
+
+  TargetPlatform get targetPlatform =>
+      platformOverride ?? defaultTargetPlatform;
+
+  /// Trên Web, defaultTargetPlatform vẫn trả về OS đang mở trình duyệt
+  /// (vd: macOS, Android), nên phải chặn isWeb trước.
+  bool get isMobile =>
+      !isWeb &&
+      (targetPlatform == TargetPlatform.android ||
+          targetPlatform == TargetPlatform.iOS);
+
+  bool get isNativeDesktop =>
+      !isWeb &&
+      (targetPlatform == TargetPlatform.macOS ||
+          targetPlatform == TargetPlatform.windows ||
+          targetPlatform == TargetPlatform.linux);
+
+  /// Bản Web chạy trong sandbox trình duyệt, không có đường dẫn đĩa trực tiếp.
+  bool get supportsDirectFilePath => !isWeb;
+
+  /// Chỉ di động native có màn hình Cài đặt quyền hệ thống để mở qua plugin.
+  bool get supportsNativeAppSettings => isMobile;
+}
+```
+
+Có hai quy tắc gọn rút ra từ đoạn mã trên:
+
+- **Luôn kiểm tra `kIsWeb` trước `defaultTargetPlatform`:** Enum `TargetPlatform` không có giá trị `web`. Khi ứng dụng Flutter Web mở trên Chrome của điện thoại Android, `defaultTargetPlatform` vẫn là `TargetPlatform.android`; nếu quên chặn `!isWeb`, bạn sẽ kích hoạt nhầm luồng native di động và gặp `MissingPluginException`.
+- **Chỉ tách file khi thật sự cần thư viện đặc thù nền tảng:** `PlatformCapabilities` đủ cho nhánh điều khiển hành vi và ẩn/hiện nút UI. Khi bản thân phần cài đặt bắt buộc phải `import 'dart:io'` (cho Mobile/Desktop) hoặc `package:web` (cho Web), lúc đó bạn mới tách thành hai file và nối bằng *conditional import* (`if (dart.library.io)` và `if (dart.library.js_interop)`) như hướng dẫn chi tiết ở bài [Flutter trên web và desktop](/docs/da-nen-tang/web-va-desktop/).
+
+## Lộ trình bốn bài trong nhóm
+
+Bốn bài trong nhóm đi theo đúng thứ tự bạn sẽ đụng độ ngoài thực tế: bắt đầu từ việc chọn và quản lý gói trên `pub.dev`, nối mã native khi không có plugin sẵn, xử lý quyền cùng vòng đời hệ điều hành, rồi khép lại bằng những điều chỉnh đặc thù cho Web và Desktop.
+
+### Các bài trong nhóm
+
+1. [Packages và plugins](/docs/da-nen-tang/packages-va-plugins/) — Đánh giá tương thích nền tảng và chọn plugin dựa trên phạm vi hỗ trợ, phân biệt Dart package với federated plugin, soi tín hiệu bảo trì/license và quản lý phiên bản bằng `flutter pub add`, `pubspec.lock`, `flutter pub outdated`.
+2. [Platform channels](/docs/da-nen-tang/platform-channels/) — Trao đổi dữ liệu với mã native qua `MethodChannel`, `EventChannel` hoặc API sinh từ Pigeon; tránh bẫy kiểu `StandardMessageCodec`, giữ đúng quy tắc thread và phân biệt `MissingPluginException` với `PlatformException`.
+3. [Quyền và vòng đời ứng dụng](/docs/da-nen-tang/quyen-va-vong-doi-app/) — Xử lý cấp quyền, foreground/background và trường hợp người dùng từ chối; tách khai báo tĩnh với xin quyền lúc chạy, đồng bộ trạng thái khi quay về từ Settings qua `AppLifecycleListener` và tránh phụ thuộc callback trước khi OS chấm dứt tiến trình.
+4. [Flutter trên web và desktop](/docs/da-nen-tang/web-va-desktop/) — Tính đến bàn phím, chuột, URL, đa cửa sổ và giới hạn plugin; kiểm tra nền tảng với `kIsWeb`/`defaultTargetPlatform`, tách mã tương thích Wasm bằng conditional imports và xử lý ranh giới filesystem cùng CORS trên trình duyệt.
+
+### Tra nhanh theo tình huống thực tế
+
+Nếu bạn đang xử lý một đầu việc cụ thể trong dự án thay vì đọc tuần tự từ bài 1, đối chiếu nhanh theo bảng sau để mở thẳng đúng bài:
+
+| Bạn đang cần làm hoặc gặp vấn đề gì? | Mở thẳng bài | Điểm cần chốt trước tiên |
+| --- | --- | --- |
+| Cần chọn thư viện mở URL, chọn tệp, lưu trữ trên `pub.dev` hoặc bị xung đột phiên bản khi nâng cấp | [Packages và plugins](/docs/da-nen-tang/packages-va-plugins/) | Phân biệt Dart package với plugin, đọc OS tối thiểu, chạy `flutter pub add --dry-run` |
+| Cần gọi SDK nội bộ Android/iOS không có trên `pub.dev` hoặc gặp `MissingPluginException` / `PlatformException` | [Platform channels](/docs/da-nen-tang/platform-channels/) | Chốt hợp đồng tên kênh/tên hàm, dùng `invokeMapMethod`, cân nhắc Pigeon nếu API lớn |
+| Cần xin quyền camera, xử lý người dùng bấm Từ chối, hoặc đồng bộ lại khi quay về từ Settings | [Quyền và vòng đời ứng dụng](/docs/da-nen-tang/quyen-va-vong-doi-app/) | Xin quyền theo hành động chủ động, chỉ đọc `status` trong `onResume`, lưu dữ liệu sớm trước khi vào nền |
+| Đưa app di động lên Chrome hoặc macOS/Windows/Linux, bị lỗi `dart:io`, CORS, F5 mất state hay thiếu phím tắt | [Flutter trên web và desktop](/docs/da-nen-tang/web-va-desktop/) | Tách mã bằng `kIsWeb` + conditional import `dart.library.js_interop`, xử lý URL/phím tắt/CORS |
+
+## Lỗi dễ gặp khi tích hợp đa nền tảng
+
+<Callout type="warn" title="Thêm Flutter plugin hoặc sửa mã native thì Hot Reload không có tác dụng">
+  Rất nhiều lỗi `MissingPluginException(No implementation found for method ...)` xuất hiện ngay sau khi bạn chạy `flutter pub add` cho một plugin mới hoặc vừa sửa `MainActivity.kt` rồi bấm Hot Reload (`r`) hay Hot Restart (`R`). Hai thao tác đó chỉ nạp lại mã Dart; bất kỳ thay đổi nào ở lớp plugin native, manifest hay `Info.plist` đều yêu cầu **dừng hẳn ứng dụng và chạy lại `flutter run`** (nếu bản build cũ còn kẹt, chạy thêm `flutter clean`).
+</Callout>
+
+- **Chọn plugin chỉ theo lượt tải hoặc thứ hạng tìm kiếm:** Một gói tải nhiều vẫn có thể thiếu bản cài đặt Web/Desktop, đòi `minSdk` cao hơn cấu hình dự án hoặc đã ngừng bảo trì. Luôn kiểm tra tab nền tảng, README cấu hình native và tình trạng kho Git trước khi thêm vào `pubspec.yaml`.
+- **Viết tay `MethodChannel` cho bài toán phổ thông hoặc bỏ sót nhánh phản hồi:** Nếu plugin chính thức từ `flutter.dev` hay cộng đồng uy tín đã giải quyết đúng nhu cầu, tự viết channel chỉ nhân đôi gánh nặng bảo trì Android/iOS. Khi bắt buộc viết channel, mọi đường thoát của handler phía native phải gọi `result.success`, `result.error` hoặc `result.notImplemented` đúng một lần để `Future` phía Dart không treo vô hạn.
+- **Gọi `request()` xin quyền trong `onResume` hoặc đợi `onDetach` mới lưu dữ liệu:** Gọi xin quyền ngay lúc app lấy lại focus sẽ tạo vòng lặp bật hộp thoại vô tận, vì chính hộp thoại hệ thống lại đẩy app sang `inactive` rồi `resumed`. Đồng thời, Android và iOS có thể chấm dứt tiến trình nền bất cứ lúc nào khi thiếu RAM hoặc khi người dùng tắt quyền trong Cài đặt, nên dữ liệu quan trọng cần được lưu ngay khi thay đổi thay vì đợi `onDetach`/`dispose()`.
+- **Dùng `Platform.is*` từ `dart:io` trong mã dùng chung hoặc quên chặn `kIsWeb`:** Import trực tiếp `dart:io` làm gãy quá trình biên dịch Web, còn kiểm tra `defaultTargetPlatform == TargetPlatform.android` mà không kèm `!kIsWeb` sẽ nhận nhầm trình duyệt trên điện thoại Android thành ứng dụng Android native.
+
+## Mốc tự kiểm trước khi sang Kiểm thử và phát hành
+
+Trước khi chuyển sang nhóm [Kiểm thử và phát hành](/docs/kiem-thu-va-phat-hanh/), hãy tự đối chiếu bốn tiêu chí dưới đây trên dự án hoặc tính năng bạn đang làm:
+
+1. **Giải thích được đường chọn công cụ:** Với một yêu cầu mới (ví dụ mở đường dẫn ngoài so với gọi SDK thanh toán nội bộ), bạn chỉ ra được ngay khi nào tự viết Dart thuần, khi nào chọn package/plugin trên `pub.dev`, và khi nào mới viết `MethodChannel`/`EventChannel` hoặc sinh mã bằng Pigeon.
+2. **Khoanh lỗi đúng tầng native hay Dart:** Khi gặp `MissingPluginException` so với `PlatformException`, bạn biết đâu là lỗi thiếu đăng ký/chưa rebuild native và đâu là lỗi nghiệp vụ do phía host chủ động trả về, đồng thời biết giả lập channel bằng `TestDefaultBinaryMessengerBinding` trong unit test.
+3. **Không bẫy người dùng ở luồng quyền và vòng đời:** Tính năng đụng quyền hệ thống có khai báo tĩnh tối thiểu, có phương án dự phòng khi bị từ chối, chỉ đọc lại `status` (không gọi `request()`) lúc quay về từ Settings, và không đặt logic lưu dữ liệu sống còn vào `onDetach`.
+4. **Kiểm tra target an toàn trên đa nền tảng:** Mã dùng chung không `import 'dart:io'` trực tiếp, luôn kiểm tra `kIsWeb` trước `defaultTargetPlatform`, và đã khoanh rõ giới hạn plugin, filesystem cùng CORS cho các nền tảng Web/Desktop mà dự án hỗ trợ.
+
+## Tài liệu tham khảo và bước tiếp theo
+
+- [Using packages — docs.flutter.dev](https://docs.flutter.dev/packages-and-plugins/using-packages): hướng dẫn chính thức về tìm, thêm và quản lý packages/plugins.
+- [Write platform-specific code with platform channels — docs.flutter.dev](https://docs.flutter.dev/platform-integration/platform-channels) và [Pigeon — docs.flutter.dev](https://docs.flutter.dev/interop/pigeon): cơ chế `MethodChannel`/`EventChannel`, codec, threading và sinh API type-safe.
+- [`AppLifecycleState` — api.flutter.dev](https://api.flutter.dev/flutter/dart-ui/AppLifecycleState.html): máy trạng thái vòng đời ứng dụng trên các nền tảng Flutter.
+- [`kIsWeb` — api.flutter.dev](https://api.flutter.dev/flutter/foundation/kIsWeb-constant.html) và [`defaultTargetPlatform` — api.flutter.dev](https://api.flutter.dev/flutter/foundation/defaultTargetPlatform.html): hai hằng số/getter chuẩn để kiểm tra nền tảng đích an toàn trên cả Web lẫn native.
+
+Bắt đầu ngay từ bài **Packages và plugins** để chốt quy trình chọn dependency an toàn, hoặc chuyển sang nhóm **Kiểm thử và phát hành** nếu bạn đã hoàn thành trọn bốn bài trong nhóm này.
+
+<Cards>
+  <Card
+    title="Packages và plugins"
+    href="/docs/da-nen-tang/packages-va-plugins/"
+    description="Bài 1 trong nhóm: phân biệt Dart package với federated plugin, đọc phạm vi nền tảng và quản lý phiên bản."
+  />
+  <Card
+    title="Platform channels"
+    href="/docs/da-nen-tang/platform-channels/"
+    description="Bài 2 trong nhóm: tự viết MethodChannel/EventChannel hoặc sinh API an toàn kiểu bằng Pigeon khi không có plugin sẵn."
+  />
+  <Card
+    title="Kiểm thử và phát hành"
+    href="/docs/kiem-thu-va-phat-hanh/"
+    description="Nhóm tiếp theo: kiểm thử tự động, accessibility, flavors/CI và đóng gói phát hành đa nền tảng."
+  />
+</Cards>

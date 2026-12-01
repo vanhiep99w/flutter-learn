@@ -3,8 +3,810 @@ title: "State chia sẻ"
 description: "Phân biệt state cục bộ và state ứng dụng, từ InheritedWidget đến ChangeNotifier."
 ---
 
-Phân biệt state cục bộ và state ứng dụng, từ InheritedWidget đến ChangeNotifier.
+Bạn đang dựng một màn hình quản lý công việc có hai widget đứng cạnh nhau: `FilterBar` cho phép chọn trạng thái lọc, còn `TaskList` hiển thị các công việc khớp bộ lọc đó. Nếu đặt biến `_filter` bên trong `FilterBar`, `TaskList` sẽ không có cách nào đọc được vì cả hai là widget anh em. Bài này hướng dẫn bạn chia sẻ state giữa hai widget đó một cách gọn gàng bằng các công cụ sẵn có trong Flutter SDK — từ **lift state up** với `setState`, sang `ValueNotifier` và `ChangeNotifier`, tới `InheritedNotifier` và quy tắc sở hữu `dispose()`.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+<Callout type="info" title="Phạm vi bài viết">
+  Bài này giả định bạn đã quen `StatefulWidget`, `setState()` và vòng đời cơ bản ở bài [StatefulWidget và vòng đời](/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/). Toàn bộ ví dụ chỉ dùng API sẵn có trong Flutter SDK, chưa đi vào so sánh Provider, Riverpod hay Bloc — phần đó nằm ở bài kế tiếp.
 </Callout>
+
+## Mục lục
+
+- [State cục bộ hay state chia sẻ](#state-cục-bộ-hay-state-chia-sẻ)
+- [Lift state up với một nguồn sự thật](#lift-state-up-với-một-nguồn-sự-thật)
+  - [Luồng data đi xuống và event đi lên](#luồng-data-đi-xuống-và-event-đi-lên)
+  - [Cài đặt hai widget anh em bằng setState](#cài-đặt-hai-widget-anh-em-bằng-setstate)
+  - [Khi nào lift state up bằng setState bắt đầu nặng](#khi-nào-lift-state-up-bằng-setstate-bắt-đầu-nặng)
+- [Tách state bằng ValueNotifier và ChangeNotifier](#tách-state-bằng-valuenotifier-và-changenotifier)
+  - [Chọn giữa setState, ValueNotifier và ChangeNotifier](#chọn-giữa-setstate-valuenotifier-và-changenotifier)
+  - [Diễn giải TaskBoardController và ListenableBuilder](#diễn-giải-taskboardcontroller-và-listenablebuilder)
+- [Truyền state sâu nhiều tầng với InheritedWidget và InheritedNotifier](#truyền-state-sâu-nhiều-tầng-với-inheritedwidget-và-inheritednotifier)
+  - [Gói controller bằng InheritedNotifier](#gói-controller-bằng-inheritednotifier)
+  - [Ranh giới với các thư viện quản lý state](#ranh-giới-với-các-thư-viện-quản-lý-state)
+- [Ownership và dispose: ai tạo thì người đó dọn](#ownership-và-dispose-ai-tạo-thì-người-đó-dọn)
+  - [Sửa lỗi tạo controller trong build và quên dispose](#sửa-lỗi-tạo-controller-trong-build-và-quên-dispose)
+  - [Khi widget nhận controller từ bên ngoài](#khi-widget-nhận-controller-từ-bên-ngoài)
+- [Lỗi dễ gặp khi chia sẻ state](#lỗi-dễ-gặp-khi-chia-sẻ-state)
+- [Tự kiểm bằng test và checklist](#tự-kiểm-bằng-test-và-checklist)
+- [Tài liệu tham khảo và bước tiếp theo](#tài-liệu-tham-khảo-và-bước-tiếp-theo)
+
+## State cục bộ hay state chia sẻ
+
+Trước khi kéo một biến state lên tầng cao hơn, hãy hỏi một câu đơn giản: có bao nhiêu widget thật sự cần đọc hoặc phản ứng khi giá trị này thay đổi?
+
+Trong tài liệu chính thức của Flutter, dữ liệu giao diện được chia làm hai nhóm là **ephemeral state** (state cục bộ — chỉ phục vụ đúng một widget) và **app state** hay **shared state** (state chia sẻ — nhiều phần của cây widget cùng đọc hoặc cùng tác động). Ví dụ, trạng thái một ô `ExpansionTile` đang mở hay đóng, tiến độ của một animation, hay vị trí cuộn của một danh sách thường là state cục bộ; không widget nào khác cần biết tới chúng. Ngược lại, bộ lọc công việc mà cả `FilterBar` lẫn `TaskList` đều dùng, giỏ hàng hiển thị cả badge trên thanh điều hướng lẫn màn hình thanh toán, hay phiên đăng nhập của người dùng là state chia sẻ.
+
+| Tiêu chí | State cục bộ (ephemeral) | State chia sẻ (shared / app) |
+| --- | --- | --- |
+| Ai cần đọc? | Chỉ một widget duy nhất | Từ hai widget trở lên, hoặc nhiều màn hình |
+| Vòng đời | Sống và chết cùng widget chứa nó | Sống theo tổ tiên chung, theo tính năng, hoặc toàn app |
+| Công cụ mặc định trong SDK | `StatefulWidget` + `setState()` | Lift state up, `ValueNotifier` / `ChangeNotifier`, `InheritedNotifier` |
+
+Ranh giới này không cố định vĩnh viễn theo kiểu dữ liệu. Hôm nay tab đang chọn của một trang chỉ dùng nội bộ, nên giữ trong `StatefulWidget` là hợp lý. Tuần sau, nếu bạn thêm nút quay lại từ màn hình khác và cần đồng bộ tab đó với URL, lúc ấy nó mới trở thành state chia sẻ. Nói ngắn gọn: mặc định hãy đặt state ở gần nơi dùng nhất, và chỉ nâng lên khi xuất hiện widget thứ hai thật sự cần nó.
+
+## Lift state up với một nguồn sự thật
+
+Quay lại bài toán ban đầu: `FilterBar` và `TaskList` đứng ngang hàng dưới cùng một trang `TaskBoardPage`. Sai lầm hay gặp là để `FilterBar` giữ một biến `_selected`, còn `TaskList` giữ một danh sách `_filteredTasks` riêng rồi cố đồng bộ hai bên bằng callback qua lại. Chỉ cần thêm một hành động thứ hai — chẳng hạn người dùng tick hoàn thành một công việc trong `TaskList` và số đếm trên `FilterBar` phải giảm theo — hai bản sao sẽ nhanh chóng lệch nhau.
+
+Cách giải quyết nền tảng trong Flutter là **lift state up** (nâng state lên widget cha chung gần nhất). Thay vì để mỗi widget con tự giữ mảnh dữ liệu của riêng mình, bạn chuyển `_tasks` và `_filter` lên `TaskBoardPage`. Từ đây hình thành hai quy tắc đi liền với nhau:
+
+- **Một nguồn sự thật (single source of truth):** chỉ `TaskBoardPage` giữ `_tasks` và `_filter`. Danh sách hiển thị (`_visibleTasks`) và số việc chưa xong (`_activeCount`) là **derived state** — dữ liệu được tính ra từ state gốc ngay lúc cần, không lưu thành biến thứ hai để khỏi phải đồng bộ tay.
+- **Data đi xuống, event đi lên:** `TaskBoardPage` truyền dữ liệu hiện tại xuống `FilterBar` và `TaskList` qua tham số constructor. Hai widget con trở thành `StatelessWidget`; khi người dùng bấm nút, chúng không tự sửa dữ liệu mà gọi callback báo sự kiện ngược lên cha.
+
+### Luồng data đi xuống và event đi lên
+
+Sơ đồ dưới đây mô tả hai kịch bản trên cùng một cấu trúc cây: đổi bộ lọc từ `FilterBar` và đánh dấu hoàn thành từ `TaskList`. Hãy chuyển kịch bản hoặc bấm bước tiếp theo để thấy sự kiện luôn đi ngược lên chủ sở hữu state trước khi dữ liệu mới chảy xuống cả hai nhánh anh em.
+
+```d2 mode=flow layout=dagre title="Event đi lên cha chung, data mới chảy xuống hai widget anh em"
+# @flow
+# scenarios:
+#   - id: filter-change
+#     label: Đổi bộ lọc ở FilterBar
+#     steps:
+#       - edge: "(user -> filterBar)[0]"
+#         description: Người dùng chạm chip "Đang làm" trên FilterBar.
+#       - edge: "(filterBar -> page)[0]"
+#         description: FilterBar gọi callback onChanged(TaskFilter.active) gửi sự kiện lên cha.
+#       - edge: "(page -> filterBar)[0]"
+#         description: TaskBoardPage gọi setState(), rồi truyền selected mới xuống FilterBar để đổi trạng thái chip.
+#       - edge: "(page -> taskList)[0]"
+#         description: Đồng thời TaskBoardPage truyền danh sách _visibleTasks đã lọc xuống TaskList.
+#   - id: toggle-task
+#     label: Tick hoàn thành ở TaskList
+#     steps:
+#       - edge: "(user -> taskList)[0]"
+#         description: Người dùng tick hoàn thành một công việc trong TaskList.
+#       - edge: "(taskList -> page)[0]"
+#         description: TaskList gọi callback onToggle(task.id) báo lên TaskBoardPage.
+#       - edge: "(page -> filterBar)[0]"
+#         description: Sau setState(), số đếm activeCount mới được truyền xuống FilterBar.
+#       - edge: "(page -> taskList)[0]"
+#         description: Danh sách _visibleTasks mới cũng được truyền xuống TaskList để đồng bộ giao diện.
+# @endflow
+direction: down
+
+user: Người dùng
+page: "TaskBoardPage\n(Giữ _tasks và _filter)"
+filterBar: "FilterBar\n(StatelessWidget)"
+taskList: "TaskList\n(StatelessWidget)"
+
+user -> filterBar: Chọn chip lọc
+user -> taskList: Tick công việc
+filterBar -> page: Event onChanged(filter)
+taskList -> page: Event onToggle(id)
+page -> filterBar: Data selected, activeCount
+page -> taskList: Data visibleTasks
+```
+
+Điểm quan trọng của luồng một chiều này là khả năng truy vết lỗi rất rõ. Nếu số đếm trên `FilterBar` hiển thị sai hoặc `TaskList` không lọc đúng, bạn chỉ cần kiểm tra đúng một chỗ: hàm cập nhật state và getter dẫn xuất trong `TaskBoardPage`.
+
+### Cài đặt hai widget anh em bằng setState
+
+Đoạn mã dưới đây cài đặt trọn vẹn `TaskBoardPage`, `FilterBar` và `TaskList` theo đúng nguyên tắc một nguồn sự thật. Chú ý cách `TaskItem` được thiết kế bất biến (`@immutable` + `copyWith`) và cách `_visibleTasks`, `_activeCount` chỉ là getter.
+
+```dart
+import 'package:flutter/material.dart';
+
+enum TaskFilter { all, active, done }
+
+@immutable
+class TaskItem {
+  const TaskItem({
+    required this.id,
+    required this.title,
+    this.done = false,
+  });
+
+  final String id;
+  final String title;
+  final bool done;
+
+  TaskItem copyWith({String? title, bool? done}) {
+    return TaskItem(
+      id: id,
+      title: title ?? this.title,
+      done: done ?? this.done,
+    );
+  }
+}
+
+class TaskBoardPage extends StatefulWidget {
+  const TaskBoardPage({super.key});
+
+  @override
+  State<TaskBoardPage> createState() => _TaskBoardPageState();
+}
+
+class _TaskBoardPageState extends State<TaskBoardPage> {
+  TaskFilter _filter = TaskFilter.all;
+  List<TaskItem> _tasks = const [
+    TaskItem(id: '1', title: 'Viết đặc tả API'),
+    TaskItem(id: '2', title: 'Dựng màn hình đăng nhập', done: true),
+    TaskItem(id: '3', title: 'Viết widget test cho bộ lọc'),
+  ];
+
+  // Derived state: tính từ nguồn sự thật duy nhất, không lưu biến thứ hai.
+  List<TaskItem> get _visibleTasks => switch (_filter) {
+        TaskFilter.all => _tasks,
+        TaskFilter.active => _tasks.where((t) => !t.done).toList(),
+        TaskFilter.done => _tasks.where((t) => t.done).toList(),
+      };
+
+  int get _activeCount => _tasks.where((t) => !t.done).length;
+
+  void _handleFilterChanged(TaskFilter next) {
+    if (next == _filter) return;
+    setState(() => _filter = next);
+  }
+
+  void _handleToggleTask(String id) {
+    setState(() {
+      _tasks = [
+        for (final task in _tasks)
+          if (task.id == id) task.copyWith(done: !task.done) else task,
+      ];
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Công việc hôm nay')),
+      body: Column(
+        children: [
+          FilterBar(
+            selected: _filter,
+            activeCount: _activeCount,
+            onChanged: _handleFilterChanged,
+          ),
+          Expanded(
+            child: TaskList(
+              tasks: _visibleTasks,
+              onToggle: _handleToggleTask,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class FilterBar extends StatelessWidget {
+  const FilterBar({
+    super.key,
+    required this.selected,
+    required this.activeCount,
+    required this.onChanged,
+  });
+
+  final TaskFilter selected;
+  final int activeCount;
+  final ValueChanged<TaskFilter> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: Wrap(
+        spacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          ChoiceChip(
+            label: const Text('Tất cả'),
+            selected: selected == TaskFilter.all,
+            onSelected: (_) => onChanged(TaskFilter.all),
+          ),
+          ChoiceChip(
+            label: Text('Đang làm ($activeCount)'),
+            selected: selected == TaskFilter.active,
+            onSelected: (_) => onChanged(TaskFilter.active),
+          ),
+          ChoiceChip(
+            label: const Text('Đã xong'),
+            selected: selected == TaskFilter.done,
+            onSelected: (_) => onChanged(TaskFilter.done),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class TaskList extends StatelessWidget {
+  const TaskList({
+    super.key,
+    required this.tasks,
+    required this.onToggle,
+  });
+
+  final List<TaskItem> tasks;
+  final ValueChanged<String> onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    if (tasks.isEmpty) {
+      return const Center(child: Text('Không có công việc phù hợp.'));
+    }
+    return ListView.builder(
+      itemCount: tasks.length,
+      itemBuilder: (context, index) {
+        final task = tasks[index];
+        return CheckboxListTile(
+          value: task.done,
+          title: Text(task.title),
+          onChanged: (_) => onToggle(task.id),
+        );
+      },
+    );
+  }
+}
+```
+
+### Khi nào lift state up bằng setState bắt đầu nặng
+
+Nếu cây widget chỉ sâu 1–2 tầng như ví dụ trên, mình khuyên giữ nguyên `StatefulWidget` + callback. Nó ít lớp trừu tượng, không có đối tượng phụ nào phải dọn dẹp, và người mới vào dự án đọc hiểu ngay trong một phút.
+
+Bạn chỉ nên cân nhắc tách state ra khỏi `State` của widget khi gặp một trong ba dấu hiệu sau:
+
+1. **Phạm vi rebuild quá rộng:** mỗi lần đổi bộ lọc, `setState()` chạy lại toàn bộ `TaskBoardPage.build()`, kéo theo cả phần header, biểu đồ hay thanh tìm kiếm không hề phụ thuộc vào bộ lọc.
+2. **Logic nghiệp vụ phình to và khó unit test:** khi màn hình có thêm lọc theo từ khóa, sắp xếp, hoàn tác, và gọi repository, việc nhét tất cả vào `_TaskBoardPageState` khiến bạn không thể kiểm thử logic thuần Dart nếu không dựng cả `WidgetTester`.
+3. **Prop drilling quá nhiều tầng:** **prop drilling** là tình trạng phải truyền tham số và callback xuyên qua 3–4 widget trung gian mà bản thân các widget ở giữa không hề dùng đến chúng.
+
+Khi gặp dấu hiệu 1 hoặc 2, `ValueNotifier` và `ChangeNotifier` giải quyết rất gọn. Khi gặp thêm dấu hiệu 3, `InheritedWidget` và `InheritedNotifier` sẽ giúp cắt bỏ các tham số truyền tay.
+
+## Tách state bằng ValueNotifier và ChangeNotifier
+
+Flutter cung cấp sẵn giao diện `Listenable` trong `package:flutter/foundation.dart` (được re-export kèm khi bạn import `package:flutter/material.dart`). Một `Listenable` đơn giản là đối tượng cho phép các bên khác đăng ký nhận thông báo khi trạng thái bên trong thay đổi. Hai cài đặt thông dụng nhất của nó là `ValueNotifier<T>` và `ChangeNotifier`.
+
+- **`ValueNotifier<T>`** gói đúng **một** giá trị duy nhất trong thuộc tính `.value`. Khi bạn gán `_filter.value = TaskFilter.active`, nó tự so sánh bằng toán tử `==`; nếu giá trị mới khác giá trị cũ, nó tự gọi `notifyListeners()`. Ở tầng UI, `ValueListenableBuilder<T>` lắng nghe notifier này và chỉ rebuild đúng hàm `builder` của nó thay vì gọi `setState()` lên cả màn hình.
+- **`ChangeNotifier`** là lớp cha của `ValueNotifier`, phù hợp khi bạn cần gom **nhiều trường liên quan** (như `_tasks`, `_filter`) cùng các phương thức nghiệp vụ (`setFilter`, `toggleTask`) vào một controller độc lập với widget. Ở tầng UI, bạn dùng `ListenableBuilder` để lắng nghe controller đó.
+
+### Chọn giữa setState, ValueNotifier và ChangeNotifier
+
+| Tình huống thực tế | Nên chọn mặc định | Lý do chọn |
+| --- | --- | --- |
+| Hai widget anh em nằm sát cha chung, logic ngắn | `StatefulWidget` + `setState()` | Ít code nhất, không phải quản lý `dispose()` cho notifier |
+| Chỉ một giá trị đơn lẻ đổi thường xuyên (ví dụ bộ lọc đang chọn, tiến độ tải, cờ bật/tắt) và muốn khoanh vùng rebuild | `ValueNotifier<T>` + `ValueListenableBuilder<T>` | Không cần tạo class controller riêng, tự bỏ qua khi gán lại cùng giá trị theo `==` |
+| Nhiều trường state đi cùng nhau, có derived state hoặc logic cập nhật cần unit test thuần Dart | `ChangeNotifier` + `ListenableBuilder` | Đóng gói bất biến, dễ viết unit test mà không cần dựng widget tree |
+
+Ví dụ khi bạn chỉ cần theo dõi đúng một giá trị `TaskFilter` và muốn tránh rebuild nhánh chữ tĩnh bên cạnh, `ValueNotifier` cùng tham số `child` của `ValueListenableBuilder` rất gọn:
+
+```dart
+class FilterStatusBanner extends StatefulWidget {
+  const FilterStatusBanner({super.key});
+
+  @override
+  State<FilterStatusBanner> createState() => _FilterStatusBannerState();
+}
+
+class _FilterStatusBannerState extends State<FilterStatusBanner> {
+  final ValueNotifier<TaskFilter> _filter = ValueNotifier(TaskFilter.all);
+
+  @override
+  void dispose() {
+    _filter.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<TaskFilter>(
+      valueListenable: _filter,
+      // Nhánh child được tạo một lần rồi truyền lại vào builder khi value đổi.
+      child: const Text('Bộ lọc đang chọn:'),
+      builder: (context, currentFilter, label) {
+        return Row(
+          children: [
+            label!,
+            const SizedBox(width: 8),
+            Text(currentFilter.name),
+          ],
+        );
+      },
+    );
+  }
+}
+```
+
+<Callout type="warn" title="Cạm bẫy với ValueNotifier<List<T>>">
+  Nếu bạn bọc một `List` hay `Map` trong `ValueNotifier` rồi gọi `_tasks.value.add(item)`, UI sẽ **không** rebuild. Lý do là thao tác sửa tại chỗ không chạy setter `.value = ...`, và kể cả khi gán lại chính danh sách cũ, phép so sánh `==` vẫn cho ra `true` vì cùng một tham chiếu. Với danh sách hay cấu trúc nhiều trường, hãy dùng `ChangeNotifier` hoặc luôn tạo một bản sao danh sách mới khi gán.
+</Callout>
+
+### Diễn giải TaskBoardController và ListenableBuilder
+
+Với bài toán bộ lọc + danh sách công việc có cả `_tasks` lẫn `_filter` và hai thao tác tương tác qua lại, `ChangeNotifier` là lựa chọn rõ ràng nhất. Hãy đi qua từng phần trong hai file dưới đây để xem controller khóa quyền ghi ra sao và `ListenableBuilder` thu hẹp phạm vi rebuild như thế nào.
+
+```code-walkthrough
+title: Tách state sang TaskBoardController và lắng nghe bằng ListenableBuilder
+language: dart
+snapshots:
+  - id: controller
+    title: task_board_controller.dart
+    code: |-
+      import 'dart:collection';
+      import 'package:flutter/foundation.dart';
+
+      class TaskBoardController extends ChangeNotifier {
+        TaskBoardController({List<TaskItem>? initialTasks})
+            : _tasks = List<TaskItem>.of(initialTasks ?? const []);
+
+        final List<TaskItem> _tasks;
+        TaskFilter _filter = TaskFilter.all;
+
+        TaskFilter get filter => _filter;
+
+        UnmodifiableListView<TaskItem> get allTasks =>
+            UnmodifiableListView(_tasks);
+
+        List<TaskItem> get visibleTasks => List.unmodifiable(
+              switch (_filter) {
+                TaskFilter.all => _tasks,
+                TaskFilter.active => _tasks.where((t) => !t.done),
+                TaskFilter.done => _tasks.where((t) => t.done),
+              },
+            );
+
+        int get activeCount => _tasks.where((t) => !t.done).length;
+
+        void setFilter(TaskFilter next) {
+          if (next == _filter) return;
+          _filter = next;
+          notifyListeners();
+        }
+
+        void toggleTask(String id) {
+          final index = _tasks.indexWhere((t) => t.id == id);
+          if (index == -1) return;
+          final current = _tasks[index];
+          _tasks[index] = current.copyWith(done: !current.done);
+          notifyListeners();
+        }
+      }
+  - id: view
+    title: notifier_task_board_page.dart
+    code: |-
+      class NotifierTaskBoardPage extends StatefulWidget {
+        const NotifierTaskBoardPage({super.key});
+
+        @override
+        State<NotifierTaskBoardPage> createState() =>
+            _NotifierTaskBoardPageState();
+      }
+
+      class _NotifierTaskBoardPageState extends State<NotifierTaskBoardPage> {
+        late final TaskBoardController _controller;
+
+        @override
+        void initState() {
+          super.initState();
+          _controller = TaskBoardController(initialTasks: defaultTasks);
+        }
+
+        @override
+        void dispose() {
+          _controller.dispose();
+          super.dispose();
+        }
+
+        @override
+        Widget build(BuildContext context) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Công việc hôm nay')),
+            body: ListenableBuilder(
+              listenable: _controller,
+              child: const Padding(
+                padding: EdgeInsets.fromLTRB(12, 12, 12, 0),
+                child: Text('Nhấn vào công việc để đổi trạng thái hoàn thành.'),
+              ),
+              builder: (context, staticHint) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    staticHint!,
+                    FilterBar(
+                      selected: _controller.filter,
+                      activeCount: _controller.activeCount,
+                      onChanged: _controller.setFilter,
+                    ),
+                    Expanded(
+                      child: TaskList(
+                        tasks: _controller.visibleTasks,
+                        onToggle: _controller.toggleTask,
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          );
+        }
+      }
+steps:
+  - id: encapsulate-list
+    snapshot: controller
+    title: Khóa quyền sửa danh sách từ bên ngoài
+    description: _tasks là private và chỉ lộ ra qua UnmodifiableListView hoặc List.unmodifiable. Nhờ vậy không widget nào lén gọi .add() mà bỏ qua notifyListeners().
+    ranges: [[8, 14]]
+  - id: derived-getters
+    snapshot: controller
+    title: Tính visibleTasks và activeCount theo yêu cầu
+    description: Cả danh sách hiển thị lẫn số đếm đều là derived state tính từ _tasks và _filter, bảo đảm FilterBar và TaskList luôn nhìn cùng một trạng thái.
+    ranges: [[16, 24]]
+  - id: guard-notify
+    snapshot: controller
+    title: Chỉ gọi notifyListeners khi dữ liệu thật sự đổi
+    description: Nếu người dùng bấm lại đúng chip đang chọn hoặc id không tồn tại, hàm trả về sớm để tránh một lượt rebuild vô ích.
+    ranges: [[26, 38]]
+  - id: own-lifecycle
+    snapshot: view
+    title: Khởi tạo một lần trong initState và dọn trong dispose
+    description: _NotifierTaskBoardPageState tạo _controller nên chính nó chịu trách nhiệm gọi _controller.dispose() khi màn hình bị gỡ khỏi cây.
+    ranges: [[10, 22]]
+  - id: narrow-rebuild
+    snapshot: view
+    title: Thu hẹp vùng rebuild bằng ListenableBuilder và child
+    description: Khi _controller thông báo thay đổi, Scaffold và AppBar không rebuild theo; nhánh staticHint truyền qua tham số child cũng được tái sử dụng.
+    ranges: [[28, 53]]
+```
+
+So với cách gọi `setState()` ở mục trước, phần `FilterBar` và `TaskList` vẫn giữ nguyên là `StatelessWidget` nhận dữ liệu và callback. Bạn vừa giữ được ưu điểm dễ đọc của luồng dữ liệu một chiều, vừa tách sạch logic nghiệp vụ ra khỏi widget để chạy unit test độc lập.
+
+## Truyền state sâu nhiều tầng với InheritedWidget và InheritedNotifier
+
+Đặt trường hợp giao diện của bạn phức tạp hơn: `TaskBoardPage` không chứa trực tiếp `FilterBar` nữa mà đi qua `ResponsiveLayout` → `SidePanel` → `FilterSection` → `ScopedFilterChip`. Nếu tiếp tục truyền `_controller` hoặc `onChanged` qua từng constructor ở giữa, mỗi lần đổi chữ ký hàm bạn phải sửa hàng loạt file trung gian không liên quan.
+
+Đây là bài toán mà `InheritedWidget` giải quyết ở tầng lõi của Flutter (cũng là cơ chế phía sau `Theme.of(context)` hay `MediaQuery.of(context)` mà bạn vẫn dùng hằng ngày). Bạn đặt một `InheritedWidget` ở phía trên của nhánh cần chia sẻ. Bất kỳ widget con nào ở sâu bên dưới đều có thể tra ngược lên cây qua `BuildContext` để lấy dữ liệu mà không cần widget trung gian chuyền tay.
+
+Khi dữ liệu bạn muốn chia sẻ là một `ChangeNotifier` hoặc `ValueNotifier`, bạn không cần tự viết tay phần đăng ký listener trong `InheritedWidget`. Flutter có sẵn **`InheritedNotifier<T extends Listenable>`** — một lớp con của `InheritedWidget` làm giúp ba việc:
+
+1. Tự gắn listener vào `notifier` và gỡ listener khi widget bị thay thế hoặc unmount.
+2. Khi `notifier` gọi `notifyListeners()`, chỉ đánh dấu rebuild các widget con đã đăng ký phụ thuộc (dependents), không ép toàn bộ widget trung gian ở giữa rebuild theo.
+3. Thực hiện **coalescing** (gộp thông báo): nếu `notifier` phát nhiều thông báo liên tiếp giữa hai frame, các widget phụ thuộc cũng chỉ rebuild một lần cho frame đó.
+
+### Gói controller bằng InheritedNotifier
+
+Khi viết một scope kế thừa `InheritedNotifier`, mình khuyên tách rõ hai phương thức tĩnh: `of(context)` để **đọc và lắng nghe** bên trong `build()`, còn `read(context)` để **chỉ lấy controller** khi xử lý sự kiện như `onPressed` hay `onSelected`.
+
+```dart
+class TaskBoardScope extends InheritedNotifier<TaskBoardController> {
+  const TaskBoardScope({
+    super.key,
+    required TaskBoardController controller,
+    required super.child,
+  }) : super(notifier: controller);
+
+  /// Đăng ký phụ thuộc: widget gọi of(context) sẽ rebuild khi controller notify.
+  static TaskBoardController of(BuildContext context) {
+    final scope = context.dependOnInheritedWidgetOfExactType<TaskBoardScope>();
+    assert(scope != null, 'Không tìm thấy TaskBoardScope ở cây cha.');
+    return scope!.notifier!;
+  }
+
+  /// Chỉ đọc controller, không đăng ký rebuild (dùng trong callback sự kiện).
+  static TaskBoardController read(BuildContext context) {
+    final scope = context.getInheritedWidgetOfExactType<TaskBoardScope>();
+    assert(scope != null, 'Không tìm thấy TaskBoardScope ở cây cha.');
+    return scope!.notifier!;
+  }
+}
+
+class ScopedFilterChip extends StatelessWidget {
+  const ScopedFilterChip({
+    super.key,
+    required this.filter,
+    required this.label,
+  });
+
+  final TaskFilter filter;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = TaskBoardScope.of(context).filter == filter;
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      onSelected: (_) => TaskBoardScope.read(context).setFilter(filter),
+    );
+  }
+}
+```
+
+Tại sao phải tách `dependOnInheritedWidgetOfExactType` với `getInheritedWidgetOfExactType`? Trong `build()`, `ScopedFilterChip` cần đổi giao diện mỗi khi bộ lọc đổi, nên nó dùng `of(context)` để đăng ký phụ thuộc. Ngược lại, trong callback `onSelected`, bạn chỉ cần gọi `setFilter(filter)` — gọi `dependOnInheritedWidgetOfExactType` trong event handler là sai mục đích và có thể gây lỗi nếu gọi ngoài chu kỳ build hợp lệ (chẳng hạn trong `initState()`). Dùng `getInheritedWidgetOfExactType` vừa nhanh (vẫn tra cứu `O(1)` theo bảng map của `Element`), vừa không tạo đăng ký phụ thuộc thừa.
+
+### Ranh giới với các thư viện quản lý state
+
+`InheritedNotifier` đủ dùng và không kéo thêm dependency nào khi một màn hình hoặc một cụm tính năng chỉ cần chia sẻ một vài controller. Tuy nhiên, nó có hai giới hạn rõ rệt: bạn vẫn phải tự viết một `StatefulWidget` bao ngoài để tạo và `dispose()` controller, và mọi widget gọi `of(context)` đều rebuild mỗi khi bất kỳ trường nào trong controller đổi (không tự lọc theo từng field nhỏ).
+
+Khi dự án lớn dần và có nhiều controller phụ thuộc chéo nhau, cần chọn lọc rebuild theo từng phần nhỏ (selector) hoặc override sạch sẽ trong test toàn ứng dụng, bạn sẽ muốn cân nhắc một thư viện xây trên các nền tảng này. Bài [Chọn cách quản lý state](/docs/trang-thai-va-dieu-huong/chon-state-management/) sẽ so sánh cụ thể các hướng tiếp cận đó.
+
+## Ownership và dispose: ai tạo thì người đó dọn
+
+Mỗi `ChangeNotifier` và `ValueNotifier` giữ danh sách các callback listener tham chiếu ngược về các `Element` / `State` đang lắng nghe nó. Nếu bạn tạo notifier mà không dọn đúng lúc, hoặc dọn nhầm notifier mà widget khác còn đang dùng, ứng dụng sẽ gặp rò rỉ bộ nhớ hoặc crash ngay lập tức với `FlutterError`.
+
+Quy tắc sở hữu (ownership) gói gọn trong một câu: **ai khởi tạo notifier thì người đó gọi `dispose()`**.
+
+- Widget tạo `_controller = TaskBoardController()` trong `initState()` là chủ sở hữu, nên chính `State.dispose()` của widget đó phải gọi `_controller.dispose()`.
+- Widget nhận `controller` qua tham số constructor chỉ là người mượn. Nó **không** được gọi `dispose()`, vì cha hoặc màn hình khác có thể vẫn giữ controller đó sống sau khi widget con unmount.
+- Các widget dựng sẵn như `ListenableBuilder`, `ValueListenableBuilder` và `InheritedNotifier` tự gọi `addListener` và `removeListener` giúp bạn. Nhưng nếu bạn tự gọi `controller.addListener(_onChanged)` thủ công trong `State`, bạn bắt buộc phải gỡ nó trong `dispose()` và hoán đổi listener trong `didUpdateWidget` khi cha truyền vào instance mới.
+
+### Sửa lỗi tạo controller trong build và quên dispose
+
+Lỗi phổ biến nhất khi mới chuyển từ `setState` sang `ChangeNotifier` là khởi tạo controller ngay trong `build()`. Mỗi khi widget cha rebuild (ví dụ bàn phím bật lên hoặc đổi theme), một `TaskBoardController` mới tinh bị tạo ra, toàn bộ bộ lọc đang chọn bị reset về mặc định, còn instance cũ bị bỏ rơi không được `dispose()`.
+
+```code-diff
+title: Chuyển khởi tạo controller từ build() sang initState() và dọn trong dispose()
+language: dart
+view: split
+before:
+  label: Tạo sai trong build()
+  code: |-
+    class _TaskBoardPageState extends State<TaskBoardPage> {
+      @override
+      Widget build(BuildContext context) {
+        final controller = TaskBoardController();
+        return ListenableBuilder(
+          listenable: controller,
+          builder: (context, _) => TaskBoardBody(controller: controller),
+        );
+      }
+    }
+after:
+  label: Quản lý đúng vòng đời
+  code: |-
+    class _TaskBoardPageState extends State<TaskBoardPage> {
+      late final TaskBoardController _controller;
+
+      @override
+      void initState() {
+        super.initState();
+        _controller = TaskBoardController();
+      }
+
+      @override
+      void dispose() {
+        _controller.dispose();
+        super.dispose();
+      }
+
+      @override
+      Widget build(BuildContext context) {
+        return ListenableBuilder(
+          listenable: _controller,
+          builder: (context, _) => TaskBoardBody(controller: _controller),
+        );
+      }
+    }
+```
+
+Sau khi chuyển sang bản bên phải, `_controller` chỉ được cấp phát đúng một lần khi `State` gắn vào cây và được giải phóng ngay khi `State` rời cây. Nhờ đó bộ lọc người dùng chọn không bị mất khi widget cha rebuild, và tài nguyên listener được thu hồi đúng thời điểm.
+
+### Khi widget nhận controller từ bên ngoài
+
+Trong thực tế (đặc biệt để dễ viết widget test hoặc chia sẻ controller giữa hai màn hình), một trang thường chấp nhận tham số `controller` tùy chọn: nếu cha truyền vào thì dùng bản đó, nếu không truyền thì tự tạo bản mặc định. Mẫu này chính là cách `TextField` xử lý `TextEditingController` trong Flutter SDK.
+
+```dart
+class NotifierTaskBoardPage extends StatefulWidget {
+  const NotifierTaskBoardPage({super.key, this.controller});
+
+  final TaskBoardController? controller;
+
+  @override
+  State<NotifierTaskBoardPage> createState() => _NotifierTaskBoardPageState();
+}
+
+class _NotifierTaskBoardPageState extends State<NotifierTaskBoardPage> {
+  late TaskBoardController _controller;
+  late bool _ownsController;
+
+  @override
+  void initState() {
+    super.initState();
+    _ownsController = widget.controller == null;
+    _controller = widget.controller ?? TaskBoardController();
+  }
+
+  @override
+  void didUpdateWidget(covariant NotifierTaskBoardPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.controller != oldWidget.controller) {
+      if (_ownsController) {
+        _controller.dispose();
+      }
+      _ownsController = widget.controller == null;
+      _controller = widget.controller ?? TaskBoardController();
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_ownsController) {
+      _controller.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: _controller,
+      builder: (context, _) => TaskBoardBody(controller: _controller),
+    );
+  }
+}
+```
+
+Cờ `_ownsController` giúp ranh giới sở hữu không bao giờ bị lẫn: khi test hoặc widget cha truyền `externalController` vào, `NotifierTaskBoardPage` rời màn hình sẽ không làm hỏng `externalController`. Nếu sau này cha đổi sang truyền một instance khác, `didUpdateWidget` chỉ giải phóng bản nội bộ cũ nếu chính trang này từng tạo ra nó.
+
+## Lỗi dễ gặp khi chia sẻ state
+
+Dưới đây là năm lỗi xuất hiện thường xuyên nhất khi áp dụng lift state up, `ChangeNotifier` và `InheritedNotifier`, kèm cách nhận diện và xử lý thẳng vào gốc.
+
+1. **Sao chép props vào `State` con rồi không đồng bộ lại:** bạn truyền `initialFilter` vào một `StatefulWidget` con và gán `_localFilter = widget.initialFilter` trong `initState()`. Khi cha thay đổi bộ lọc, `initState()` không chạy lại nên widget con vẫn hiển thị giá trị cũ. Cách sửa là biến widget con thành `StatelessWidget` đọc trực tiếp dữ liệu từ cha, thay vì giữ bản sao thứ hai.
+2. **Sửa `List` hoặc `Map` tại chỗ trong `ValueNotifier`:** gọi `_items.value.add(newTask)` không kích hoạt `ValueListenableBuilder`. Hãy thay bằng `_items.value = [..._items.value, newTask]` nếu danh sách nhỏ, hoặc chuyển sang `ChangeNotifier` với phương thức đóng gói và gọi `notifyListeners()` rõ ràng.
+3. **Gọi `notifyListeners()` sau khi đã `dispose()`:** thường xảy ra khi controller chạy một tác vụ bất đồng bộ (`await fetchTasks()`), người dùng bấm Back làm trang bị unmount và gọi `dispose()`, rồi vài trăm mili-giây sau `Future` hoàn tất và gọi `notifyListeners()`. Ở chế độ debug, Flutter ném ngay `FlutterError: A TaskBoardController was used after being disposed`. Cách phòng là giữ cờ `_disposed = false`, đặt `_disposed = true` trong `dispose()` trước `super.dispose()`, và kiểm tra `if (_disposed) return;` trước khi cập nhật state sau `await`.
+4. **Đăng ký `addListener` thủ công nhưng quên `removeListener` hoặc bỏ qua `didUpdateWidget`:** hậu quả là callback cũ vẫn bắn vào `State` đã unmount, gây lỗi `setState() called after dispose()` hoặc rò rỉ tham chiếu. Nếu có thể, hãy ưu tiên `ListenableBuilder` / `ValueListenableBuilder` để framework tự lo cặp `addListener` và `removeListener`.
+5. **Gọi `of(context)` trong `onPressed` hoặc `initState()`:** `dependOnInheritedWidgetOfExactType` đăng ký phụ thuộc rebuild và sẽ báo lỗi nếu gọi trong `initState()`. Trong callback tương tác (như `onPressed`, `onSelected`), hãy dùng `read(context)` dựa trên `getInheritedWidgetOfExactType`.
+
+<Callout type="error" title="Đừng gọi super.dispose() trước khi dọn tài nguyên con nếu logic dọn còn cần trạng thái của controller">
+  Trong `State.dispose()`, hãy hủy đăng ký listener và gọi `_controller.dispose()` trước `super.dispose()`. Với lớp kế thừa `ChangeNotifier`, đặt cờ `_disposed = true` và đóng stream/timer bên trong trước khi gọi `super.dispose()`.
+</Callout>
+
+## Tự kiểm bằng test và checklist
+
+Cách chắc chắn nhất để xác nhận hai widget anh em thực sự dùng chung một nguồn sự thật — và quyền sở hữu `dispose()` không bị rò rỉ — là viết cả unit test cho controller lẫn widget test cho màn hình. Đoạn test dưới đây kiểm tra trọn vẹn bốn hành vi then chốt:
+
+- `TaskBoardController` không gọi `notifyListeners()` thừa khi gán lại cùng bộ lọc và cập nhật đúng `activeCount`.
+- Gọi phương thức làm đổi state sau `dispose()` ném `FlutterError` đúng như kỳ vọng của `ChangeNotifier`.
+- Bấm chip ở `FilterBar` làm `TaskList` lọc ngay lập tức, và tick công việc ở `TaskList` cập nhật lại số đếm trên `FilterBar`.
+- Khi `NotifierTaskBoardPage` mượn controller từ bên ngoài, việc unmount trang không làm dispose controller của cha.
+
+```dart
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  group('TaskBoardController', () {
+    test('chỉ notify khi bộ lọc thật sự đổi và cập nhật activeCount', () {
+      final controller = TaskBoardController(
+        initialTasks: const [
+          TaskItem(id: '1', title: 'Viết đặc tả API'),
+          TaskItem(id: '2', title: 'Dựng màn hình đăng nhập', done: true),
+        ],
+      );
+      addTearDown(controller.dispose);
+
+      var notifyCount = 0;
+      controller.addListener(() => notifyCount++);
+
+      controller.setFilter(TaskFilter.all);
+      expect(notifyCount, 0);
+
+      controller.setFilter(TaskFilter.active);
+      expect(notifyCount, 1);
+      expect(controller.visibleTasks.map((t) => t.id), ['1']);
+
+      controller.toggleTask('1');
+      expect(notifyCount, 2);
+      expect(controller.activeCount, 0);
+      expect(controller.visibleTasks, isEmpty);
+    });
+
+    test('ném FlutterError nếu gọi notifyListeners sau khi dispose', () {
+      final controller = TaskBoardController();
+      controller.dispose();
+
+      expect(
+        () => controller.setFilter(TaskFilter.done),
+        throwsFlutterError,
+      );
+    });
+  });
+
+  group('Hai widget anh em chia sẻ state', () {
+    testWidgets('đổi bộ lọc ở FilterBar cập nhật TaskList và ngược lại',
+        (tester) async {
+      await tester.pumpWidget(const MaterialApp(home: TaskBoardPage()));
+
+      expect(find.text('Dựng màn hình đăng nhập'), findsOneWidget);
+      expect(find.text('Đang làm (2)'), findsOneWidget);
+
+      await tester.tap(find.text('Đang làm (2)'));
+      await tester.pump();
+
+      expect(find.text('Dựng màn hình đăng nhập'), findsNothing);
+      expect(find.text('Viết đặc tả API'), findsOneWidget);
+
+      await tester.tap(find.text('Viết đặc tả API'));
+      await tester.pump();
+
+      expect(find.text('Đang làm (1)'), findsOneWidget);
+      expect(find.text('Viết đặc tả API'), findsNothing);
+    });
+
+    testWidgets('không tự dispose controller được truyền từ ngoài',
+        (tester) async {
+      final externalController = TaskBoardController(
+        initialTasks: const [
+          TaskItem(id: '1', title: 'Viết đặc tả API'),
+          TaskItem(id: '2', title: 'Dựng màn hình đăng nhập', done: true),
+        ],
+      );
+      addTearDown(externalController.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(home: NotifierTaskBoardPage(controller: externalController)),
+      );
+
+      await tester.tap(find.text('Đang làm (1)'));
+      await tester.pump();
+      expect(find.text('Dựng màn hình đăng nhập'), findsNothing);
+
+      // Unmount trang: controller từ ngoài vẫn phải hoạt động bình thường.
+      await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+      expect(
+        () => externalController.setFilter(TaskFilter.all),
+        returnsNormally,
+      );
+    });
+  });
+}
+```
+
+Trước khi chuyển sang màn hình hoặc tính năng khác, hãy rà nhanh năm điểm này trên mã nguồn của bạn:
+
+- [ ] Mỗi mẩu dữ liệu chia sẻ chỉ có **một** chủ sở hữu; mọi danh sách lọc hoặc bộ đếm đều là getter dẫn xuất thay vì biến sao chép.
+- [ ] Widget con nhận data qua tham số và gửi event qua callback, không tự sửa ngầm danh sách của cha.
+- [ ] Mọi `ValueNotifier` / `ChangeNotifier` được khởi tạo trong `initState()` (hoặc truyền từ ngoài), không khởi tạo trong `build()`.
+- [ ] Ai tạo notifier thì đúng nơi đó gọi `dispose()`; widget mượn notifier từ constructor không gọi `dispose()`.
+- [ ] Đã kiểm tra ít nhất một widget test tương tác giữa hai widget anh em và một test unmount để chắc chắn không rò rỉ hoặc dispose nhầm.
+
+## Tài liệu tham khảo và bước tiếp theo
+
+Các nguồn chính thức từ Flutter để tra cứu sâu hơn về chữ ký API và nguyên tắc thiết kế:
+
+- [Differentiate between ephemeral state and app state](https://docs.flutter.dev/data-and-backend/state-mgmt/ephemeral-vs-app) — cách phân biệt state cục bộ và state chia sẻ trên `docs.flutter.dev`.
+- [Simple app state management](https://docs.flutter.dev/data-and-backend/state-mgmt/simple) — giới thiệu luồng lift state up và `ChangeNotifier`.
+- [ValueNotifier](https://api.flutter.dev/flutter/foundation/ValueNotifier-class.html), [ListenableBuilder](https://api.flutter.dev/flutter/widgets/ListenableBuilder-class.html) và [InheritedNotifier](https://api.flutter.dev/flutter/widgets/InheritedNotifier-class.html) — tài liệu API chi tiết trên `api.flutter.dev`.
+
+<Cards>
+  <Card
+    title="StatefulWidget và vòng đời"
+    href="/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/"
+    description="Ôn lại setState, initState, didUpdateWidget và dispose trước khi nâng state lên cao hơn."
+  />
+  <Card
+    title="Chọn cách quản lý state"
+    href="/docs/trang-thai-va-dieu-huong/chon-state-management/"
+    description="Khi nào vượt ra ngoài ChangeNotifier + InheritedNotifier để chọn Provider, Riverpod hay Bloc."
+  />
+  <Card
+    title="Repository và ViewModel"
+    href="/docs/du-lieu-va-kien-truc/repository-va-view-model/"
+    description="Tổ chức controller/ViewModel kết nối với repository và nguồn dữ liệu ngoài."
+  />
+  <Card
+    title="Lỗi layout và state thường gặp"
+    href="/docs/xu-ly-su-co/loi-layout-va-state/"
+    description="Khoanh vùng lỗi cập nhật state sai vòng đời và rebuild không mong muốn."
+  />
+</Cards>

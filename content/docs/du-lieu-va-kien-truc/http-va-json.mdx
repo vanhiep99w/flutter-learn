@@ -3,8 +3,1011 @@ title: "HTTP và JSON"
 description: "Gọi API, chuyển đổi JSON và phân biệt lỗi mạng, HTTP và dữ liệu."
 ---
 
-Gọi API, chuyển đổi JSON và phân biệt lỗi mạng, HTTP và dữ liệu.
+Hình dung bạn đang xây màn hình danh sách nhiệm vụ (task) cho một ứng dụng Flutter. Chỉ với một dòng `http.get(...)` đặt thẳng trong màn hình, tính năng chạy êm trên máy cá nhân khi mạng khỏe và backend trả đúng mẫu. Thế nhưng ngoài thực tế, chỉ cần điện thoại mất sóng, máy chủ trả `422`/`503` kèm trang HTML, hoặc backend đổi trường `"done"` từ `bool` sang chuỗi `"false"`, mọi thứ bắt đầu vỡ. Ứng dụng có thể treo vô hạn, sập thẳng với `TypeError`, hoặc hiện chung một thông báo lỗi mơ hồ khiến người dùng không biết nên thử lại hay sửa dữ liệu nhập.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Bài này dùng một API nhiệm vụ minh họa trên tên miền giả lập `tasks.example.invalid` — không cần máy chủ thật hay credential — để xây trọn tầng gọi HTTP bằng `package:http`. Bạn sẽ tổ chức việc tiêm và quản lý quyền sở hữu `http.Client`, kiểm soát mã trạng thái và `timeout`, parse JSON có kiểm tra kiểu, tách rạch ròi ba lớp lỗi (mạng, HTTP status, định dạng dữ liệu), rồi kiểm thử toàn bộ các tình huống đó trong vài mili-giây bằng `MockClient`.
+
+<Callout type="info" title="Phạm vi và môi trường kiểm chứng">
+  Toàn bộ ví dụ và bài test trong trang này đã được kiểm tra bằng `dart analyze` và `dart test` trên Dart SDK 3.14.0 (`environment: sdk: ^3.5.0`) cùng `package:http` 1.6.0 và `package:test` 1.32.0 trong thư mục tạm độc lập. Mọi URL đều dùng tên miền minh họa `tasks.example.invalid`, không gọi mạng thật và không yêu cầu token xác thực.
 </Callout>
+
+## Mục lục
+
+- [Hợp đồng HTTP của API nhiệm vụ](#hợp-đồng-http-của-api-nhiệm-vụ)
+- [Tiêm và quản lý quyền sở hữu http.Client](#tiêm-và-quản-lý-quyền-sở-hữu-httpclient)
+  - [Vì sao không gọi hàm http.get ở mức top-level?](#vì-sao-không-gọi-hàm-httpget-ở-mức-top-level)
+  - [Quy tắc quyền sở hữu khi đóng client](#quy-tắc-quyền-sở-hữu-khi-đóng-client)
+- [Phân loại ba lớp lỗi: mạng, HTTP status và dữ liệu](#phân-loại-ba-lớp-lỗi-mạng-http-status-và-dữ-liệu)
+- [Kiểm soát status code, timeout và giải mã UTF-8](#kiểm-soát-status-code-timeout-và-giải-mã-utf-8)
+  - [package:http không tự ném lỗi cho 4xx và 5xx](#packagehttp-không-tự-ném-lỗi-cho-4xx-và-5xx)
+  - [Đặt timeout và giới hạn thực tế của Future.timeout](#đặt-timeout-và-giới-hạn-thực-tế-của-futuretimeout)
+  - [Giải mã UTF-8 an toàn với tiếng Việt](#giải-mã-utf-8-an-toàn-với-tiếng-việt)
+- [Parse JSON có kiểm tra kiểu thay vì ép kiểu mù](#parse-json-có-kiểm-tra-kiểu-thay-vì-ép-kiểu-mù)
+- [Hoàn thiện TaskApiClient](#hoàn-thiện-taskapiclient)
+- [Kiểm thử toàn bộ hành vi bằng MockClient](#kiểm-thử-toàn-bộ-hành-vi-bằng-mockclient)
+- [Lỗi dễ gặp khi làm việc với HTTP và JSON](#lỗi-dễ-gặp-khi-làm-việc-với-http-và-json)
+- [Bước tự kiểm](#bước-tự-kiểm)
+  - [Chạy bộ test mẫu với MockClient](#chạy-bộ-test-mẫu-với-mockclient)
+  - [Tự phá một giả định để kiểm chứng test](#tự-phá-một-giả-định-để-kiểm-chứng-test)
+  - [Mở rộng thêm thao tác cập nhật trạng thái](#mở-rộng-thêm-thao-tác-cập-nhật-trạng-thái)
+- [Tài liệu tham khảo và bài tiếp theo](#tài-liệu-tham-khảo-và-bài-tiếp-theo)
+
+## Hợp đồng HTTP của API nhiệm vụ
+
+Trước khi viết dòng code Dart nào, bạn cần nhìn rõ chính xác những gì đi qua giao thức HTTP. API nhiệm vụ trong bài gồm ba thao tác quen thuộc: lấy danh sách (`GET /api/v1/tasks`), tạo nhiệm vụ mới (`POST /api/v1/tasks`), và xóa nhiệm vụ (`DELETE /api/v1/tasks/{id}`).
+
+Khối minh họa tĩnh dưới đây đặt bốn tình huống cạnh nhau: hai phản hồi thành công (`200 OK`, `201 Created`), một lỗi xác thực dữ liệu (`422 Unprocessable Content`), và một phản hồi tưởng chừng thành công (`200 OK`) nhưng sai kiểu trường `"done"`.
+
+```protocol-exchange
+title: Các tình huống HTTP tiêu biểu của API nhiệm vụ
+variants:
+  - id: list-ok
+    title: 200 OK — Lấy danh sách
+    request:
+      method: GET
+      url: https://tasks.example.invalid/api/v1/tasks?done=false
+      headers:
+        - id: accept
+          name: Accept
+          value: application/json
+    response:
+      status: 200
+      statusText: OK
+      headers:
+        - id: content-type
+          name: Content-Type
+          value: application/json; charset=utf-8
+      body:
+        kind: json
+        json: '{"items":[{"id":"tsk-01","title":"Viết unit test cho HTTP","done":false,"priority":1,"dueAt":"2026-11-25T09:00:00Z","tags":["flutter","testing"]}]}'
+  - id: create-ok
+    title: 201 Created — Tạo nhiệm vụ
+    request:
+      method: POST
+      url: https://tasks.example.invalid/api/v1/tasks
+      headers:
+        - id: accept
+          name: Accept
+          value: application/json
+        - id: content-type
+          name: Content-Type
+          value: application/json; charset=utf-8
+      body:
+        kind: json
+        json: '{"title":"Tách tầng Repository","priority":2,"tags":["arch"]}'
+    response:
+      status: 201
+      statusText: Created
+      headers:
+        - id: content-type
+          name: Content-Type
+          value: application/json; charset=utf-8
+      body:
+        kind: json
+        json: '{"id":"tsk-02","title":"Tách tầng Repository","done":false,"priority":2,"tags":["arch"]}'
+  - id: validation-error
+    title: 422 — Lỗi dữ liệu gửi lên
+    request:
+      method: POST
+      url: https://tasks.example.invalid/api/v1/tasks
+      headers:
+        - id: accept
+          name: Accept
+          value: application/json
+        - id: content-type
+          name: Content-Type
+          value: application/json; charset=utf-8
+      body:
+        kind: json
+        json: '{"title":"","priority":2,"tags":[]}'
+    response:
+      status: 422
+      statusText: Unprocessable Content
+      headers:
+        - id: content-type
+          name: Content-Type
+          value: application/problem+json
+      body:
+        kind: json
+        json: '{"code":"VALIDATION_ERROR","detail":"Tiêu đề nhiệm vụ không được để trống."}'
+  - id: bad-schema
+    title: 200 OK nhưng sai kiểu JSON
+    request:
+      method: GET
+      url: https://tasks.example.invalid/api/v1/tasks
+      headers:
+        - id: accept
+          name: Accept
+          value: application/json
+    response:
+      status: 200
+      statusText: OK
+      headers:
+        - id: content-type
+          name: Content-Type
+          value: application/json
+      body:
+        kind: json
+        json: '{"items":[{"id":"tsk-03","title":"Kiểm tra schema","done":"false","priority":2}]}'
+```
+
+Hãy để ý hai chi tiết quyết định từ bốn mẫu trên. Thứ nhất, phản hồi `422` dùng `Content-Type: application/problem+json` (chuẩn mô tả lỗi HTTP theo RFC 9457) mà không ghi `; charset=utf-8`, đồng thời chứa thông điệp tiếng Việt để hiển thị ngay cho người dùng chứ không nên tự động thử lại. Thứ hai, tình huống thứ tư trả về đúng mã `200 OK`, nhưng `"done"` lại là chuỗi `"false"` thay vì `bool` — nghĩa là tầng HTTP thành công hoàn toàn không bảo đảm dữ liệu JSON khớp với model Dart của bạn. Riêng với thao tác `DELETE /api/v1/tasks/{id}`, máy chủ thường trả `204 No Content` không kèm body; nếu code vô tình gọi `jsonDecode('')` lên phản hồi này, ứng dụng sẽ ném `FormatException` dù thao tác xóa đã thành công.
+
+## Tiêm và quản lý quyền sở hữu http.Client
+
+Nhiều ví dụ nhập môn bắt đầu bằng lệnh `await http.get(Uri.parse(...))`. Cách đó gọn cho một script chạy thử vài dòng, nhưng khi đưa vào ứng dụng Flutter thật, bạn sẽ nhanh chóng đụng hai rào cản về kết nối và kiểm thử.
+
+### Vì sao không gọi hàm http.get ở mức top-level?
+
+Các hàm top-level như `http.get`, `http.post` hay `http.delete` trong `package:http` thực chất tự tạo mới một `http.Client`, gửi đúng một request rồi đóng client ngay lập tức. Khi màn hình tải dữ liệu liên tục cùng một host, ứng dụng mất khả năng tái sử dụng kết nối TCP/TLS đang mở (HTTP keep-alive). Tệ hơn nữa, lời gọi `http.get` gắn cứng vào hàm toàn cục nên bạn không thể thay bằng client giả khi viết unit test.
+
+Mặc định cho mã ứng dụng, mình khuyên bạn **luôn tạo một lớp client riêng** (như `TaskApiClient`) và nhận `http.Client` qua constructor (dependency injection). Bạn chỉ nên dùng hàm top-level `http.get` cho các script CLI nhỏ chạy một lần rồi thoát.
+
+### Quy tắc quyền sở hữu khi đóng client
+
+Ngay khi tiêm `http.Client` qua constructor, một câu hỏi thực tế lập tức nảy sinh: *ai có trách nhiệm gọi `client.close()`?* Nếu không thống nhất quy tắc này, ứng dụng rất dễ dính một trong hai lỗi: rò rỉ socket vì chẳng ai đóng client, hoặc đóng nhầm một `http.Client` đang dùng chung giữa nhiều service khiến các service còn lại sập với `ClientException: Client is already closed`.
+
+Quy tắc đơn giản và an toàn nhất là **ai tạo `http.Client` thì người đó đóng nó**. Nếu bên gọi truyền sẵn một `http.Client` từ ngoài vào (chẳng hạn tầng khởi tạo ứng dụng tạo một client dùng chung, hoặc bài test truyền `MockClient`), `TaskApiClient` chỉ mượn dùng và không được phép đóng. Ngược lại, nếu bên gọi bỏ trống tham số `client` để `TaskApiClient` tự khởi tạo `http.Client()`, chính `TaskApiClient.close()` phải chịu trách nhiệm dọn dẹp:
+
+```dart
+class TaskApiClient {
+  TaskApiClient({
+    required this.baseUri,
+    http.Client? client,
+    this.timeout = const Duration(seconds: 10),
+  })  : _client = client ?? http.Client(),
+        _ownsClient = client == null;
+
+  final Uri baseUri;
+  final Duration timeout;
+  final http.Client _client;
+  final bool _ownsClient;
+
+  void close() {
+    if (_ownsClient) {
+      _client.close();
+    }
+  }
+}
+```
+
+Cách viết với cờ `_ownsClient` giúp hợp đồng vòng đời rõ ràng trong đúng hai dòng code. Bên khởi tạo ứng dụng có thể giữ một `http.Client` duy nhất cho cả `TaskApiClient` lẫn `AuthApiClient` mà không lo một bên gọi `close()` làm sập bên kia; còn ai tạo nhanh `TaskApiClient(baseUri: ...)` dùng ngắn hạn chỉ cần gọi `api.close()` khi xong việc.
+
+## Phân loại ba lớp lỗi: mạng, HTTP status và dữ liệu
+
+Nếu mọi thất bại đều bị gom vào một khối `catch (e)` rồi báo chung một dòng "Không tải được dữ liệu", bạn đánh mất toàn bộ thông tin để phản ứng đúng. Mất Wi-Fi nên cho người dùng nút "Thử lại"; lỗi `422` cần chỉ rõ trường nhập sai; còn lỗi lệch schema JSON ở phản hồi `200` cần đẩy báo cáo về hệ thống giám sát vì thử lại bao nhiêu lần kết quả vẫn hỏng y hệt.
+
+Sơ đồ dưới đây chỉ ra đúng ba ranh giới mà một yêu cầu HTTP đi qua bên trong `TaskApiClient` và loại ngoại lệ tương ứng khi từng ranh giới thất bại.
+
+```d2 title="Ba ranh giới thất bại khi gọi API và parse JSON"
+direction: right
+
+caller: TaskApiClient
+client: http.Client\n(tiêm từ ngoài)
+transport: Tầng truyền tải\n(mạng, DNS, TLS, timeout)
+status: Kiểm tra HTTP status\n(200 / 201 / 204 vs 4xx / 5xx)
+parse: Giải mã UTF-8 + JSON\nvà kiểm tra kiểu trường
+model: Kết quả hợp lệ\nTask / List<Task>
+
+net_err: NetworkException\n(có cờ isTimeout)
+http_err: HttpStatusException\n(statusCode, isRetryable)
+fmt_err: ResponseFormatException\n(sai cú pháp hoặc schema)
+
+caller -> client: Gửi request
+client -> transport: I/O + timeout
+transport -> net_err: ClientException /\nTimeoutException {
+  style.stroke-dash: 4
+}
+transport -> status: Nhận http.Response
+status -> http_err: Status ngoài\nnhóm kỳ vọng {
+  style.stroke-dash: 4
+}
+status -> parse: Status hợp lệ\n(có body JSON)
+parse -> fmt_err: UTF-8 lỗi / JSON vỡ /\nsai kiểu trường {
+  style.stroke-dash: 4
+}
+parse -> model: Model an toàn kiểu
+```
+
+Bảng sau tóm tắt cách hành xử của `package:http` và hướng xử lý ở tầng gọi cho từng lớp lỗi:
+
+| Lớp lỗi | Nguyên nhân điển hình | `package:http` có tự ném lỗi không? | Nên retry tự động? | Hướng xử lý ở UI / Repository |
+| --- | --- | --- | --- | --- |
+| `NetworkException` | Mất mạng, DNS lỗi, ngắt kết nối, vượt `timeout`. | Có (`ClientException`; riêng `TimeoutException` do `.timeout()` ném). | Có thể (với request idempotent như `GET`, có backoff). | Báo mất kết nối hoặc phản hồi chậm, hiển thị nút thử lại. |
+| `HttpStatusException` | `400`/`422` sai input, `401`/`403` hết quyền, `404` không thấy, `429`/`5xx` quá tải. | **Không** — trả về `http.Response` bình thường. | Chỉ với `429` hoặc `5xx` (`isRetryable == true`). | `401`/`403` điều hướng đăng nhập lại; `4xx` khác hiện thông điệp lỗi; `5xx` cho phép thử lại. |
+| `ResponseFormatException` | Body không phải UTF-8 hợp lệ, JSON vỡ cú pháp, thiếu trường bắt buộc hoặc sai kiểu dữ liệu. | Không (`utf8.decode` / `jsonDecode` / `fromJson` ném `FormatException`). | **Không** — payload từ server sẽ vẫn sai kiểu. | Ghi log/telemetry để đội kỹ thuật kiểm tra hợp đồng API, hiện thông báo dữ liệu không hợp lệ. |
+
+Để trình biên dịch Dart bắt buộc mọi nơi xử lý lỗi đều phủ đủ cả ba nhánh, ta khai báo hệ ngoại lệ bằng `sealed class` trong `lib/task_api_exception.dart`:
+
+```dart
+sealed class TaskApiException implements Exception {
+  const TaskApiException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => '$runtimeType: $message';
+}
+
+final class NetworkException extends TaskApiException {
+  const NetworkException(
+    super.message, {
+    this.isTimeout = false,
+    this.cause,
+  });
+
+  final bool isTimeout;
+  final Object? cause;
+}
+
+final class HttpStatusException extends TaskApiException {
+  const HttpStatusException({
+    required this.statusCode,
+    required String message,
+    this.errorCode,
+  }) : super(message);
+
+  final int statusCode;
+  final String? errorCode;
+
+  bool get isRetryable => statusCode == 429 || statusCode >= 500;
+}
+
+final class ResponseFormatException extends TaskApiException {
+  const ResponseFormatException(super.message, {this.cause});
+
+  final Object? cause;
+}
+```
+
+Lợi ích nhìn thấy ngay ở tầng ViewModel hoặc Repository: một biểu thức `switch` đối xứng theo kiểu tĩnh (exhaustive switch) sẽ biến `TaskApiException` thành thông điệp rõ ràng, và nếu sau này bạn thêm một lớp lỗi con mới, `dart analyze` sẽ báo ngay mọi chỗ `switch` bị thiếu nhánh:
+
+```dart
+String describeErrorForUi(TaskApiException error) => switch (error) {
+      NetworkException(isTimeout: true) =>
+        'Máy chủ phản hồi quá chậm. Vui lòng thử lại.',
+      NetworkException() =>
+        'Không có kết nối mạng. Kiểm tra Wi-Fi/4G rồi thử lại.',
+      HttpStatusException(statusCode: 401 || 403) =>
+        'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+      HttpStatusException(isRetryable: true) =>
+        'Hệ thống đang bận. Vui lòng thử lại sau ít phút.',
+      HttpStatusException(:final message) => message,
+      ResponseFormatException() =>
+        'Dữ liệu từ máy chủ không đúng định dạng. Vui lòng cập nhật ứng dụng.',
+    };
+```
+
+Một chi tiết đa nền tảng đáng nhớ: trong tầng mạng dùng `package:http`, hãy bắt `http.ClientException` thay vì import `dart:io` để bắt `SocketException`. Trên Mobile/Desktop, `IOClient` của `package:http` bọc lỗi socket vào `http.ClientException`; còn trên Flutter Web, thư viện `dart:io` không tồn tại. Giữ tầng client chỉ phụ thuộc `package:http`, `dart:async` và `dart:convert` giúp toàn bộ mã nguồn chạy mượt trên cả Android, iOS, Desktop lẫn Web.
+
+## Kiểm soát status code, timeout và giải mã UTF-8
+
+Ba chỗ phát sinh lỗi ngầm nhiều nhất ở tầng HTTP đều nằm ngay quanh lời gọi `_client.get`/`_client.post` và bước đọc `response`.
+
+### package:http không tự ném lỗi cho 4xx và 5xx
+
+Khác với một số thư viện như Dio (mặc định coi ngoài 2xx là lỗi), `package:http` xem mọi phản hồi từ máy chủ — kể cả `404 Not Found` hay `503 Service Unavailable` — là một `http.Response` bình thường. Nếu bạn quên kiểm tra `response.statusCode` trước khi gọi `jsonDecode`, một trang lỗi `503` bằng HTML từ reverse proxy sẽ bị ném thành `FormatException` và bị phân loại nhầm sang lỗi schema!
+
+Vì vậy, mọi endpoint cần đi qua một bước kiểm tra mã trạng thái tập trung như `_ensureStatus(response, expected: const {200})`. Khi mã nằm ngoài tập kỳ vọng, hàm này thử đọc thêm trường `message`, `detail` và `code` nếu body tình cờ là JSON (ví dụ `application/problem+json`), nhưng bọc phần đọc đó trong `try`/`on FormatException` để nếu proxy trả về HTML hay văn bản thuần thì ứng dụng vẫn ném đúng `HttpStatusException` thay vì vỡ sang lỗi parse.
+
+### Đặt timeout và giới hạn thực tế của Future.timeout
+
+Một yêu cầu HTTP không có `timeout` có thể treo màn hình tải vô thời hạn khi mạng rơi vào trạng thái "có sóng nhưng không có gói tin phản hồi". Bạn bọc lời gọi bằng `.timeout(timeout)` và dùng `Error.throwWithStackTrace` khi chuyển sang `NetworkException` để giữ nguyên stack trace gốc phục vụ gỡ lỗi (cơ chế giữ stack trace này đã được phân tích kỹ trong bài [Future, async/await và Stream](/docs/dart/future-va-stream/)).
+
+<Callout type="warn" title="Future.timeout không tự hủy kết nối mạng bên dưới">
+  `.timeout(duration)` trên `Future<http.Response>` chỉ giúp đoạn mã Dart của bạn ngừng chờ và ném `TimeoutException` ngay lập tức để UI khôi phục; nó không tự động ngắt kết nối TCP đang chạy ngầm. Nếu bạn cần giới hạn thời gian bắt tay kết nối ở tầng socket trên Mobile/Desktop, hãy cấu hình thêm `HttpClient.connectionTimeout` khi tạo `IOClient`; còn khi cần hủy chủ động một request đang tải dở (ví dụ người dùng rời màn hình tìm kiếm), hãy xem xét cơ chế hủy yêu cầu (`AbortableRequest`) được bổ sung trong các bản `package:http` gần đây. Nói ngắn gọn: luôn đặt `.timeout(...)` để bảo vệ UI, nhưng đừng coi nó là cơ chế hủy request ở phía máy chủ.
+</Callout>
+
+### Giải mã UTF-8 an toàn với tiếng Việt
+
+Trong `package:http` 1.6.0, getter `response.body` đã đặc biệt hóa riêng `Content-Type: application/json` để giải mã theo UTF-8 ngay cả khi thiếu tham số `charset`. Tuy nhiên, kiểm chứng trực tiếp với `http.Response.bytes` trên `http` 1.6.0 cho thấy chỉ cần header là `application/problem+json`, `text/plain`, hoặc máy chủ quên gửi `Content-Type`, `response.body` lập tức quay về mặc định Latin-1 và làm vỡ sạch dấu tiếng Việt:
+
+```text
+application/json       -> {"title":"Viết tài liệu HTTP"}
+application/problem+json -> {"title":"Viáº¿t tÃ i liá»u HTTP"}
+không có Content-Type  -> {"title":"Viáº¿t tÃ i liá»u HTTP"}
+```
+
+Cách an toàn và nhất quán nhất cho mọi JSON API là luôn tự giải mã bằng `utf8.decode(response.bodyBytes)` ở nhánh thành công (để phát hiện ngay byte UTF-8 hỏng thành `FormatException`), và dùng `utf8.decode(response.bodyBytes, allowMalformed: true)` khi đọc phụ trợ thông điệp lỗi từ phản hồi 4xx/5xx.
+
+## Parse JSON có kiểm tra kiểu thay vì ép kiểu mù
+
+Hàm `jsonDecode` trong `dart:convert` trả về kiểu `dynamic` vì JSON ở mức cú pháp có thể là object, array, chuỗi, số, boolean hoặc `null`. Nếu bạn viết nhanh `Task(title: json['title'] as String, done: json['done'] as bool)`, đoạn code vượt qua `dart analyze` êm ru nhưng sẽ ném `TypeError` (`Error`, không phải `Exception`) ngay lúc chạy khi backend trả `"done": "false"` hoặc thiếu trường `"title"`.
+
+Giải pháp là khóa chặt dữ liệu bất định tại đúng cửa vào `Task.fromJson(Object? raw)`. Thay vì ép kiểu mù bằng `as`, bạn gán kết quả `jsonDecode` sang `Object?` rồi kiểm tra từng trường bằng toán tử `is` (tận dụng flow type promotion của Dart) và chủ động ném `FormatException` có thông điệp rõ ràng cho trường bị sai:
+
+```dart
+// lib/task.dart
+class Task {
+  const Task({
+    required this.id,
+    required this.title,
+    required this.done,
+    required this.priority,
+    this.dueAt,
+    this.tags = const [],
+  });
+
+  final String id;
+  final String title;
+  final bool done;
+  final int priority;
+  final DateTime? dueAt;
+  final List<String> tags;
+
+  factory Task.fromJson(Object? raw) {
+    if (raw is! Map<String, Object?>) {
+      throw const FormatException('Task phải là một JSON object.');
+    }
+
+    final id = raw['id'];
+    if (id is! String || id.trim().isEmpty) {
+      throw const FormatException('Thiếu hoặc sai kiểu trường "id" (String).');
+    }
+
+    final title = raw['title'];
+    if (title is! String || title.trim().isEmpty) {
+      throw const FormatException(
+        'Thiếu hoặc sai kiểu trường "title" (String).',
+      );
+    }
+
+    final done = raw['done'];
+    if (done is! bool) {
+      throw const FormatException('Thiếu hoặc sai kiểu trường "done" (bool).');
+    }
+
+    final rawPriority = raw['priority'];
+    final int priority;
+    if (rawPriority == null) {
+      priority = 2;
+    } else if (rawPriority is int && rawPriority >= 1 && rawPriority <= 3) {
+      priority = rawPriority;
+    } else {
+      throw const FormatException(
+        'Trường "priority" phải là số nguyên từ 1 đến 3.',
+      );
+    }
+
+    final rawDueAt = raw['dueAt'];
+    final DateTime? dueAt;
+    if (rawDueAt == null) {
+      dueAt = null;
+    } else if (rawDueAt is String) {
+      final parsed = DateTime.tryParse(rawDueAt);
+      if (parsed == null) {
+        throw FormatException(
+          'Trường "dueAt" không đúng chuẩn ISO-8601: $rawDueAt',
+        );
+      }
+      dueAt = parsed;
+    } else {
+      throw const FormatException(
+        'Trường "dueAt" phải là chuỗi ISO-8601 hoặc null.',
+      );
+    }
+
+    final rawTags = raw['tags'];
+    final List<String> tags;
+    if (rawTags == null) {
+      tags = const [];
+    } else if (rawTags is List<Object?>) {
+      final parsedTags = <String>[];
+      for (final item in rawTags) {
+        if (item is! String) {
+          throw const FormatException(
+            'Mọi phần tử trong "tags" phải là String.',
+          );
+        }
+        parsedTags.add(item);
+      }
+      tags = List.unmodifiable(parsedTags);
+    } else {
+      throw const FormatException('Trường "tags" phải là mảng chuỗi.');
+    }
+
+    return Task(
+      id: id.trim(),
+      title: title.trim(),
+      done: done,
+      priority: priority,
+      dueAt: dueAt,
+      tags: tags,
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'title': title,
+        'done': done,
+        'priority': priority,
+        if (dueAt != null) 'dueAt': dueAt!.toUtc().toIso8601String(),
+        'tags': tags,
+      };
+}
+```
+
+Bạn có thể thắc mắc: *viết tay `fromJson` thế này có dài quá không, sao không dùng `json_serializable` ngay từ đầu?* Với ứng dụng nhỏ hoặc vài chục trường quan trọng, viết tay giúp không cần bước sinh code (`build_runner`), kiểm soát được ràng buộc nghiệp vụ như `priority` trong đoạn `1..3`, và đọc lỗi rất rõ. Khi dự án phình lên hàng chục model lớn và ít quy tắc parse đặc thù, chuyển sang `json_serializable` (kèm tùy chọn `checked: true` để đổi lỗi kiểu thành `CheckedFromJsonException`) giúp giảm code lặp đáng kể. Dù chọn cách nào, nguyên tắc vẫn giữ nguyên: không để dữ liệu thô chưa kiểm tra đi qua cửa tầng API.
+
+Cũng lưu ý thêm về hiệu năng UI: với các phản hồi nhỏ vài KB đến vài chục KB như danh sách vài chục nhiệm vụ, gọi `jsonDecode` trực tiếp trên main isolate là hoàn toàn đủ nhanh. Chỉ khi payload lớn (hàng trăm KB hoặc vài MB) khiến khung hình bị giật lúc giải mã, bạn mới cần tách bước decode sang worker isolate bằng `Isolate.run` như trình bày ở bài [Isolates](/docs/dart/isolates/).
+
+## Hoàn thiện TaskApiClient
+
+Bây giờ ta ghép tất cả các mảnh lại — tiêm `http.Client` kèm cờ `_ownsClient`, ghép URL an toàn bằng `Uri.resolve` và `Uri.replace`, kiểm soát `timeout`, phân loại ba nhóm lỗi, và giải mã UTF-8/JSON có kiểm tra kiểu — vào `lib/task_api_client.dart`:
+
+```dart
+// lib/task_api_client.dart
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import 'task.dart';
+import 'task_api_exception.dart';
+
+class TaskApiClient {
+  TaskApiClient({
+    required this.baseUri,
+    http.Client? client,
+    this.timeout = const Duration(seconds: 10),
+  })  : _client = client ?? http.Client(),
+        _ownsClient = client == null;
+
+  final Uri baseUri;
+  final Duration timeout;
+  final http.Client _client;
+  final bool _ownsClient;
+
+  static const _jsonHeaders = <String, String>{
+    'Accept': 'application/json',
+  };
+
+  Future<List<Task>> fetchTasks({bool? done}) async {
+    final uri = baseUri.resolve('api/v1/tasks').replace(
+          queryParameters: done == null ? null : {'done': '$done'},
+        );
+
+    final response = await _send(
+      () => _client.get(uri, headers: _jsonHeaders),
+    );
+    _ensureStatus(response, expected: const {200});
+
+    final decoded = _decodeJsonBody(response);
+    if (decoded is! Map<String, Object?>) {
+      throw const ResponseFormatException(
+        'Phản hồi danh sách nhiệm vụ phải là JSON object.',
+      );
+    }
+
+    final rawItems = decoded['items'];
+    if (rawItems is! List<Object?>) {
+      throw const ResponseFormatException(
+        'Thiếu hoặc sai kiểu mảng "items" trong phản hồi.',
+      );
+    }
+
+    try {
+      return [
+        for (final item in rawItems) Task.fromJson(item),
+      ];
+    } on FormatException catch (error, stackTrace) {
+      Error.throwWithStackTrace(
+        ResponseFormatException(error.message, cause: error),
+        stackTrace,
+      );
+    }
+  }
+
+  Future<Task> createTask({
+    required String title,
+    int priority = 2,
+    DateTime? dueAt,
+    List<String> tags = const [],
+  }) async {
+    final uri = baseUri.resolve('api/v1/tasks');
+    final payload = <String, Object?>{
+      'title': title,
+      'priority': priority,
+      if (dueAt != null) 'dueAt': dueAt.toUtc().toIso8601String(),
+      'tags': tags,
+    };
+
+    final response = await _send(
+      () => _client.post(
+        uri,
+        headers: const {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json; charset=utf-8',
+        },
+        body: jsonEncode(payload),
+      ),
+    );
+    _ensureStatus(response, expected: const {201});
+
+    final decoded = _decodeJsonBody(response);
+    try {
+      return Task.fromJson(decoded);
+    } on FormatException catch (error, stackTrace) {
+      Error.throwWithStackTrace(
+        ResponseFormatException(error.message, cause: error),
+        stackTrace,
+      );
+    }
+  }
+
+  Future<void> deleteTask(String id) async {
+    final uri = baseUri.resolve('api/v1/tasks/${Uri.encodeComponent(id)}');
+    final response = await _send(
+      () => _client.delete(uri, headers: _jsonHeaders),
+    );
+    _ensureStatus(response, expected: const {204});
+  }
+
+  Future<http.Response> _send(Future<http.Response> Function() action) async {
+    try {
+      return await action().timeout(timeout);
+    } on TimeoutException catch (error, stackTrace) {
+      Error.throwWithStackTrace(
+        NetworkException(
+          'Yêu cầu quá thời gian chờ (${timeout.inSeconds}s).',
+          isTimeout: true,
+          cause: error,
+        ),
+        stackTrace,
+      );
+    } on http.ClientException catch (error, stackTrace) {
+      Error.throwWithStackTrace(
+        NetworkException(
+          'Không thể kết nối tới máy chủ: ${error.message}',
+          cause: error,
+        ),
+        stackTrace,
+      );
+    }
+  }
+
+  void _ensureStatus(http.Response response, {required Set<int> expected}) {
+    if (expected.contains(response.statusCode)) {
+      return;
+    }
+
+    String? serverMessage;
+    String? errorCode;
+
+    if (response.bodyBytes.isNotEmpty) {
+      try {
+        final rawText = utf8.decode(response.bodyBytes, allowMalformed: true);
+        final decoded = jsonDecode(rawText) as Object?;
+        if (decoded is Map<String, Object?>) {
+          if (decoded['message'] is String) {
+            serverMessage = decoded['message'] as String;
+          } else if (decoded['detail'] is String) {
+            serverMessage = decoded['detail'] as String;
+          }
+          if (decoded['code'] is String) {
+            errorCode = decoded['code'] as String;
+          }
+        }
+      } on FormatException {
+        // Thân lỗi có thể là HTML từ proxy hoặc text thuần; giữ nguyên HttpStatusException.
+      }
+    }
+
+    throw HttpStatusException(
+      statusCode: response.statusCode,
+      errorCode: errorCode,
+      message: serverMessage ?? 'Máy chủ trả về mã HTTP ${response.statusCode}.',
+    );
+  }
+
+  Object? _decodeJsonBody(http.Response response) {
+    try {
+      final text = utf8.decode(response.bodyBytes);
+      return jsonDecode(text) as Object?;
+    } on FormatException catch (error, stackTrace) {
+      Error.throwWithStackTrace(
+        ResponseFormatException(
+          'Không thể giải mã UTF-8 hoặc JSON: ${error.message}',
+          cause: error,
+        ),
+        stackTrace,
+      );
+    }
+  }
+
+  void close() {
+    if (_ownsClient) {
+      _client.close();
+    }
+  }
+}
+```
+
+Hai chi tiết nhỏ trong `TaskApiClient` giúp bạn tránh các lỗi URL tinh vi: thứ nhất, truyền tham số truy vấn qua `uri.replace(queryParameters: ...)` thay vì tự nối chuỗi `?done=$done` để Dart tự mã hóa ký tự đặc biệt; thứ hai, mã hóa `id` trong `deleteTask` bằng `Uri.encodeComponent(id)` để một chuỗi chứa `/` hay khoảng trắng không phá cấu trúc đường dẫn.
+
+## Kiểm thử toàn bộ hành vi bằng MockClient
+
+Kiểm thử tầng gọi API bằng server thật vừa chậm, vừa phụ thuộc mạng, lại gần như không thể tái tạo chủ động các tình huống như gateway trả về `503` bằng HTML, mạng trễ quá `timeout`, hay JSON lệch kiểu dữ liệu. Nhờ đã tiêm `http.Client`, bạn có thể dùng `MockClient` có sẵn trong `package:http/testing.dart` để kiểm chứng toàn bộ 10 kịch bản — kể cả quyền sở hữu `close()` qua một `SpyClient` nhỏ — hoàn toàn offline.
+
+Tạo `pubspec.yaml` tối thiểu cùng 3 file `lib/` ở trên và file `test/task_api_client_test.dart`:
+
+```yaml
+# pubspec.yaml
+name: task_api_demo
+environment:
+  sdk: ^3.5.0
+dependencies:
+  http: ^1.2.0
+dev_dependencies:
+  test: ^1.25.0
+```
+
+```dart
+// test/task_api_client_test.dart
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:task_api_demo/task_api_client.dart';
+import 'package:task_api_demo/task_api_exception.dart';
+import 'package:test/test.dart';
+
+class SpyClient extends http.BaseClient {
+  bool closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    return http.StreamedResponse(
+      Stream<List<int>>.value(utf8.encode('{"items":[]}')),
+      200,
+    );
+  }
+
+  @override
+  void close() {
+    closed = true;
+    super.close();
+  }
+}
+
+void main() {
+  final baseUri = Uri.parse('https://tasks.example.invalid/');
+
+  group('TaskApiClient', () {
+    test('fetchTasks gửi đúng query, header và giải mã UTF-8 tiếng Việt', () async {
+      late http.Request captured;
+      final mockClient = MockClient((request) async {
+        captured = request;
+        final bytes = utf8.encode(
+          '{"items":[{"id":"tsk-01","title":"Viết unit test cho HTTP","done":false,"priority":1,"dueAt":"2026-11-25T09:00:00Z","tags":["flutter","testing"]}]}',
+        );
+        return http.Response.bytes(
+          bytes,
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+
+      final api = TaskApiClient(baseUri: baseUri, client: mockClient);
+      final tasks = await api.fetchTasks(done: false);
+
+      expect(captured.method, 'GET');
+      expect(
+        captured.url.toString(),
+        'https://tasks.example.invalid/api/v1/tasks?done=false',
+      );
+      expect(captured.headers['Accept'], 'application/json');
+      expect(tasks, hasLength(1));
+      expect(tasks.first.id, 'tsk-01');
+      expect(tasks.first.title, 'Viết unit test cho HTTP');
+      expect(tasks.first.done, isFalse);
+      expect(tasks.first.priority, 1);
+      expect(tasks.first.tags, ['flutter', 'testing']);
+
+      mockClient.close();
+    });
+
+    test('createTask gửi JSON body và parse phản hồi 201 Created', () async {
+      late Map<String, Object?> sentBody;
+      late String? contentType;
+
+      final mockClient = MockClient((request) async {
+        contentType = request.headers['Content-Type'];
+        sentBody = jsonDecode(request.body) as Map<String, Object?>;
+        return http.Response.bytes(
+          utf8.encode(
+            '{"id":"tsk-02","title":"Tách tầng Repository","done":false,"priority":2,"tags":["arch"]}',
+          ),
+          201,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+
+      final api = TaskApiClient(baseUri: baseUri, client: mockClient);
+      final created = await api.createTask(
+        title: 'Tách tầng Repository',
+        tags: const ['arch'],
+      );
+
+      expect(contentType, contains('application/json'));
+      expect(sentBody['title'], 'Tách tầng Repository');
+      expect(sentBody['priority'], 2);
+      expect(created.id, 'tsk-02');
+      expect(created.title, 'Tách tầng Repository');
+
+      mockClient.close();
+    });
+
+    test('deleteTask chấp nhận 204 No Content mà không decode body rỗng', () async {
+      final mockClient = MockClient((request) async {
+        expect(request.method, 'DELETE');
+        expect(request.url.path, '/api/v1/tasks/tsk-02');
+        return http.Response('', 204);
+      });
+
+      final api = TaskApiClient(baseUri: baseUri, client: mockClient);
+      await expectLater(api.deleteTask('tsk-02'), completes);
+
+      mockClient.close();
+    });
+
+    test('422 application/problem+json được ánh xạ thành HttpStatusException không retry', () async {
+      final mockClient = MockClient((request) async {
+        return http.Response.bytes(
+          utf8.encode(
+            '{"code":"VALIDATION_ERROR","detail":"Tiêu đề nhiệm vụ không được để trống."}',
+          ),
+          422,
+          headers: {'content-type': 'application/problem+json'},
+        );
+      });
+
+      final api = TaskApiClient(baseUri: baseUri, client: mockClient);
+
+      await expectLater(
+        () => api.createTask(title: ''),
+        throwsA(
+          isA<HttpStatusException>()
+              .having((e) => e.statusCode, 'statusCode', 422)
+              .having((e) => e.errorCode, 'errorCode', 'VALIDATION_ERROR')
+              .having(
+                (e) => e.message,
+                'message',
+                'Tiêu đề nhiệm vụ không được để trống.',
+              )
+              .having((e) => e.isRetryable, 'isRetryable', isFalse),
+        ),
+      );
+
+      mockClient.close();
+    });
+
+    test('503 trả về HTML từ gateway vẫn ném HttpStatusException và isRetryable là true', () async {
+      final mockClient = MockClient((request) async {
+        return http.Response(
+          '<html><body>503 Service Unavailable</body></html>',
+          503,
+          headers: {'content-type': 'text/html'},
+        );
+      });
+
+      final api = TaskApiClient(baseUri: baseUri, client: mockClient);
+
+      await expectLater(
+        () => api.fetchTasks(),
+        throwsA(
+          isA<HttpStatusException>()
+              .having((e) => e.statusCode, 'statusCode', 503)
+              .having((e) => e.isRetryable, 'isRetryable', isTrue),
+        ),
+      );
+
+      mockClient.close();
+    });
+
+    test('vượt timeout ném NetworkException với isTimeout = true', () async {
+      final mockClient = MockClient((request) async {
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        return http.Response('{"items":[]}', 200);
+      });
+
+      final api = TaskApiClient(
+        baseUri: baseUri,
+        client: mockClient,
+        timeout: const Duration(milliseconds: 30),
+      );
+
+      await expectLater(
+        () => api.fetchTasks(),
+        throwsA(
+          isA<NetworkException>()
+              .having((e) => e.isTimeout, 'isTimeout', isTrue),
+        ),
+      );
+
+      mockClient.close();
+    });
+
+    test('http.ClientException được ánh xạ thành NetworkException', () async {
+      final mockClient = MockClient((request) async {
+        throw http.ClientException('Connection reset by peer', request.url);
+      });
+
+      final api = TaskApiClient(baseUri: baseUri, client: mockClient);
+
+      await expectLater(
+        () => api.fetchTasks(),
+        throwsA(
+          isA<NetworkException>()
+              .having((e) => e.isTimeout, 'isTimeout', isFalse)
+              .having((e) => e.cause, 'cause', isA<http.ClientException>()),
+        ),
+      );
+
+      mockClient.close();
+    });
+
+    test('JSON 200 nhưng sai kiểu trường done ném ResponseFormatException thay vì TypeError', () async {
+      final mockClient = MockClient((request) async {
+        return http.Response(
+          '{"items":[{"id":"tsk-03","title":"Kiểm tra schema","done":"false","priority":2}]}',
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+
+      final api = TaskApiClient(baseUri: baseUri, client: mockClient);
+
+      await expectLater(
+        () => api.fetchTasks(),
+        throwsA(isA<ResponseFormatException>()),
+      );
+
+      mockClient.close();
+    });
+
+    test('JSON hỏng cú pháp ném ResponseFormatException', () async {
+      final mockClient = MockClient((request) async {
+        return http.Response('{"items":[', 200);
+      });
+
+      final api = TaskApiClient(baseUri: baseUri, client: mockClient);
+
+      await expectLater(
+        () => api.fetchTasks(),
+        throwsA(isA<ResponseFormatException>()),
+      );
+
+      mockClient.close();
+    });
+
+    test('TaskApiClient.close() không đóng http.Client được tiêm từ ngoài', () {
+      final spy = SpyClient();
+      final api = TaskApiClient(baseUri: baseUri, client: spy);
+
+      api.close();
+      expect(spy.closed, isFalse);
+
+      spy.close();
+      expect(spy.closed, isTrue);
+    });
+  });
+}
+```
+
+Phiên terminal dưới đây ghi lại kết quả chạy thực tế `dart analyze` và `dart test -r expanded` trên Dart SDK 3.14.0 (`http` 1.6.0, `test` 1.32.0):
+
+```terminal-session
+title: Kiểm tra phân tích tĩnh và chạy 10 unit test với MockClient
+context:
+  kind: local
+  label: Dart 3.14.0
+  cwd: ~/task_api_demo
+steps:
+  - id: analyze
+    title: Phân tích tĩnh toàn bộ thư mục dự án
+    command: dart analyze
+    outputs:
+      - stream: stdout
+        text: |-
+          Analyzing task_api_demo...
+          No issues found!
+    expected: Không có lỗi hay cảnh báo nào.
+    exitCode: 0
+  - id: test
+    title: Chạy bộ unit test dùng MockClient
+    command: dart test -r expanded
+    outputs:
+      - stream: stdout
+        text: |-
+          00:00 +0: loading test/task_api_client_test.dart
+          00:00 +0: test/task_api_client_test.dart: TaskApiClient fetchTasks gửi đúng query, header và giải mã UTF-8 tiếng Việt
+          00:00 +1: test/task_api_client_test.dart: TaskApiClient createTask gửi JSON body và parse phản hồi 201 Created
+          00:00 +2: test/task_api_client_test.dart: TaskApiClient deleteTask chấp nhận 204 No Content mà không decode body rỗng
+          00:00 +3: test/task_api_client_test.dart: TaskApiClient 422 application/problem+json được ánh xạ thành HttpStatusException không retry
+          00:00 +4: test/task_api_client_test.dart: TaskApiClient 503 trả về HTML từ gateway vẫn ném HttpStatusException và isRetryable là true
+          00:00 +5: test/task_api_client_test.dart: TaskApiClient vượt timeout ném NetworkException với isTimeout = true
+          00:00 +6: test/task_api_client_test.dart: TaskApiClient http.ClientException được ánh xạ thành NetworkException
+          00:00 +7: test/task_api_client_test.dart: TaskApiClient JSON 200 nhưng sai kiểu trường done ném ResponseFormatException thay vì TypeError
+          00:00 +8: test/task_api_client_test.dart: TaskApiClient JSON hỏng cú pháp ném ResponseFormatException
+          00:00 +9: test/task_api_client_test.dart: TaskApiClient TaskApiClient.close() không đóng http.Client được tiêm từ ngoài
+          00:00 +10: All tests passed!
+    expected: Cả 10 bài test vượt qua trong chưa đầy 1 giây, không cần kết nối mạng.
+    exitCode: 0
+```
+
+## Lỗi dễ gặp khi làm việc với HTTP và JSON
+
+1. **Tin rằng `package:http` tự ném lỗi cho `404` hay `500`:** Không kiểm tra `response.statusCode` rồi đưa thẳng thân phản hồi vào `jsonDecode` khiến trang lỗi HTML của proxy bị biến thành `FormatException` sai bản chất.
+2. **Đọc `response.body` cho mọi phản hồi có tiếng Việt:** Với `application/problem+json`, `text/plain` hoặc phản hồi thiếu `Content-Type`, `package:http` giải mã bằng Latin-1 làm hỏng dấu tiếng Việt. Hãy dùng `utf8.decode(response.bodyBytes)` khi API quy ước UTF-8.
+3. **Đóng nhầm `http.Client` dùng chung trong `dispose()`:** Nếu widget hoặc service gọi `_client.close()` lên một `http.Client` được tiêm từ tầng trên, mọi service khác dùng chung client đó sẽ lập tức thất bại. Luôn áp dụng quy tắc "ai tạo người đó đóng".
+4. **Quên dấu `/` cuối ở `baseUri` khi gọi `Uri.resolve(...)`:** Theo chuẩn RFC 3986, `Uri.parse('https://tasks.example.invalid/v1').resolve('tasks')` cho kết quả `https://tasks.example.invalid/tasks` (mất hẳn tiền tố `/v1`), trong khi `Uri.parse('https://tasks.example.invalid/v1/').resolve('tasks')` mới giữ đúng `/v1/tasks`. Luôn kiểm tra URL cuối cùng trong unit test.
+5. **Import `dart:io` ở tầng API chỉ để bắt `SocketException`:** Cách làm này chặn build Flutter Web. Hãy bắt `http.ClientException` (của `package:http`) và `TimeoutException` (của `dart:async`) để chạy được trên mọi nền tảng.
+6. **Gọi `jsonDecode` lên `204 No Content`:** Phản hồi xóa hoặc cập nhật thành công có thể không có body; luôn tách rõ endpoint nào có body JSON và endpoint nào chỉ cần kiểm tra status code.
+
+## Bước tự kiểm
+
+Bạn có thể tự xác nhận lại toàn bộ cơ chế trên trong một thư mục tạm độc lập ngoài dự án chính qua ba bước sau:
+
+<Steps>
+<Step>
+
+### Chạy bộ test mẫu với MockClient
+
+Tạo một thư mục tạm chứa `pubspec.yaml`, ba file `lib/task.dart`, `lib/task_api_exception.dart`, `lib/task_api_client.dart` và `test/task_api_client_test.dart`. Chạy `dart pub get`, rồi chạy `dart analyze` và `dart test -r expanded`. Kết quả đạt khi analyzer báo `No issues found!` và cả 10 bài test đều pass.
+
+</Step>
+<Step>
+
+### Tự phá một giả định để kiểm chứng test
+
+Thử sửa hai chỗ riêng lẻ để thấy bộ test bảo vệ bạn như thế nào:
+- Trong `TaskApiClient.close()`, tạm bỏ điều kiện `if (_ownsClient)` và gọi thẳng `_client.close()`. Chạy `dart test` — bài test quyền sở hữu với `SpyClient` phải thất bại ngay.
+- Trong `_ensureStatus`, tạm thay `utf8.decode(response.bodyBytes, allowMalformed: true)` bằng `response.body`. Chạy lại `dart test` — bài test `422 application/problem+json` sẽ thất bại vì chuỗi tiếng Việt bị giải mã sai thành Latin-1.
+
+Hoàn tác cả hai thay đổi và xác nhận 10/10 test xanh trở lại.
+
+</Step>
+<Step>
+
+### Mở rộng thêm thao tác cập nhật trạng thái
+
+Tự thêm hàm `Future<Task> updateTaskDone(String id, {required bool done})` gửi `PATCH` tới `api/v1/tasks/${Uri.encodeComponent(id)}` với body `{'done': done}` và kỳ vọng mã `200`. Viết thêm hai bài test bằng `MockClient`: một bài xác nhận `PATCH` gửi đúng header/body và parse về `Task`, một bài giả lập `404 Not Found` và khẳng định hàm ném `HttpStatusException` với `isRetryable == false`.
+
+</Step>
+</Steps>
+
+## Tài liệu tham khảo và bài tiếp theo
+
+Các nguồn chính thức để tra cứu sâu hơn về gọi HTTP, giải mã JSON và kiểm thử client giả trong Dart/Flutter:
+
+- [Fetch data from the internet — docs.flutter.dev](https://docs.flutter.dev/cookbook/networking/fetch-data)
+- [JSON and serialization — docs.flutter.dev](https://docs.flutter.dev/data-and-backend/serialization/json)
+- [Networking overview — docs.flutter.dev](https://docs.flutter.dev/data-and-backend/networking)
+- [Package `http` — pub.dev](https://pub.dev/packages/http)
+- [`MockClient` class — pub.dev](https://pub.dev/documentation/http/latest/testing/MockClient-class.html)
+- [`jsonDecode` — api.dart.dev](https://api.dart.dev/dart-convert/jsonDecode.html)
+
+<Cards>
+  <Card
+    title="Repository và ViewModel"
+    href="/docs/du-lieu-va-kien-truc/repository-va-view-model/"
+    description="Đặt TaskApiClient sau tầng Repository để tách giao diện khỏi chi tiết HTTP và ánh xạ trạng thái UI."
+  />
+  <Card
+    title="Lưu trữ cục bộ"
+    href="/docs/du-lieu-va-kien-truc/luu-tru-cuc-bo/"
+    description="Chọn preferences, file, SQLite hay secure storage khi cần lưu dữ liệu nhiệm vụ trên thiết bị."
+  />
+  <Card
+    title="Future, async/await và Stream"
+    href="/docs/dart/future-va-stream/"
+    description="Ôn lại cơ chế async/await, chạy song song và cách giữ nguyên stack trace với Error.throwWithStackTrace."
+  />
+  <Card
+    title="Isolates"
+    href="/docs/dart/isolates/"
+    description="Tách bước giải mã JSON kích thước lớn sang worker isolate để tránh giật khung hình UI."
+  />
+</Cards>

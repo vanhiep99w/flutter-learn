@@ -3,8 +3,711 @@ title: "Hàm và collections"
 description: "Dùng tham số có tên, hàm bậc cao, List, Set và Map."
 ---
 
-Dùng tham số có tên, hàm bậc cao, List, Set và Map.
-
 <Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+  Bài này tiếp nối [Kiểu dữ liệu và null safety](/docs/dart/kieu-du-lieu-va-null-safety/) và dùng Dart SDK CLI (đã chạy kiểm chứng trên Dart `3.14.0`). Phần thiết kế lớp và generics sẽ đi sâu ở bài sau; ở đây mình chỉ dùng một lớp `Task` tối giản làm dữ liệu mẫu.
 </Callout>
+
+## Mục lục
+
+- [Bài toán xuyên suốt: lọc và tổng hợp nhiệm vụ](#bài-toán-xuyên-suốt-lọc-và-tổng-hợp-nhiệm-vụ)
+- [Tham số hàm: positional, named và required](#tham-số-hàm-positional-named-và-required)
+  - [Khi nào dùng positional, khi nào dùng named](#khi-nào-dùng-positional-khi-nào-dùng-named)
+  - [Arrow syntax và tear-off](#arrow-syntax-và-tear-off)
+- [Callback và hàm bậc cao](#callback-và-hàm-bậc-cao)
+- [Chọn đúng List, Set và Map](#chọn-đúng-list-set-và-map)
+  - [Dùng từng loại cho dữ liệu nhiệm vụ](#dùng-từng-loại-cho-dữ-liệu-nhiệm-vụ)
+- [Collection-if, collection-for và spread](#collection-if-collection-for-và-spread)
+- [Lazy Iterable và chuỗi biến đổi dữ liệu](#lazy-iterable-và-chuỗi-biến-đổi-dữ-liệu)
+  - [Theo dõi thứ tự chạy với take và toList](#theo-dõi-thứ-tự-chạy-với-take-và-tolist)
+  - [Bẫy duyệt lặp lại trên cùng một Iterable](#bẫy-duyệt-lặp-lại-trên-cùng-một-iterable)
+- [Mutate tại chỗ hay tạo collection mới](#mutate-tại-chỗ-hay-tạo-collection-mới)
+  - [So sánh đổi tại chỗ và tạo bản sao](#so-sánh-đổi-tại-chỗ-và-tạo-bản-sao)
+- [Chạy ví dụ hoàn chỉnh bằng Dart CLI](#chạy-ví-dụ-hoàn-chỉnh-bằng-dart-cli)
+- [Lỗi thường gặp](#lỗi-thường-gặp)
+- [Bước tự kiểm](#bước-tự-kiểm)
+  - [Đổi bộ lọc bằng tham số named và callback](#đổi-bộ-lọc-bằng-tham-số-named-và-callback)
+  - [Thử nghiệm collection-if khi không có nhiệm vụ P3](#thử-nghiệm-collection-if-khi-không-có-nhiệm-vụ-p3)
+  - [Quan sát sự khác nhau của lazy Iterable](#quan-sát-sự-khác-nhau-của-lazy-iterable)
+  - [Tái hiện lỗi mutate tại chỗ](#tái-hiện-lỗi-mutate-tại-chỗ)
+- [Tài liệu chính thức và bước tiếp theo](#tài-liệu-chính-thức-và-bước-tiếp-theo)
+
+## Bài toán xuyên suốt: lọc và tổng hợp nhiệm vụ
+
+Khi viết một màn hình danh sách công việc trong Flutter hay một script báo cáo sprint bằng Dart, bạn gần như lúc nào cũng gặp cùng một chuỗi thao tác. Bạn có một danh sách nhiệm vụ, cần lọc theo nhiều tiêu chí tùy biến, gom nhóm theo thẻ (`tag`), dựng các dòng hiển thị có điều kiện, rồi sắp xếp theo mức ưu tiên mà không làm hỏng danh sách gốc đang lưu trong state.
+
+Nếu thiết kế hàm không khéo, lời gọi sẽ nhanh chóng biến thành `filterTasks(tasks, true, false, 3)` — nhìn vào không ai biết `true` và `false` là cờ gì. Nếu xử lý collection không cẩn thận, một lệnh `sort()` tưởng vô hại lại âm thầm xáo trộn luôn danh sách gốc ở màn hình trước.
+
+Để nối mọi mảnh ghép của bài này lại với nhau, mình dùng chung một mô hình `Task` tối giản gồm mã, tiêu đề, mức ưu tiên (`1` đến `3`), số giờ ước tính, tập `tags` và trạng thái hoàn thành:
+
+```dart
+class Task {
+  const Task({
+    required this.id,
+    required this.title,
+    required this.priority,
+    required this.estimateHours,
+    required this.tags,
+    this.done = false,
+  });
+
+  final String id;
+  final String title;
+  final int priority; // 1: thấp, 2: trung bình, 3: cao
+  final int estimateHours;
+  final Set<String> tags;
+  final bool done;
+}
+```
+
+Ngay trong constructor của `Task`, bạn đã thấy một đặc trưng rất "Dart" (và xuất hiện dày đặc trong mọi widget Flutter): danh sách tham số nằm trong cặp `{ ... }` kèm từ khóa `required`. Mình sẽ bắt đầu từ chính cơ chế tham số này.
+
+## Tham số hàm: positional, named và required
+
+Dart có ba kiểu tham số chính: **required positional** (bắt buộc theo thứ tự), **optional positional** (tùy chọn theo thứ tự, đặt trong `[...]`), và **named** (truyền theo tên, đặt trong `{...}`).
+
+Với tham số tùy chọn theo thứ tự, bạn chỉ nên dùng khi có duy nhất một tùy chọn thật sự hiển nhiên. Ví dụ hàm định dạng một dòng tóm tắt nhiệm vụ:
+
+```dart
+String formatSummary(Task task, [bool includeId = true]) =>
+    includeId ? '[${task.id}] ${task.title}' : task.title;
+
+// Cách gọi:
+// formatSummary(task)        -> '[T-01] Viết test cho refresh token'
+// formatSummary(task, false) -> 'Viết test cho refresh token'
+```
+
+Nhưng chỉ cần hàm có từ hai tùy chọn trở lên — nhất là nhiều cờ `bool` hoặc số `int` — tham số theo thứ tự bắt đầu khó đọc ở nơi gọi (*call site*). Lúc đó, **named parameters** (tham số có tên) giải quyết gọn vấn đề vì người gọi phải ghi rõ nhãn trước từng giá trị.
+
+Mặc định, tham số đặt trong `{...}` là tùy chọn: bạn phải cho nó giá trị mặc định (như `bool onlyOpen = true`) hoặc khai báo kiểu nullable (như `int? limit`). Khi một tham số có tên **bắt buộc phải truyền**, bạn thêm từ khóa `required` phía trước:
+
+```dart
+List<Task> queryTasks(
+  List<Task> tasks, {
+  required bool Function(Task task) where,
+  bool onlyOpen = true,
+  int? limit,
+}) {
+  Iterable<Task> result = tasks.where(
+    (task) => (!onlyOpen || !task.done) && where(task),
+  );
+  if (limit != null) {
+    result = result.take(limit);
+  }
+  return result.toList();
+}
+```
+
+Khi gọi hàm này, ý nghĩa từng đối số hiện rõ ngay tại dòng lệnh mà không cần mở định nghĩa hàm ra tra lại:
+
+```dart
+final topUrgent = queryTasks(
+  backlog,
+  where: (task) => task.priority == 3,
+  limit: 2,
+);
+```
+
+Lưu ý một điểm nhỏ nhưng dễ nhầm với null safety: từ khóa `required` chỉ ép người gọi **phải truyền tham số đó**, không cấm giá trị `null` nếu kiểu khai báo là nullable. Ví dụ `required int? limit` vẫn cho phép gọi `limit: null`; chỉ khi kiểu không nullable (`required int limit`) thì `null` mới bị chặn lúc biên dịch.
+
+### Khi nào dùng positional, khi nào dùng named
+
+Một hàm trong Dart không thể trộn cả optional positional `[...]` lẫn named `{...}` cùng lúc, nhưng kết hợp required positional đứng trước rồi tới named `{...}` lại rất phổ biến. Mình thường chọn theo quy tắc thực dụng sau:
+
+| Kiểu tham số | Nên dùng khi | Nên tránh khi |
+| --- | --- | --- |
+| Required positional (`a, b`) | Có 1–2 đối số chính, thứ tự hiển nhiên như `tasks` trong `queryTasks(tasks, ...)` | Có từ 3 tham số trở lên hoặc nhiều tham số cùng kiểu dễ tráo nhầm |
+| Optional positional (`[a = 1]`) | Chỉ có 1 tùy chọn phụ đơn giản (ví dụ `formatSummary(task, [includeId])`) | Có nhiều cờ `bool` hay nhiều tham số tùy chọn mà người gọi muốn bỏ qua tham số ở giữa |
+| Named tùy chọn (`{bool onlyOpen = true}`) | Bộ lọc, cấu hình, hoặc tham số hiếm khi cần truyền khác mặc định | Tham số duy nhất mà tên đã lặp lại ngay tên hàm (như `print(text: ...)` sẽ thừa) |
+| Named `required` (`{required ...}`) | Tham số bắt buộc nhưng cần tự giải thích ở nơi gọi, đặc biệt là callback và props widget | Hàm toán học ngắn chỉ nhận hai vế đối xứng như `max(a, b)` |
+
+Nói ngắn gọn: giữ đối tượng chính (nếu chỉ có một) ở vị trí positional đầu tiên, còn các tùy chọn và callback thì chuyển sang named để nơi gọi tự đọc được như một câu rõ nghĩa.
+
+### Arrow syntax và tear-off
+
+Khi thân hàm chỉ có đúng một biểu thức trả về giá trị, bạn có thể viết gọn bằng cú pháp mũi tên `=>` (*arrow syntax*), như `formatSummary` ở trên. Cú pháp này không dùng được cho nhiều câu lệnh hay khối `if`/`for` thông thường (trừ biểu thức điều kiện `?:`).
+
+Ngoài ra, nếu bạn đã có một hàm trùng khớp hoàn toàn chữ ký với callback đang cần, đừng bọc thêm một hàm ẩn danh thừa thãi. Bạn có thể truyền thẳng tên hàm — Dart gọi đây là **tear-off** (tách hàm ra như một giá trị để truyền đi):
+
+```dart
+bool isUrgent(Task task) => !task.done && task.priority == 3;
+
+// Không cần viết: queryTasks(backlog, where: (task) => isUrgent(task))
+final urgent = queryTasks(backlog, where: isUrgent);
+```
+
+Cách viết tear-off gọn hơn, tránh tạo thêm một closure bọc ngoài, và cũng là khuyến nghị trong Effective Dart.
+
+## Callback và hàm bậc cao
+
+Trong Dart, hàm là một giá trị thực thụ (*first-class object*): bạn có thể gán hàm vào biến, truyền làm đối số cho hàm khác, hoặc trả về từ một hàm. Một hàm nhận hàm khác làm tham số — hoặc trả về một hàm — gọi là **hàm bậc cao** (*higher-order function*), còn hàm được truyền vào để gọi lại sau thường được gọi là **callback**.
+
+Bạn sẽ gặp cơ chế này ở khắp nơi trong Dart và Flutter: `tasks.where(...)` nhận một callback kiểm tra điều kiện (*predicate*), `tasks.map(...)` nhận callback biến đổi phần tử, còn widget Flutter như `ElevatedButton(onPressed: ...)` nhận callback xử lý sự kiện bấm nút.
+
+Khi khai báo tham số nhận callback, hãy luôn ghi rõ **function type** (kiểu đầy đủ gồm kiểu trả về và tham số), đừng dùng kiểu chung chung `Function`:
+
+```dart
+// Tốt: trình biên dịch kiểm tra ngay kiểu tham số và kiểu trả về
+List<Task> select(List<Task> tasks, bool Function(Task task) where) =>
+    tasks.where(where).toList();
+
+// Tránh: kiểu Function mất an toàn kiểu, sai tham số chỉ nổ lúc chạy
+List<Task> selectUnsafe(List<Task> tasks, Function where) =>
+    tasks.where((task) => where(task) as bool).toList();
+```
+
+Nếu cùng một chữ ký callback xuất hiện lặp lại ở nhiều hàm (ví dụ bộ lọc nhiệm vụ `bool Function(Task task)`), bạn có thể đặt biệt danh bằng `typedef` cho gọn chữ ký:
+
+```dart
+typedef TaskPredicate = bool Function(Task task);
+```
+
+Còn nếu chữ ký đó chỉ dùng ở một chỗ duy nhất, [tài liệu Typedefs của Dart](https://dart.dev/language/typedefs) khuyên viết thẳng inline function type (`bool Function(Task)`) để người đọc không phải nhảy sang chỗ khác tra định nghĩa.
+
+Một chi tiết nữa đáng nhớ là **closure**: hàm ẩn danh có thể "bắt giữ" biến ở phạm vi bên ngoài nó. Ví dụ hàm tạo predicate theo ngưỡng ưu tiên dưới đây giữ lại giá trị `minPriority` ngay cả khi `atLeastPriority` đã trả về:
+
+```dart
+TaskPredicate atLeastPriority(int minPriority) {
+  return (Task task) => task.priority >= minPriority;
+}
+
+final highOrMedium = queryTasks(backlog, where: atLeastPriority(2));
+```
+
+## Chọn đúng List, Set và Map
+
+Thư viện lõi `dart:core` cung cấp ba cấu trúc dữ liệu bạn dùng hằng ngày: `List`, `Set` và `Map`. Chọn đúng ngay từ đầu giúp logic ngắn hơn và tránh nhiều vòng lặp thủ công tốn công.
+
+| Collection | Đặc điểm chính | Thứ tự phần tử | Khi nào nên chọn |
+| --- | --- | --- | --- |
+| `List<E>` | Chuỗi phần tử có chỉ số `0..length-1`, cho phép trùng lặp | Giữ đúng thứ tự chèn / sắp xếp | Danh sách hiển thị, kết quả đã sort, truy cập theo vị trí `tasks[0]` |
+| `Set<E>` | Tập phần tử không trùng lặp, kiểm tra `contains()` nhanh | Mặc định giữ thứ tự chèn (`LinkedHashSet`) | Tập `tags`, danh sách ID đang chọn, khử trùng lặp, giao/hợp/hiệu tập hợp |
+| `Map<K, V>` | Cặp khóa–giá trị, mỗi khóa duy nhất | Mặc định giữ thứ tự chèn (`LinkedHashMap`) | Tra cứu theo ID (`taskById['T-03']`), đếm tần suất, gom nhóm theo khóa |
+
+<Callout type="warn" title="Dấu ngoặc nhọn rỗng {} là Map, không phải Set">
+  Trong Dart, `final tags = {};` tạo ra `Map<dynamic, dynamic>` vì cú pháp literal của `Map` có trước `Set`. Muốn tạo `Set` rỗng, bạn bắt buộc phải ghi rõ kiểu ở literal (`final tags = <String>{};`) hoặc ở biến (`final Set<String> tags = {};`).
+</Callout>
+
+### Dùng từng loại cho dữ liệu nhiệm vụ
+
+Quay lại danh sách `importantOpen` (các nhiệm vụ đang mở có mức ưu tiên từ `2` trở lên). Giả sử bạn cần ba thống kê cho thanh tóm tắt ở đầu màn hình: toàn bộ tag không trùng nhau đang xuất hiện, tổng số giờ ước tính, và số giờ phân bổ theo từng tag.
+
+```dart
+// 1. Set: trải phẳng mọi tập tag rồi khử trùng lặp
+final activeTags = importantOpen.expand((task) => task.tags).toSet();
+
+// Các phép toán tập hợp có sẵn trên Set:
+final focusTags = {'auth', 'perf', 'payments'};
+final matchedFocus = activeTags.intersection(focusTags); // {'auth', 'perf'}
+final missingFocus = focusTags.difference(activeTags);   // {'payments'}
+
+// 2. fold: gộp toàn bộ danh sách về một giá trị tổng
+final totalHours = importantOpen.fold<int>(
+  0,
+  (sum, task) => sum + task.estimateHours,
+);
+
+// 3. Map: cộng dồn giờ ước tính theo từng tag
+Map<String, int> hoursByTag(Iterable<Task> tasks) {
+  final totals = <String, int>{};
+  for (final task in tasks) {
+    for (final tag in task.tags) {
+      totals.update(
+        tag,
+        (current) => current + task.estimateHours,
+        ifAbsent: () => task.estimateHours,
+      );
+    }
+  }
+  return totals;
+}
+```
+
+Điểm đáng chú ý ở `hoursByTag` là `Map.update(..., ifAbsent: ...)`: nếu `tag` đã có trong `totals`, Dart gọi callback thứ nhất để cộng dồn; nếu chưa có, Dart gọi `ifAbsent` để khởi tạo giá trị ban đầu. Bạn không phải viết khối `if (totals.containsKey(tag)) ... else ...` lặp đi lặp lại hay ép kiểu `!` trên `totals[tag]`.
+
+Tương tự, mình dùng `fold<int>(0, ...)` thay vì `reduce(...)` khi tính tổng giờ. Lý do rất thực tế: nếu `importantOpen` rỗng, `reduce` sẽ ném `StateError: No element`, còn `fold` trả về đúng giá trị khởi tạo `0`. Mặc định mình luôn ưu tiên `fold` cho các phép tổng hợp có thể gặp đầu vào rỗng.
+
+## Collection-if, collection-for và spread
+
+Khi dựng một danh sách kết quả có vài dòng tùy điều kiện (như dòng cảnh báo, tiêu đề phụ, ghi chú mở rộng), cách viết truyền thống thường phải tạo một `List` rỗng rồi gọi `if (...) lines.add(...)`, `for (...) lines.add(...)`, `if (extra != null) lines.addAll(extra)`. Với giao diện Flutter (`Column(children: [...])`), cách viết rải rác đó rất vướng mắt.
+
+Dart cho phép đưa thẳng `if`, `for`, toán tử trải **spread** (`...`) và **null-aware spread** (`...?`, bỏ qua nếu vế sau là `null`) vào bên trong **collection literal** (khối khai báo trực tiếp `[...]`, `{...}`).
+
+Đoạn walkthrough dưới đây đi từng phần của hàm `buildReportLines` để bạn thấy cách bốn cú pháp này ghép vào nhau trong cùng một khối `return [...]`:
+
+```code-walkthrough
+title: Dựng báo cáo nhiệm vụ bằng collection-if, collection-for và spread
+language: dart
+snapshots:
+  - id: report
+    title: build_report.dart
+    code: |-
+      List<String> buildReportLines({
+        required List<Task> tasks,
+        List<String>? extraNotes,
+      }) {
+        final hasUrgent = tasks.any((task) => task.priority == 3);
+        final sorted = List<Task>.of(tasks)
+          ..sort((a, b) => b.priority.compareTo(a.priority));
+
+        return [
+          '=== BÁO CÁO NHIỆM VỤ ===',
+          if (hasUrgent) '[CẢNH BÁO] Có nhiệm vụ ưu tiên cao (P3)!',
+          if (sorted.isEmpty)
+            'Không có nhiệm vụ nào khớp bộ lọc.'
+          else
+            for (final task in sorted)
+              '- [${task.id}] (P${task.priority}, ${task.estimateHours}h) ${task.title}',
+          if (extraNotes != null && extraNotes.isNotEmpty) '--- Ghi chú ---',
+          ...?extraNotes,
+        ];
+      }
+steps:
+  - id: params
+    snapshot: report
+    title: Chữ ký dùng named parameters
+    description: tasks là named required để bắt buộc truyền rõ tên; extraNotes là nullable để người gọi có thể bỏ qua khi không có ghi chú.
+    ranges: [[1, 4]]
+  - id: prepare-copy
+    snapshot: report
+    title: Kiểm tra cờ và tạo bản sao trước khi sắp xếp
+    description: any() dừng ngay khi gặp nhiệm vụ P3 đầu tiên. List<Task>.of(tasks) tạo danh sách mới để lệnh ..sort(...) không đổi thứ tự danh sách gốc.
+    ranges: [[5, 7]]
+  - id: conditional-and-loop
+    snapshot: report
+    title: Kết hợp collection-if và collection-for
+    description: Dòng cảnh báo chỉ được thêm khi hasUrgent là true. Nhánh else lồng thẳng collection-for để sinh từng dòng nhiệm vụ ngay trong list literal.
+    ranges: [[11, 16]]
+  - id: null-aware-spread
+    snapshot: report
+    title: Chèn danh sách tùy chọn bằng null-aware spread
+    description: Toán tử ...?extraNotes trải từng phần tử của extraNotes vào danh sách kết quả và tự động bỏ qua nếu extraNotes là null.
+    ranges: [[17, 18]]
+```
+
+Ba cú pháp này không chỉ dành cho `List`. Bạn có thể dùng y hệt trong `Set` và `Map` literal — ví dụ dựng nhanh bảng tra cứu nhiệm vụ theo ID chỉ trong hai dòng:
+
+```dart
+final taskById = <String, Task>{
+  for (final task in backlog) task.id: task,
+};
+```
+
+Mẹo nhỏ: nếu cần chèn **nhiều phần tử** trong cùng một nhánh `if`, bạn chỉ việc kết hợp `if` với `...`:
+
+```dart
+final lines = [
+  if (extraNotes != null && extraNotes.isNotEmpty) ...[
+    '--- Ghi chú ---',
+    ...extraNotes,
+  ],
+];
+```
+
+## Lazy Iterable và chuỗi biến đổi dữ liệu
+
+Cả `List` lẫn `Set` đều cài đặt giao diện `Iterable<E>` — kiểu đại diện cho một dãy phần tử có thể duyệt tuần tự. Khi bạn gọi các phương thức biến đổi như `where`, `map`, `expand`, `skip` hay `take`, Dart **không** tạo ra một `List` mới ngay lập tức. Thay vào đó, chúng trả về một `Iterable` hoạt động theo cơ chế **lazy evaluation** (đánh giá lười): công thức lọc và biến đổi chỉ được ghi nhớ lại, chưa hề chạy trên phần tử nào.
+
+Chỉ khi bạn thực sự "kéo" dữ liệu ra — bằng vòng `for-in`, `.toList()`, `.toSet()`, `.first`, `.length`, `.any(...)`, hoặc `.fold(...)` — Dart mới lấy từng phần tử một từ nguồn, đưa qua lần lượt từng bước trong chuỗi rồi trả ra kết quả.
+
+Sơ đồ dưới đây mô tả cách một chuỗi `where -> map -> take(2)` xử lý từng phần tử một và dừng ngay khi đủ số lượng, thay vì duyệt sạch toàn bộ danh sách ở mỗi bước:
+
+```d2 title="Lazy Iterable kéo từng phần tử và dừng sớm với take(2)"
+direction: right
+
+source: "Nguồn: [T-01, T-02, T-03, T-04, T-05]"
+
+pipeline: "Chuỗi lazy (chỉ chạy khi toList() kéo phần tử)" {
+  where: "where(id != 'T-02')"
+  map: "map(thêm tiền tố 'Task ')"
+  take: "take(2)"
+  where -> map: "T-01, T-03 khớp"
+  map -> take: "Tạo chuỗi mới"
+}
+
+result: "toList() -> ['Task T-01', 'Task T-03']"
+skipped: "T-04, T-05 không được duyệt" {
+  style.stroke-dash: 4
+}
+
+source -> pipeline.where: "Kéo lần lượt T-01, T-02, T-03"
+pipeline.take -> result: "Đủ 2 phần tử, dừng ngay"
+source -> skipped: "Bỏ qua sau take(2)" {
+  style.stroke-dash: 4
+}
+```
+
+### Theo dõi thứ tự chạy với take và toList
+
+Để nhìn tận mắt cơ chế này, bạn có thể gắn hai dòng `print` vào `where` và `map` rồi chạy thử bằng Dart CLI (`lazy_demo.dart`):
+
+```dart
+void main() {
+  final ids = ['T-01', 'T-02', 'T-03', 'T-04', 'T-05'];
+
+  final pipeline = ids
+      .where((id) {
+        print('where: $id');
+        return id != 'T-02';
+      })
+      .map((id) {
+        print('  map: $id');
+        return 'Task $id';
+      });
+
+  print('--- Đã tạo pipeline, chưa duyệt ---');
+  final firstTwo = pipeline.take(2).toList();
+  print('Kết quả: $firstTwo');
+}
+```
+
+Kết quả quan sát thực tế khi chạy `dart run lazy_demo.dart` (Dart `3.14.0`):
+
+```text
+--- Đã tạo pipeline, chưa duyệt ---
+where: T-01
+  map: T-01
+where: T-02
+where: T-03
+  map: T-03
+Kết quả: [Task T-01, Task T-03]
+```
+
+Hãy để ý hai điều từ output trên. Thứ nhất, dòng `--- Đã tạo pipeline, chưa duyệt ---` in ra **trước** mọi dòng `where:` và `map:`, xác nhận chuỗi lazy chưa làm gì lúc khai báo. Thứ hai, ngay khi `T-03` đi qua `map` và đủ 2 phần tử cho `take(2)`, chuỗi dừng hẳn — `T-04` và `T-05` thậm chí không bị đưa vào `where`.
+
+### Bẫy duyệt lặp lại trên cùng một Iterable
+
+Cơ chế lười tiết kiệm công việc khi bạn chỉ duyệt một lần hoặc dừng sớm bằng `first`/`take`/`any`. Nhưng nó có một mặt trái rất hay gây chậm ngầm hoặc chạy lặp side-effect: **mỗi lần bạn duyệt lại một lazy `Iterable`, toàn bộ `where`/`map` chạy lại từ đầu**.
+
+Xem ví dụ nhỏ sau (đã chạy kiểm chứng trên Dart `3.14.0`):
+
+```dart
+var checks = 0;
+final open = ['T-01', 'T-02', 'T-03'].where((id) {
+  checks++;
+  return id != 'T-02';
+});
+
+print('count = ${open.length}, checks = $checks');
+// count = 2, checks = 3
+
+print('list  = ${open.toList()}, checks = $checks');
+// list  = [T-01, T-03], checks = 6
+```
+
+Chỉ vì gọi `open.length` (để đếm số phần tử) rồi mới gọi `open.toList()`, bộ lọc đã chạy **6 lần** thay vì 3! Trong Flutter, nếu bạn lưu một lazy `Iterable` vào biến rồi truyền vào `ListView.builder` (vốn hay đọc `.length` rồi lại gọi `.elementAt(index)`), chi phí tính toán có thể tăng vọt theo bình phương kích thước danh sách.
+
+Quy tắc chốt gọn:
+- Giữ kiểu `Iterable` ở các bước trung gian trong chuỗi biến đổi, hoặc ở tham số hàm khi hàm chỉ duyệt dữ liệu đúng một lần (như `hoursByTag(Iterable<Task> tasks)`).
+- Chốt sang `.toList()` hoặc `.toSet()` ngay khi bạn cần dùng kết quả nhiều lần, cần truy cập theo chỉ số `list[i]`, hoặc chuẩn bị lưu vào state / trả về cho UI Flutter.
+
+## Mutate tại chỗ hay tạo collection mới
+
+Một nguồn lỗi rất phổ biến khi mới viết Dart và Flutter là nhầm lẫn giữa hai nhóm thao tác: thao tác **mutate** (sửa trực tiếp bộ nhớ của collection hiện có) và thao tác **tạo collection mới** (giữ nguyên bản gốc không đổi).
+
+Trong `dart:core`, các phương thức mutate của `List` thường trả về `void` (hoặc phần tử vừa xóa):
+
+- **Mutate tại chỗ**: `add`, `addAll`, `insert`, `remove`, `removeWhere`, `sort`, `shuffle`, `clear`, `list[i] = ...`.
+- **Tạo collection mới (không đụng bản gốc)**: `[...tasks, newTask]`, `List<Task>.of(tasks)`, `tasks.where(...).toList()`, `tasks.map(...).toList()`, `tasks.followedBy(more).toList()`.
+
+Vậy chuyện gì xảy ra nếu bạn gán `final visible = backlog;` rồi gọi `visible.sort(...)`? Nhiều người tưởng từ khóa `final` sẽ bảo vệ `backlog` khỏi bị thay đổi. Không phải vậy: `final` chỉ ngăn bạn **gán lại biến `visible` sang một đối tượng khác**, còn hai biến `visible` và `backlog` vẫn trỏ vào **cùng một `List` trong bộ nhớ**. Sửa `visible` đồng nghĩa sửa luôn `backlog`.
+
+Trong ứng dụng Flutter, lỗi này còn khó chịu hơn: nếu state được chia sẻ giữa hai widget hoặc bạn dùng các bộ quản lý state so sánh theo tham chiếu (như `ValueNotifier`, Riverpod, BLoC), việc mutate tại chỗ vừa gây tác dụng phụ sang màn hình khác, vừa có thể khiến UI không nhận ra dữ liệu đã thay đổi để render lại.
+
+### So sánh đổi tại chỗ và tạo bản sao
+
+Đoạn diff dưới đây so sánh hai cách viết hàm lọc và sắp xếp danh sách nhiệm vụ đang mở. Phiên bản bên trái gán chung tham chiếu rồi gọi `removeWhere` và `sort`, vô tình xóa sạch nhiệm vụ đã xong và đảo luôn thứ tự của `backlog` gốc; phiên bản bên phải tạo danh sách mới từ `where(...).toList()` rồi mới sắp xếp trên bản mới đó bằng toán tử cascade `..`:
+
+```code-diff
+title: Tránh mutate danh sách gốc khi lọc và sắp xếp
+language: dart
+view: split
+before:
+  label: Mutate trực tiếp backlog
+  code: |-
+    List<Task> openTasksByPriority(List<Task> backlog) {
+      final visible = backlog;
+      visible.removeWhere((task) => task.done);
+      visible.sort((a, b) => b.priority.compareTo(a.priority));
+      return visible;
+    }
+after:
+  label: Tạo danh sách mới rồi mới sort
+  code: |-
+    List<Task> openTasksByPriority(List<Task> backlog) {
+      final visible = backlog.where((task) => !task.done).toList()
+        ..sort((a, b) => b.priority.compareTo(a.priority));
+      return visible;
+    }
+```
+
+Lưu ý một chi tiết nữa khi không cần lọc mà chỉ cần sắp xếp: `List<Task>.of(backlog)..sort(...)` là mẫu rất gọn trong Dart. Toán tử `..` (*cascade notation*) gọi `sort()` trên danh sách vừa sao chép nhưng vẫn trả về chính danh sách mới đó, thay vì trả về `void`.
+
+Còn nếu bạn muốn **khóa cứng** một danh sách để không ai sửa được phần tử bên trong, hãy dùng `const [...]` (cho hằng số biết trước lúc biên dịch) hoặc `List<Task>.unmodifiable(tasks)` (cho dữ liệu tạo lúc chạy). Lưu ý rằng trình biên dịch không chặn lời gọi `.add()` trên `List.unmodifiable`; lỗi sẽ nổ ở runtime dưới dạng `UnsupportedError`.
+
+Khi nào thì **nên** mutate tại chỗ? Khi collection đó là biến cục bộ hoàn toàn nằm bên trong một hàm (như `final totals = <String, int>{};` trong `hoursByTag`) và chưa từng chia sẻ ra ngoài. Trong phạm vi cục bộ, mutate trực tiếp giúp tránh cấp phát nhiều bản sao thừa và đọc rất rõ ràng. Chỉ cần dừng mutate ngay khi collection đi qua ranh giới hàm hoặc nằm trong state chia sẻ.
+
+## Chạy ví dụ hoàn chỉnh bằng Dart CLI
+
+Dưới đây là tệp `task_summary.dart` gom toàn bộ kỹ thuật trong bài: tham số positional/named/`required`, callback `typedef`, `List`/`Set`/`Map`, `fold`, collection-if/for/spread, lazy `Iterable` và sắp xếp không làm biến đổi `backlog` gốc. Bạn có thể lưu thành một tệp độc lập và chạy ngay bằng Dart CLI, chưa cần tạo cả project Flutter.
+
+```dart title="task_summary.dart"
+typedef TaskPredicate = bool Function(Task task);
+
+class Task {
+  const Task({
+    required this.id,
+    required this.title,
+    required this.priority,
+    required this.estimateHours,
+    required this.tags,
+    this.done = false,
+  });
+
+  final String id;
+  final String title;
+  final int priority; // 1: thấp, 2: trung bình, 3: cao
+  final int estimateHours;
+  final Set<String> tags;
+  final bool done;
+}
+
+List<Task> filterTasks(
+  List<Task> tasks, {
+  required TaskPredicate where,
+  bool onlyOpen = true,
+  int? limit,
+}) {
+  Iterable<Task> pipeline = tasks.where(
+    (task) => (!onlyOpen || !task.done) && where(task),
+  );
+  if (limit != null) {
+    pipeline = pipeline.take(limit);
+  }
+  return pipeline.toList();
+}
+
+Map<String, int> hoursByTag(Iterable<Task> tasks) {
+  final totals = <String, int>{};
+  for (final task in tasks) {
+    for (final tag in task.tags) {
+      totals.update(
+        tag,
+        (current) => current + task.estimateHours,
+        ifAbsent: () => task.estimateHours,
+      );
+    }
+  }
+  return totals;
+}
+
+List<String> buildReportLines({
+  required List<Task> tasks,
+  List<String>? extraNotes,
+}) {
+  final hasUrgent = tasks.any((task) => task.priority == 3);
+  final sorted = List<Task>.of(tasks)
+    ..sort((a, b) => b.priority.compareTo(a.priority));
+
+  return [
+    '=== BÁO CÁO NHIỆM VỤ ===',
+    if (hasUrgent) '[CẢNH BÁO] Có nhiệm vụ ưu tiên cao (P3)!',
+    if (sorted.isEmpty)
+      'Không có nhiệm vụ nào khớp bộ lọc.'
+    else
+      for (final task in sorted)
+        '- [${task.id}] (P${task.priority}, ${task.estimateHours}h) ${task.title}',
+    if (extraNotes != null && extraNotes.isNotEmpty) '--- Ghi chú ---',
+    ...?extraNotes,
+  ];
+}
+
+void main() {
+  final backlog = <Task>[
+    const Task(
+      id: 'T-01',
+      title: 'Viết test cho refresh token',
+      priority: 2,
+      estimateHours: 3,
+      tags: {'auth', 'test'},
+    ),
+    const Task(
+      id: 'T-02',
+      title: 'Cập nhật màu nút xác nhận',
+      priority: 1,
+      estimateHours: 2,
+      tags: {'ui'},
+      done: true,
+    ),
+    const Task(
+      id: 'T-03',
+      title: 'Sửa lỗi timeout trang đăng nhập',
+      priority: 3,
+      estimateHours: 4,
+      tags: {'auth', 'bug'},
+    ),
+    const Task(
+      id: 'T-04',
+      title: 'Giảm dung lượng ảnh banner',
+      priority: 2,
+      estimateHours: 2,
+      tags: {'ui', 'perf'},
+    ),
+    const Task(
+      id: 'T-05',
+      title: 'Tối ưu danh sách cuộn màn hình đơn hàng',
+      priority: 3,
+      estimateHours: 5,
+      tags: {'ui', 'perf'},
+    ),
+  ];
+
+  // 1. Lọc bằng named + required + callback
+  final importantOpen = filterTasks(
+    backlog,
+    where: (task) => task.priority >= 2,
+  );
+
+  // 2. Tổng hợp bằng Set, Map và fold
+  final activeTags = importantOpen.expand((task) => task.tags).toSet();
+  final totalHours = importantOpen.fold<int>(
+    0,
+    (sum, task) => sum + task.estimateHours,
+  );
+  final hoursPerTag = hoursByTag(importantOpen);
+
+  // 3. Dựng báo cáo bằng collection-if/for/spread
+  final lines = buildReportLines(
+    tasks: importantOpen,
+    extraNotes: ['Tổng giờ ước tính: ${totalHours}h'],
+  );
+  for (final line in lines) {
+    print(line);
+  }
+  print('Tags đang mở: ${activeTags.join(', ')}');
+  print('Giờ theo tag: $hoursPerTag');
+
+  // 4. Backlog gốc vẫn giữ nguyên thứ tự ban đầu dù báo cáo đã sắp theo P3 -> P2
+  print(
+    'Thứ tự gốc trong backlog: ${backlog.map((t) => t.id).join(', ')}',
+  );
+}
+```
+
+Phiên lệnh dưới đây ghi lại đúng kết quả kiểm tra tĩnh và chạy thực tế trên Dart `3.14.0`:
+
+```terminal-session
+title: Kiểm tra tĩnh và chạy task_summary.dart bằng Dart CLI
+description: Kết quả quan sát thực tế trên Dart SDK 3.14.0 (stable).
+context:
+  kind: local
+  label: Dart CLI
+  cwd: ~/dart-practice
+steps:
+  - id: analyze
+    title: Kiểm tra lỗi kiểu và cảnh báo tĩnh
+    command: dart analyze task_summary.dart
+    outputs:
+      - stream: stdout
+        text: |-
+          Analyzing task_summary.dart...
+          No issues found!
+    expected: Không có lỗi cú pháp, kiểu dữ liệu hay cảnh báo phân tích tĩnh.
+    exitCode: 0
+  - id: run
+    title: Chạy chương trình tổng hợp nhiệm vụ
+    command: dart run task_summary.dart
+    outputs:
+      - stream: stdout
+        text: |-
+          === BÁO CÁO NHIỆM VỤ ===
+          [CẢNH BÁO] Có nhiệm vụ ưu tiên cao (P3)!
+          - [T-03] (P3, 4h) Sửa lỗi timeout trang đăng nhập
+          - [T-05] (P3, 5h) Tối ưu danh sách cuộn màn hình đơn hàng
+          - [T-01] (P2, 3h) Viết test cho refresh token
+          - [T-04] (P2, 2h) Giảm dung lượng ảnh banner
+          --- Ghi chú ---
+          Tổng giờ ước tính: 14h
+          Tags đang mở: auth, test, bug, ui, perf
+          Giờ theo tag: {auth: 7, test: 3, bug: 4, ui: 7, perf: 7}
+          Thứ tự gốc trong backlog: T-01, T-02, T-03, T-04, T-05
+    expected: Báo cáo sắp P3 lên trước P2, bỏ qua T-02 (đã done), và dòng cuối xác nhận backlog gốc vẫn giữ đúng thứ tự T-01..T-05.
+    exitCode: 0
+```
+
+## Lỗi thường gặp
+
+Trước khi chuyển sang bài kế tiếp, đây là năm lỗi rất hay xuất hiện khi viết hàm và xử lý collection trong Dart:
+
+| Triệu chứng / lỗi | Nguyên nhân phổ biến | Cách xử lý đúng |
+| --- | --- | --- |
+| `final s = {};` báo lỗi khi gọi các phép toán của `Set` | `{}` không ghi kiểu được Dart hiểu là `Map<dynamic, dynamic>` | Viết rõ `<String>{}` hoặc `final Set<String> s = {};` |
+| `UnsupportedError: Cannot add to an unmodifiable list` | Gọi `add`/`remove`/`sort` trên `const [...]` hoặc `List.unmodifiable(...)` | Tạo bản sao có thể sửa bằng `List.of(source)` hoặc `[...source, item]` |
+| `ConcurrentModificationError` khi đang chạy vòng `for-in` | Thêm hoặc xóa phần tử ngay trên `List`/`Set` trong lúc đang duyệt nó | Dùng `list.removeWhere(...)` (nếu chủ động mutate) hoặc tạo list mới bằng `list.where(...).toList()` |
+| `StateError: No element` lúc chạy | Gọi `.first`, `.last`, `.single`, hoặc `.reduce(...)` trên `Iterable` rỗng | Dùng `.firstOrNull` / `.lastOrNull` (có sẵn trên `Iterable` từ Dart 3), kiểm tra `isEmpty`, hoặc dùng `.fold(initial, ...)` thay cho `.reduce` |
+| Không nối chuỗi được sau `.sort()` (`tasks.sort().take(3)`) | `List.sort()` sửa tại chỗ và trả về `void`, không trả về `List` | Dùng `(List.of(tasks)..sort(...)).take(3)` để vừa an toàn vừa nối chuỗi được |
+
+<Callout type="idea" title="Tránh dùng .forEach() với hàm ẩn danh">
+  [Effective Dart](https://dart.dev/effective-dart/usage#avoid-using-iterableforeach-with-a-function-literal) khuyên dùng vòng `for (final task in tasks)` thay vì `tasks.forEach((task) { ... })`. Vòng `for-in` hỗ trợ `break`, `continue`, `return` sớm và hoạt động tự nhiên với `async`/`await`, trong khi `forEach` không thể thoát sớm.
+</Callout>
+
+## Bước tự kiểm
+
+Tự mở tệp `task_summary.dart` ở trên và thử bốn chỉnh sửa nhỏ sau để chắc chắn bạn đã nắm các cơ chế chính:
+
+<Steps>
+<Step>
+
+### Đổi bộ lọc bằng tham số named và callback
+
+Thay lời gọi `filterTasks` trong `main()` bằng `filterTasks(backlog, where: (task) => task.tags.contains('ui'), onlyOpen: false, limit: 2)`. Chạy `dart run task_summary.dart` và kiểm tra xem `T-02` (vốn đã `done: true`) đã xuất hiện lại chưa, đồng thời tổng số nhiệm vụ chỉ còn tối đa 2 mục.
+
+</Step>
+<Step>
+
+### Thử nghiệm collection-if khi không có nhiệm vụ P3
+
+Đổi điều kiện `where` sang `(task) => task.priority == 2` và truyền `extraNotes: null` vào `buildReportLines`. Chạy lại và xác nhận cả dòng `[CẢNH BÁO]`, dòng `--- Ghi chú ---` lẫn phần trải `...?extraNotes` đều biến mất mà không ném lỗi null.
+
+</Step>
+<Step>
+
+### Quan sát sự khác nhau của lazy Iterable
+
+Tạo tệp `lazy_demo.dart` theo đoạn mã ở mục [Theo dõi thứ tự chạy với take và toList](#theo-dõi-thứ-tự-chạy-với-take-và-tolist), rồi bỏ `.take(2)` để đổi thành `pipeline.toList()`. So sánh số dòng `where:`/`map:` in ra trước và sau khi bỏ `take(2)`.
+
+</Step>
+<Step>
+
+### Tái hiện lỗi mutate tại chỗ
+
+Thử sửa `final sorted = List<Task>.of(tasks)..sort(...)` trong `buildReportLines` thành `final sorted = tasks..sort(...)` rồi chạy lại. Quan sát sự thay đổi ở biến `importantOpen` sau lời gọi `buildReportLines` để thấy rõ vì sao cần sao chép trước khi sắp xếp.
+
+</Step>
+</Steps>
+
+## Tài liệu chính thức và bước tiếp theo
+
+Khi cần tra sâu hơn về cú pháp hoặc hành vi chi tiết của từng phương thức chuẩn, bạn có thể đối chiếu trực tiếp tại tài liệu chính thức của Dart:
+
+- [Dart Language: Functions](https://dart.dev/language/functions) — chi tiết về positional, named, `required`, anonymous function và tear-off.
+- [Dart Language: Collections](https://dart.dev/language/collections) — cú pháp `List`, `Set`, `Map`, toán tử spread và control-flow `if`/`for`.
+- [Dart Library Tour: Iterable collections](https://dart.dev/libraries/collections/iterables) và [API `Iterable`](https://api.dart.dev/dart-core/Iterable-class.html) — toàn bộ các phép biến đổi lazy trên `Iterable`.
+- [Effective Dart: Usage](https://dart.dev/effective-dart/usage) — quy ước thực hành chuẩn khi dùng collection và hàm trong dự án Dart/Flutter.
+
+<Cards>
+  <Card
+    title="Kiểu dữ liệu và null safety"
+    href="/docs/dart/kieu-du-lieu-va-null-safety/"
+    description="Ôn lại type inference, kiểu nullable và cách thu hẹp kiểu."
+  />
+  <Card
+    title="Lớp, generics và mixins"
+    href="/docs/dart/lop-generics-va-mixins/"
+    description="Bước tiếp theo: thiết kế lớp Task đầy đủ hơn với constructors, interfaces, generics và mixins."
+  />
+  <Card
+    title="Nhóm Ngôn ngữ Dart"
+    href="/docs/dart/"
+    description="Xem toàn bộ lộ trình học Dart trước khi bước vào widget Flutter."
+  />
+</Cards>

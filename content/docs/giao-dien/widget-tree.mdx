@@ -3,8 +3,811 @@ title: "Widget, Element và BuildContext"
 description: "Phân biệt widget tree với element tree và xác định phạm vi của context."
 ---
 
-Phân biệt widget tree với element tree và xác định phạm vi của context.
-
 <Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+  Bài này giúp bạn dựng một màn hình danh sách việc nhỏ có thể chạy được, rồi dùng chính màn hình đó để hiểu `Widget` là bản cấu hình bất biến, phân biệt `StatelessWidget` và `StatefulWidget`, xác định phạm vi của `BuildContext`, tránh bẫy khi `build()` chạy lại, gắn `Key` đúng chỗ lúc đảo thứ tự và soi cây thật bằng Flutter Inspector. Bài này **không** đi sâu vào các callback vòng đời (`initState`, `didUpdateWidget`, `dispose`) — phần đó nằm ở [StatefulWidget và vòng đời](/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/).
 </Callout>
+
+## Mục lục
+
+- [Vì sao cần hiểu Widget, Element và BuildContext?](#vì-sao-cần-hiểu-widget-element-và-buildcontext)
+- [Dựng một màn hình nhỏ để quan sát cả ba khái niệm](#dựng-một-màn-hình-nhỏ-để-quan-sát-cả-ba-khái-niệm)
+- [Widget là cấu hình bất biến, Element mới là đối tượng sống](#widget-là-cấu-hình-bất-biến-element-mới-là-đối-tượng-sống)
+  - [StatelessWidget và StatefulWidget: chọn loại nào?](#statelesswidget-và-statefulwidget-chọn-loại-nào)
+- [BuildContext chính là Element và phạm vi tra ngược cây](#buildcontext-chính-là-element-và-phạm-vi-tra-ngược-cây)
+  - [Vì sao Scaffold.of(context) hay báo lỗi và hai cách sửa](#vì-sao-scaffoldofcontext-hay-báo-lỗi-và-hai-cách-sửa)
+- [Hàm build() có thể chạy lại bất cứ lúc nào](#hàm-build-có-thể-chạy-lại-bất-cứ-lúc-nào)
+- [Vai trò của Key khi đảo thứ tự danh sách](#vai-trò-của-key-khi-đảo-thứ-tự-danh-sách)
+  - [Đặt Key đúng tầng và chọn loại Key phù hợp](#đặt-key-đúng-tầng-và-chọn-loại-key-phù-hợp)
+- [Soi cây thật bằng Flutter Inspector](#soi-cây-thật-bằng-flutter-inspector)
+  - [Mở ứng dụng ở debug mode và bật Flutter Inspector](#mở-ứng-dụng-ở-debug-mode-và-bật-flutter-inspector)
+  - [Dùng Select widget mode để nhảy thẳng tới một TaskRow](#dùng-select-widget-mode-để-nhảy-thẳng-tới-một-taskrow)
+  - [Bật Show implementation widgets để thấy phần cây Framework tạo thêm](#bật-show-implementation-widgets-để-thấy-phần-cây-framework-tạo-thêm)
+  - [Kiểm tra Widget Explorer và các nút hỗ trợ trực quan](#kiểm-tra-widget-explorer-và-các-nút-hỗ-trợ-trực-quan)
+- [Những lỗi dễ gặp](#những-lỗi-dễ-gặp)
+- [Tự kiểm tra trên máy của bạn](#tự-kiểm-tra-trên-máy-của-bạn)
+  - [Chạy bộ widget test kiểm chứng](#chạy-bộ-widget-test-kiểm-chứng)
+  - [Ba thí nghiệm nhanh với flutter run và Inspector](#ba-thí-nghiệm-nhanh-với-flutter-run-và-inspector)
+- [Đọc thêm và bước tiếp theo](#đọc-thêm-và-bước-tiếp-theo)
+
+## Vì sao cần hiểu Widget, Element và BuildContext?
+
+Hình dung bạn vừa dựng một màn hình danh sách công việc có ô tick hoàn thành và một nút **Đảo thứ tự**. Bạn tick vào việc đầu tiên rồi bấm đảo: dòng chữ của hai việc đổi chỗ cho nhau, nhưng dấu tick xanh lại đứng im ở dòng trên cùng.
+
+Ngay cạnh đó, bạn thêm nút **Mở menu** rồi gọi `Scaffold.of(context).openDrawer()` trong cùng hàm `build()` vừa tạo ra `Scaffold`. Ứng dụng lập tức báo lỗi `Scaffold.of() called with a context that does not contain a Scaffold`, dù nhìn bằng mắt thường thì `Scaffold` nằm ngay phía trên nút bấm vài dòng code.
+
+Cả hai lỗi quen mặt này cùng bắt nguồn từ một hiểu nhầm: coi các class widget bạn viết trong file Dart là những đối tượng sống lâu dài trên màn hình. Trong Flutter, phần bạn viết là `Widget` (tờ cấu hình bất biến), phần giữ vị trí và trạng thái giữa các lần vẽ là `Element`, còn `BuildContext` chính là tay cầm trỏ vào vị trí của `Element` đó trên cây. Hiểu rõ ranh giới này giúp bạn đoán đúng hành vi của giao diện thay vì sửa mò.
+
+## Dựng một màn hình nhỏ để quan sát cả ba khái niệm
+
+Thay vì học lý thuyết rời rạc, mình sẽ dùng xuyên suốt một màn hình nhỏ tên `TaskChecklistScreen`. Màn hình này chỉ có bốn mảnh ghép nhưng gom đủ mọi tình huống bạn gặp ngoài thực tế:
+
+- `SummaryBanner` là một `StatelessWidget` nhận số lượng việc và đọc màu chữ từ `Theme.of(context)`.
+- `TaskRow` là một `StatefulWidget` tự giữ trạng thái đánh dấu `_done` của riêng từng dòng.
+- `TaskChecklistScreen` giữ danh sách `_tasks`, gắn `ValueKey(task.id)` cho từng `TaskRow` và có nút **Đảo thứ tự**.
+- Nút **Mở menu** được bọc trong `Builder` để lấy đúng `BuildContext` nằm bên dưới `Scaffold`.
+
+Bạn có thể dán toàn bộ đoạn code sau vào `lib/main.dart` của một project mới tạo bằng `flutter create` và chạy bằng `flutter run`. Các bước trong khung dưới đây đi lần lượt qua bốn phần cần chú ý.
+
+```code-walkthrough
+title: Màn hình danh sách đầu việc nhỏ (lib/main.dart)
+language: dart
+snapshots:
+  - id: main
+    title: lib/main.dart
+    code: |-
+      import 'package:material_ui/material_ui.dart';
+
+      void main() {
+        runApp(const TaskChecklistApp());
+      }
+
+      class TaskItem {
+        const TaskItem({required this.id, required this.title});
+
+        final String id;
+        final String title;
+      }
+
+      class TaskChecklistApp extends StatelessWidget {
+        const TaskChecklistApp({super.key});
+
+        @override
+        Widget build(BuildContext context) {
+          return MaterialApp(
+            theme: ThemeData(colorSchemeSeed: Colors.teal),
+            home: const TaskChecklistScreen(),
+          );
+        }
+      }
+
+      class TaskChecklistScreen extends StatefulWidget {
+        const TaskChecklistScreen({super.key, this.useKeys = true});
+
+        final bool useKeys;
+
+        @override
+        State<TaskChecklistScreen> createState() => _TaskChecklistScreenState();
+      }
+
+      class _TaskChecklistScreenState extends State<TaskChecklistScreen> {
+        final List<TaskItem> _tasks = [
+          const TaskItem(id: 'task-1', title: 'Đọc bài Widget và Element'),
+          const TaskItem(id: 'task-2', title: 'Mở Flutter Inspector soi cây'),
+        ];
+
+        void _swapTasks() {
+          setState(() {
+            final first = _tasks.removeAt(0);
+            _tasks.add(first);
+          });
+        }
+
+        @override
+        Widget build(BuildContext context) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Danh sách đầu việc')),
+            drawer: const Drawer(
+              child: SafeArea(
+                child: Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text('Menu lọc công việc'),
+                ),
+              ),
+            ),
+            body: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SummaryBanner(taskCount: _tasks.length),
+                  const SizedBox(height: 12),
+                  for (final task in _tasks)
+                    TaskRow(
+                      key: widget.useKeys ? ValueKey(task.id) : null,
+                      title: task.title,
+                    ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      FilledButton(
+                        onPressed: _swapTasks,
+                        child: const Text('Đảo thứ tự'),
+                      ),
+                      const SizedBox(width: 12),
+                      Builder(
+                        builder: (innerContext) => OutlinedButton(
+                          onPressed: () => Scaffold.of(innerContext).openDrawer(),
+                          child: const Text('Mở menu'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+      }
+
+      class SummaryBanner extends StatelessWidget {
+        const SummaryBanner({super.key, required this.taskCount});
+
+        final int taskCount;
+
+        @override
+        Widget build(BuildContext context) {
+          final theme = Theme.of(context);
+          return Card(
+            color: theme.colorScheme.secondaryContainer,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(
+                'Hôm nay có $taskCount việc cần kiểm tra',
+                style: theme.textTheme.titleMedium,
+              ),
+            ),
+          );
+        }
+      }
+
+      class TaskRow extends StatefulWidget {
+        const TaskRow({super.key, required this.title});
+
+        final String title;
+
+        @override
+        State<TaskRow> createState() => _TaskRowState();
+      }
+
+      class _TaskRowState extends State<TaskRow> {
+        bool _done = false;
+
+        @override
+        Widget build(BuildContext context) {
+          return Card(
+            child: CheckboxListTile(
+              value: _done,
+              title: Text(widget.title),
+              onChanged: (value) => setState(() => _done = value ?? false),
+            ),
+          );
+        }
+      }
+steps:
+  - id: screen-keys
+    snapshot: main
+    title: Danh sách TaskRow gắn ValueKey
+    description: Màn hình cha giữ thứ tự danh sách _tasks. Mỗi TaskRow nhận ValueKey(task.id) để Element và state đi cùng đúng công việc khi đảo thứ tự; cờ useKeys giúp bạn thử tắt/bật key ngay trong test.
+    ranges: [[67, 71]]
+  - id: drawer-context
+    snapshot: main
+    title: Lấy context bên dưới Scaffold bằng Builder
+    description: Context của _TaskChecklistScreenState.build nằm phía trên Scaffold. Bọc nút trong Builder tạo một Element con nằm dưới Scaffold, nên Scaffold.of(innerContext) tìm thấy đúng Drawer cần mở.
+    ranges: [[80, 85]]
+  - id: stateless-banner
+    snapshot: main
+    title: StatelessWidget thuần cấu hình bất biến
+    description: SummaryBanner chỉ nhận taskCount bất biến (final) và tra cứu Theme.of(context) từ tổ tiên. Nó không lưu dữ liệu tự thay đổi theo thời gian.
+    ranges: [[95, 114]]
+  - id: stateful-row
+    snapshot: main
+    title: StatefulWidget tách cấu hình khỏi State
+    description: TaskRow chỉ giữ cấu hình title bất biến. Biến _done có thể thay đổi nằm trong _TaskRowState để Element giữ lại qua các lần widget cha rebuild.
+    ranges: [[116, 138]]
+```
+
+<Callout type="info" title="Về dòng import package:material_ui/material_ui.dart">
+  Từ Flutter 3.47 trở đi (ví dụ được kiểm chứng trên Flutter 3.50.1 và Dart 3.14.0), dự án mới tạo bằng `flutter create` import `package:material_ui/material_ui.dart`. Nếu bạn đang dùng Flutter bản cũ hơn, hãy đổi dòng đầu thành `import 'package:flutter/material.dart';` — toàn bộ phần còn lại giữ nguyên.
+</Callout>
+
+## Widget là cấu hình bất biến, Element mới là đối tượng sống
+
+Nếu mở mã nguồn lớp `Widget` trong Flutter SDK, bạn sẽ thấy annotation `@immutable` đặt ngay trên đầu class. Điều đó có nghĩa mọi thuộc tính trong một `Widget` — như `taskCount` của `SummaryBanner` hay `title` của `TaskRow` — đều nên là `final` và không thay đổi sau khi khởi tạo. Bạn sẽ không bao giờ viết kiểu `banner.taskCount = 5` hay `taskRow.setTitle(...)`.
+
+Vậy khi danh sách đổi thứ tự hoặc số việc thay đổi, giao diện cập nhật bằng cách nào? Câu trả lời là bạn gọi `setState()`, Flutter chạy lại `build()`, và bạn trả về một cây `Widget` mới mô tả trạng thái màn hình mong muốn lúc này.
+
+Nghe tới đây có thể bạn sẽ hỏi: "Tạo mới hàng loạt object `Widget` mỗi lần bấm nút như vậy có chậm không?" Không. `Widget` chỉ là một bản mô tả rất gọn, không tự giữ bộ nhớ đồ họa hay tính bố cục. Đứng phía sau mới là **Element tree** (cây các đối tượng `Element` sống xuyên suốt nhiều frame). Ở bài [Kiến trúc Flutter](/docs/nen-tang/kien-truc-flutter/), bạn đã thấy bức tranh tổng quát gồm ba cây `Widget`, `Element` và `RenderObject`. Ở mức viết màn hình hằng ngày, điều quan trọng nhất cần nhớ là cách `Widget` và `Element` phối hợp với nhau:
+
+- Khi màn hình chạy lần đầu, Flutter gọi `createElement()` trên từng `Widget` để dựng một `Element` tương ứng tại vị trí đó.
+- Khi `build()` chạy lại ở các frame sau, Flutter **không** vứt bỏ cây `Element` cũ để dựng lại từ đầu. Nó so sánh `Widget` cũ với `Widget` mới tại từng vị trí; nếu khớp kiểu và khóa (`key`), `Element` cũ chỉ cập nhật tham chiếu sang tờ cấu hình `Widget` mới.
+- Riêng với `StatefulWidget`, chính `StatefulElement` là nơi giữ đối tượng `State` sống tiếp giữa các lần rebuild.
+
+Sơ đồ dưới đây đặt Widget tree bên cạnh Element tree cho phần thân của `TaskChecklistScreen` ngay lúc bạn đã tick xong mục đầu tiên.
+
+```d2 title="Widget bất biến được thay mới, còn StatefulElement giữ _TaskRowState sống tiếp"
+direction: right
+
+widgets: "Widget tree (bản cấu hình bất biến)" {
+  w_screen: "TaskChecklistScreen"
+  w_col: "Column"
+  w_banner: "SummaryBanner\ntaskCount: 2"
+  w_row1: "TaskRow\nkey: ValueKey('task-1')\ntitle: 'Đọc bài Widget...'"
+  w_row2: "TaskRow\nkey: ValueKey('task-2')\ntitle: 'Mở Flutter Inspector...'"
+
+  w_screen -> w_col
+  w_col -> w_banner
+  w_col -> w_row1
+  w_col -> w_row2
+}
+
+elements: "Element tree (sống qua nhiều frame)" {
+  e_screen: "StatefulElement\ngiữ _TaskChecklistScreenState"
+  e_col: "MultiChildRenderObjectElement"
+  e_banner: "StatelessElement"
+  e_row1: "StatefulElement\ngiữ _TaskRowState (_done: true)"
+  e_row2: "StatefulElement\ngiữ _TaskRowState (_done: false)"
+
+  e_screen -> e_col
+  e_col -> e_banner
+  e_col -> e_row1
+  e_col -> e_row2
+}
+
+widgets.w_screen -> elements.e_screen: "cấu hình cho"
+widgets.w_col -> elements.e_col: "cấu hình cho"
+widgets.w_banner -> elements.e_banner: "cấu hình cho"
+widgets.w_row1 -> elements.e_row1: "cấu hình cho"
+widgets.w_row2 -> elements.e_row2: "cấu hình cho"
+```
+
+Nhìn vào hai ô `TaskRow` và `StatefulElement` bên phải: khi `TaskChecklistScreen` gọi `setState()`, một đối tượng `TaskRow` mới được cấp phát để thay tờ cấu hình cũ, nhưng `StatefulElement` và `_TaskRowState` (chứa `_done: true`) ở bên phải vẫn đứng nguyên đó nếu Flutter nhận ra chúng khớp nhau.
+
+### StatelessWidget và StatefulWidget: chọn loại nào?
+
+Đây là câu hỏi đầu tiên mỗi khi bạn tách một cụm giao diện mới. Nguyên tắc chọn rất dứt khoát: **mặc định hãy bắt đầu bằng `StatelessWidget`**. Chỉ chuyển sang `StatefulWidget` khi widget đó thực sự sở hữu dữ liệu thay đổi theo thời gian bên trong chính nó — chẳng hạn ô checkbox `_done` của `TaskRow`, bộ đếm, hay một controller nhập liệu.
+
+Một nhầm lẫn rất hay gặp là nghĩ rằng `StatelessWidget` chỉ vẽ giao diện "đứng yên mãi mãi". Không phải vậy. `SummaryBanner` là `StatelessWidget`, nhưng nó vẫn cập nhật ngay lập tức khi widget cha truyền `taskCount` mới xuống hoặc khi `Theme.of(context)` ở trên đổi màu. Điểm khác biệt không nằm ở việc "màn hình có đổi hay không", mà nằm ở việc **ai đang giữ dữ liệu gây ra thay đổi đó**.
+
+Cũng từ mô hình `Widget` là cấu hình bất biến, bạn sẽ hiểu ngay vì sao `StatefulWidget` luôn phải tách làm hai class (`TaskRow` và `_TaskRowState`) thay vì gom vào một class cho gọn. Vì `TaskRow` là `Widget` bất biến bị thay thế mỗi khi cha rebuild; nếu để biến `_done` trong `TaskRow`, lần rebuild kế tiếp của `TaskChecklistScreen` sẽ tạo một `TaskRow` mới với `_done = false` và xóa sạch lựa chọn của người dùng. Tách `State` sang class riêng cho phép `StatefulElement` giữ `_TaskRowState` ổn định rồi chỉ trỏ thuộc tính `widget` bên trong nó sang `TaskRow` mới nhất.
+
+| Tiêu chí | `StatelessWidget` | `StatefulWidget` |
+| --- | --- | --- |
+| Loại `Element` tương ứng | `StatelessElement` | `StatefulElement` (gắn kèm 1 đối tượng `State<T>`) |
+| Nguồn dữ liệu của `build()` | Tham số truyền vào qua constructor (`final`) và dữ liệu tổ tiên qua `context` | Tham số qua `widget.*`, dữ liệu tổ tiên qua `context`, cộng thêm biến nội bộ trong `State` |
+| Tự kích hoạt rebuild được không? | Không có `setState()`; chỉ rebuild khi cha truyền cấu hình mới hoặc `InheritedWidget` đổi | Có thể tự gọi `setState()` khi dữ liệu nội bộ thay đổi |
+| Ví dụ trong màn hình mẫu | `TaskChecklistApp`, `SummaryBanner` | `TaskChecklistScreen`, `TaskRow` |
+
+Trong bài này mình chỉ dừng ở cấu trúc tách `Widget` và `State` để bạn chọn đúng loại widget. Khi cần khởi tạo tài nguyên, phản ứng lúc `widget` cấu hình đổi hoặc dọn dẹp controller, bạn hãy đọc tiếp [StatefulWidget và vòng đời](/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/).
+
+## BuildContext chính là Element và phạm vi tra ngược cây
+
+Mọi hàm `build(BuildContext context)` đều đưa cho bạn một tham số `context`, nhưng nhiều người mới coi nó như một "biến toàn cục đại diện cho cả màn hình". Nếu xem trực tiếp định nghĩa trong Flutter SDK (`packages/flutter/lib/src/widgets/framework.dart`), sự thật rõ ràng hơn nhiều:
+
+```dart
+abstract class BuildContext { ... }
+
+abstract class Element extends DiagnosticableTree implements BuildContext { ... }
+```
+
+Nói thẳng ra, **`BuildContext` chính là giao diện công khai của `Element`**. Không có đối tượng thứ hai nào tên `BuildContext` chạy song song với `Element`; tham số `context` truyền vào `SummaryBanner.build(context)` chính là đối tượng `StatelessElement` của `SummaryBanner` (chúng ta sẽ chứng minh bằng `identical(capturedContext, builderElement)` ở phần widget test cuối bài).
+
+Flutter cố tình ẩn lớp `Element` đằng sau kiểu `BuildContext` để bạn không vô tình gọi các phương thức nội bộ quản lý cây của Framework, nhưng vẫn cho bạn đủ thao tác hợp lệ tại vị trí đó: tra cứu tổ tiên bằng các hàm `.of(context)` như `Theme.of(context)`, `MediaQuery.of(context)` hay `Scaffold.of(context)`.
+
+Và đây là quy tắc sống còn bạn cần nhớ về phạm vi của `context`: **mọi lời gọi `.of(context)` chỉ đi ngược từ `Element` hiện tại lên các `Element` tổ tiên (cha, ông, cụ...), không bao giờ tìm xuống các widget con được trả về bên trong hàm `build()` đó.**
+
+### Vì sao Scaffold.of(context) hay báo lỗi và hai cách sửa
+
+Quay lại nút **Mở menu** trong `TaskChecklistScreen`. Hãy nhìn đường đi tra ngược của hai `context` khác nhau trên cùng một màn hình:
+
+```d2 title="context A đứng trên Scaffold nên không thấy Drawer; innerContext B đứng dưới Scaffold nên thấy"
+direction: down
+
+app: "MaterialApp\n(cung cấp Theme, Navigator, ScaffoldMessenger)"
+screen: "TaskChecklistScreen\n[context A thuộc Element này]"
+scaffold: "Scaffold\n(giữ ScaffoldState & Drawer)"
+body: "Padding -> Column -> Row"
+builder: "Builder\n[innerContext B thuộc Element này]"
+btn: "OutlinedButton('Mở menu')"
+
+app -> screen
+screen -> scaffold: "trả về từ build(context A)"
+scaffold -> body
+body -> builder
+builder -> btn
+
+builder -> scaffold: "Scaffold.of(innerContext B) -> tìm thấy" {
+  style.stroke: "#16a34a"
+}
+screen -> app: "Scaffold.of(context A) chỉ đi lên trên -> không gặp Scaffold!" {
+  style.stroke: "#dc2626"
+  style.stroke-dash: 4
+}
+```
+
+Khi `TaskChecklistScreen` trả về `Scaffold(...)` trong `build(BuildContext context)`, `Scaffold` là **con** của `TaskChecklistScreen`. Vì vậy, nếu nút bấm bên trong `body` dùng luôn biến `context` của `_TaskChecklistScreenState.build` (`context A`), lệnh `Scaffold.of(context)` bắt đầu tìm từ `TaskChecklistScreen` đi ngược lên `MaterialApp` rồi đụng gốc cây mà chẳng thấy `Scaffold` nào. Kết quả là `FlutterError`: `Scaffold.of() called with a context that does not contain a Scaffold.`
+
+Để lấy được một `BuildContext` đứng bên dưới `Scaffold`, bạn cần thêm một `Element` con nằm trong nhánh `body` rồi dùng `context` của `Element` đó. Bản so sánh dưới đây cho thấy cách bọc nút bấm trong `Builder`:
+
+```code-diff
+title: Sửa lỗi phạm vi BuildContext khi gọi Scaffold.of(context)
+language: dart
+view: split
+before:
+  label: Dùng context của màn hình (lỗi)
+  code: |-
+    @override
+    Widget build(BuildContext context) {
+      return Scaffold(
+        drawer: const Drawer(child: Text('Menu lọc công việc')),
+        body: OutlinedButton(
+          onPressed: () => Scaffold.of(context).openDrawer(),
+          child: const Text('Mở menu'),
+        ),
+      );
+    }
+after:
+  label: Dùng innerContext dưới Scaffold (đúng)
+  code: |-
+    @override
+    Widget build(BuildContext context) {
+      return Scaffold(
+        drawer: const Drawer(child: Text('Menu lọc công việc')),
+        body: Builder(
+          builder: (innerContext) => OutlinedButton(
+            onPressed: () => Scaffold.of(innerContext).openDrawer(),
+            child: const Text('Mở menu'),
+          ),
+        ),
+      );
+    }
+```
+
+Bạn có hai cách để tạo `Element` con như vậy: dùng `Builder` tại chỗ, hoặc tách hẳn nút bấm thành một widget con riêng (ví dụ `class OpenMenuButton extends StatelessWidget`). Về lựa chọn thực tế, **mình ưu tiên tách thành widget con riêng** nếu cụm giao diện đó có vai trò rõ ràng hoặc có thể tái sử dụng — code đỡ bị thụt lề sâu và tách riêng được vùng `build()`. Chỉ dùng `Builder` khi bạn cần đúng một điểm lấy `context` nhỏ lẻ, dùng một lần như ví dụ trên.
+
+<Callout type="warn" title="Vì sao ScaffoldMessenger.of(context) có lúc vẫn chạy dù viết cùng chỗ?">
+  Nhiều người thấy `ScaffoldMessenger.of(context).showSnackBar(...)` vẫn chạy trong hàm `build()` tạo ra `Scaffold`, rồi tưởng `context` nhìn xuống được con. Thật ra `MaterialApp` đã tự đặt sẵn một `ScaffoldMessenger` ở phía **trên** màn hình của bạn. Nếu bạn thử gọi `ScaffoldMessenger.of(context)` ở widget bọc **ngoài** `MaterialApp`, nó vẫn báo lỗi thiếu tổ tiên y hệt `Scaffold.of(context)`.
+</Callout>
+
+## Hàm build() có thể chạy lại bất cứ lúc nào
+
+Một sai lầm tốn rất nhiều công gỡ lỗi là mặc định rằng hàm `build()` chỉ chạy một lần lúc mở màn hình và thêm vài lần khi bạn bấm nút. Trên thực tế, Flutter có toàn quyền gọi lại `build()` trên một `Element` rất thường xuyên — thậm chí nhiều lần trong một giây — chỉ cần một trong các sự kiện sau xảy ra:
+
+- Chính `State` của widget đó gọi `setState()`.
+- Widget cha rebuild và truyền xuống một instance `Widget` mới (không phải cùng đối tượng `const` cũ).
+- Một `InheritedWidget` (loại widget chuyên chia sẻ dữ liệu xuống nhánh con, như `Theme` hay `MediaQuery`) mà `build()` đăng ký phụ thuộc thông qua `.of(context)` thay đổi. Ví dụ: người dùng đổi chế độ sáng/tối, xoay màn hình, hoặc bàn phím ảo trượt lên làm thay đổi `MediaQuery.viewInsets` qua từng khung hình animation.
+- Bạn bấm Hot Reload trong quá trình phát triển.
+
+Ví dụ cụ thể ngay trên màn hình mẫu: `SummaryBanner` gọi `Theme.of(context)`. Dù `taskCount` không hề đổi, chỉ cần `Theme` ở phía trên chuyển từ sáng sang tối (hoặc đang chạy animation chuyển màu của `MaterialApp`), `SummaryBanner.build()` sẽ được gọi lại ngay.
+
+Từ đó rút ra hai nguyên tắc bắt buộc khi viết `build()`:
+
+1. **Giữ `build()` thuần mô tả giao diện, nhanh và không gây side effect (tác dụng phụ).** Đừng bao giờ gọi HTTP request, khởi tạo `Future` mới cho `FutureBuilder`, ghi database, hay sắp xếp lại một danh sách lớn ngay trong `build()`. Nếu bạn viết `future: fetchTasks()` trực tiếp trong `build()`, mỗi lần bàn phím trượt lên làm `MediaQuery` đổi, ứng dụng có thể bắn thêm hàng chục request ra server.
+2. **Thu hẹp phạm vi rebuild bằng `const` và chia nhỏ widget.** Khi bạn gắn `const` cho nhánh tĩnh như `const SizedBox(height: 12)` hay `const Text('Đảo thứ tự')`, Dart tái sử dụng cùng một instance trong bộ nhớ; gặp `identical(oldWidget, newWidget) == true`, `Element` bỏ qua luôn nhánh con đó (trừ trường hợp chính nhánh con đăng ký nghe một `InheritedWidget` vừa đổi). Tương tự, việc tách `TaskRow` thành `StatefulWidget` riêng giúp bấm tick một dòng chỉ chạy lại `build()` của đúng dòng đó, không kéo cả `TaskChecklistScreen` chạy theo.
+
+Một lưu ý dễ nhầm nữa: `build()` chạy lại **không** tự động đồng nghĩa Flutter vẽ lại toàn bộ pixel trên GPU, vì `RenderObject` phía dưới chỉ đánh dấu layout/paint khi thuộc tính hiển thị thật sự thay đổi (chi tiết nằm ở phần [Gọi build() không đồng nghĩa với repaint](/docs/nen-tang/kien-truc-flutter/#gọi-build-không-đồng-nghĩa-với-repaint)). Dù vậy, giữ `build()` gọn và thuần vẫn là thói quen bắt buộc để pha Build luôn nhẹ.
+
+## Vai trò của Key khi đảo thứ tự danh sách
+
+Bây giờ quay lại lỗi kỳ lạ mở đầu bài: khi bạn tắt `useKeys` (tức bỏ `ValueKey(task.id)` trên `TaskRow`), tick vào việc đầu tiên rồi bấm **Đảo thứ tự**, vì sao dấu tick không đi theo công việc?
+
+Bí mật nằm gọn trong đúng một hàm tĩnh dài ba dòng của lớp `Widget` (`packages/flutter/lib/src/widgets/framework.dart`):
+
+```dart
+static bool canUpdate(Widget oldWidget, Widget newWidget) {
+  return oldWidget.runtimeType == newWidget.runtimeType &&
+      oldWidget.key == newWidget.key;
+}
+```
+
+Khi `Column` có danh sách con thay đổi, Flutter đi qua từng vị trí để ghép `Element` cũ với `Widget` mới dựa trên `Widget.canUpdate`. Hãy chuyển qua lại giữa hai kịch bản trong sơ đồ dưới đây để thấy chính xác điều gì xảy ra ở vị trí 0 và vị trí 1 sau khi bấm **Đảo thứ tự**.
+
+```d2 mode=tabs title="So sánh cập nhật Element khi đảo thứ tự hai TaskRow"
+direction: right
+
+old_e: "Element trước khi đảo" {
+  e0: "Slot 0 · StatefulElement\nState: _done = true"
+  e1: "Slot 1 · StatefulElement\nState: _done = false"
+}
+
+new_w: "Widget mới sau khi đảo" {
+  w0: "Slot 0 · TaskRow\ntitle: 'Mở Flutter Inspector'"
+  w1: "Slot 1 · TaskRow\ntitle: 'Đọc bài Widget'"
+}
+
+scenarios: {
+  "Không có Key (lệch state)": {
+    old_e.e0 -> new_w.w0: "canUpdate = true\n(cùng TaskRow, key đều null)\n-> giữ _done = true cho việc 2!" {
+      style.stroke: "#dc2626"
+    }
+    old_e.e1 -> new_w.w1: "canUpdate = true\n-> giữ _done = false cho việc 1!" {
+      style.stroke: "#dc2626"
+    }
+  }
+  "Có ValueKey(task.id) (đúng state)": {
+    old_e.e0: "Slot 0 · StatefulElement\nkey: ValueKey('task-1')\nState: _done = true"
+    old_e.e1: "Slot 1 · StatefulElement\nkey: ValueKey('task-2')\nState: _done = false"
+    new_w.w0: "Slot 0 · TaskRow\nkey: ValueKey('task-2')\ntitle: 'Mở Flutter Inspector'"
+    new_w.w1: "Slot 1 · TaskRow\nkey: ValueKey('task-1')\ntitle: 'Đọc bài Widget'"
+
+    old_e.e0 -> new_w.w1: "Khớp ValueKey('task-1')\n-> di chuyển Element + _done = true xuống slot 1" {
+      style.stroke: "#16a34a"
+    }
+    old_e.e1 -> new_w.w0: "Khớp ValueKey('task-2')\n-> di chuyển Element + _done = false lên slot 0" {
+      style.stroke: "#16a34a"
+    }
+  }
+}
+```
+
+Khi không có `Key`, ở vị trí 0, `oldWidget` và `newWidget` đều thuộc kiểu `TaskRow` và đều có `key == null`. Hàm `canUpdate` trả về `true`. `StatefulElement` ở vị trí 0 yên tâm giữ lại chính `_TaskRowState` đang có `_done == true`, chỉ cập nhật `widget.title` sang `"Mở Flutter Inspector soi cây"`. Về mặt kỹ thuật Flutter làm đúng quy tắc, chỉ là bạn chưa cung cấp danh tính ổn định cho từng mục.
+
+Khi bạn thêm `key: ValueKey(task.id)`, ở vị trí 0 Flutter thấy `ValueKey('task-1') != ValueKey('task-2')` nên `canUpdate` trả về `false`. Lúc đó `MultiChildRenderObjectElement` của `Column` tra bảng các `Element` con theo `Key`, tìm thấy đúng `StatefulElement` mang `ValueKey('task-1')`, rồi di chuyển toàn bộ `Element` đó (kèm `_TaskRowState` với `_done == true`) xuống vị trí 1 mà không cần tạo lại `State`.
+
+### Đặt Key đúng tầng và chọn loại Key phù hợp
+
+Biết dùng `Key` rồi, bạn vẫn rất dễ dính ba bẫy thực tế sau:
+
+1. **Đặt `Key` sai tầng khi có widget bọc ngoài.** Giả sử bạn muốn thêm khoảng cách dưới mỗi dòng nên bọc `TaskRow` bằng `Padding`, rồi vẫn để `key` nằm trên `TaskRow` bên trong:
+
+```dart
+// Sai: Padding nằm trực tiếp trong Column nhưng không có key.
+for (final task in _tasks)
+  Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: TaskRow(key: ValueKey(task.id), title: task.title),
+  ),
+
+// Đúng: đặt key ở widget ngoài cùng trong danh sách bị đổi chỗ.
+for (final task in _tasks)
+  Padding(
+    key: ValueKey(task.id),
+    padding: const EdgeInsets.only(bottom: 8),
+    child: TaskRow(title: task.title),
+  ),
+```
+
+Vì sao cách viết đầu hỏng nặng hơn cả lúc không dùng key? Khi đảo thứ tự, `Column` so sánh hai `Padding` không có key và thấy `canUpdate == true`, nên `Padding` ở vị trí 0 vẫn đứng yên. Sau đó `Padding` cập nhật đứa con duy nhất của nó từ `TaskRow('task-1')` sang `TaskRow('task-2')`. Vì khác key và `Padding` chỉ có một con (không có danh sách anh em để hoán đổi), Flutter buộc phải **hủy** `Element` của `task-1` rồi tạo mới `task-2`. Kết quả là dấu tick `_done` bị xóa sạch về `false`! Nguyên tắc rất ngắn: **luôn đặt `Key` ở widget ngoài cùng nằm trực tiếp trong danh sách (`Column`, `Row`, `ListView`) đang thay đổi thứ tự hoặc thêm/xóa phần tử.**
+
+2. **Không dùng chỉ số danh sách (`index`) làm key khi sắp xếp hay xóa.** Viết `ValueKey(index)` không khác gì bỏ trống key, vì phần tử mới trượt lên vị trí 0 lại nhận đúng `ValueKey(0)` của phần tử cũ. Hãy dùng định danh ổn định của dữ liệu như `task.id`.
+
+3. **Không gọi `UniqueKey()` trực tiếp trong `build()`.** `UniqueKey` chỉ bằng chính nó (`identical`). Nếu bạn viết `TaskRow(key: UniqueKey(), ...)` ngay trong `build()`, mỗi lần màn hình cha `setState()`, Flutter lại thấy một key hoàn toàn mới -> hủy toàn bộ `Element` cũ và reset sạch `State` bên trong. Chỉ dùng `UniqueKey()` khi bạn *cố tình* muốn ép một widget khởi tạo lại từ đầu (hoặc tạo một lần rồi giữ trong biến dữ liệu, không tạo mới trong `build()`).
+
+Bảng dưới đây giúp bạn chọn nhanh loại `Key` theo nhu cầu:
+
+| Loại Key | So sánh bằng gì? | Khi nào nên dùng |
+| --- | --- | --- |
+| `ValueKey<T>` | Toán tử `==` của giá trị `T` (ví dụ `String`, `int`) | **Mặc định nên chọn** cho phần tử danh sách có ID ổn định như `ValueKey(task.id)`. |
+| `ObjectKey` | Danh tính đối tượng (`identical`) | Khi mục dữ liệu không có trường `id` đơn lẻ mà bạn cần bám theo chính instance object đó. |
+| `UniqueKey` | Chỉ bằng chính instance `UniqueKey` đó | Khi không có giá trị nhận diện nào (hoặc cố tình ép tái tạo widget); nhớ lưu key kèm dữ liệu, không tạo mới trong `build()`. |
+| `GlobalKey` | Duy nhất trên toàn ứng dụng | Chỉ dùng khi thật sự cần giữ `State` lúc di chuyển widget sang một nhánh cha khác hẳn, hoặc cần truy cập `FormState` / `RenderBox`; tránh lạm dụng vì tốn chi phí đăng ký toàn cục. |
+
+Một câu hỏi thường gặp cuối cùng: **có cần gắn `Key` cho mọi widget không?** Không. Với danh sách thuần `StatelessWidget` không có state con bên trong, hoặc với các widget cố định không thêm/xóa/đảo chỗ, Flutter đối chiếu theo vị trí là đủ và không cần thêm `Key` làm rối code.
+
+## Soi cây thật bằng Flutter Inspector
+
+Đọc sơ đồ là để có bản đồ trong đầu, còn cách nhanh nhất để kiểm chứng xem cây thật trên màn hình đang trông ra sao là mở **Flutter Inspector** (nằm trong bộ công cụ Flutter DevTools). Quy trình dưới đây áp dụng trực tiếp cho `TaskChecklistScreen` ở chế độ debug (`flutter run`).
+
+<Steps>
+<Step>
+
+### Mở ứng dụng ở debug mode và bật Flutter Inspector
+
+Chạy `flutter run` từ terminal hoặc bấm Run/Debug trong IDE. Trong VS Code, mở Command Palette và chạy **Flutter: Open DevTools -> Open Widget Inspector Page** (hoặc mở tab **Flutter Inspector** trên thanh bên của Android Studio). Nếu chạy từ terminal, nhấn phím `d` hoặc mở đường dẫn DevTools in sẵn trên màn hình rồi chuyển sang tab **Flutter Inspector**.
+
+</Step>
+<Step>
+
+### Dùng Select widget mode để nhảy thẳng tới một TaskRow
+
+Bấm nút **Select widget mode** trên thanh công cụ của Inspector, sau đó bấm trực tiếp vào một dòng công việc trên màn hình app. Inspector sẽ đánh dấu khung widget trên thiết bị và tự cuộn **Widget Tree** đến đúng nút `TaskRow` (hoặc `Text` bên trong nó), kèm đường dẫn tới dòng code đã tạo widget đó. Bấm lại **Select widget mode** khi muốn tắt chế độ chọn.
+
+</Step>
+<Step>
+
+### Bật Show implementation widgets để thấy phần cây Framework tạo thêm
+
+Mặc định, **Widget Tree** chỉ hiển thị các widget tạo trong thư mục dự án của bạn (`TaskChecklistApp`, `TaskChecklistScreen`, `Scaffold`, `SummaryBanner`, `TaskRow`, `Text`...) cho gọn mắt. Hãy bấm nút **Show implementation widgets** trên thanh công cụ: các widget nội bộ của Framework sẽ hiện ra bằng màu chữ nhạt hơn và gom thành nhóm có thể mở rộng — ví dụ mở dưới `Text` bạn sẽ thấy `RichText`, hay mở dưới `Card` và `CheckboxListTile` bạn sẽ thấy nhiều lớp bố cục bên dưới. Đây là cách trực quan nhất để thấy một widget bạn viết nở ra thành cây `Element` thật như thế nào.
+
+</Step>
+<Step>
+
+### Kiểm tra Widget Explorer và các nút hỗ trợ trực quan
+
+Khi chọn một nút bất kỳ trong **Widget Tree**, bảng **Widget Explorer** bên phải hiện tối đa ba tab tùy loại widget:
+
+- **Widget properties:** xem kích thước, padding và danh sách tham số đang truyền cho widget — chọn một `TaskRow`, bạn sẽ thấy thuộc tính `key` mang giá trị `ValueKey<'task-1'>` ngay tại đây. Bấm **Đảo thứ tự** trên app rồi bấm **Refresh tree** (nếu không bật auto-refresh), bạn sẽ thấy thứ tự hai `ValueKey` đổi chỗ trên cây.
+- **Render object:** xem toàn bộ thuộc tính của `RenderObject` tương ứng (như `size` và `constraints`).
+- **Flex explorer:** khi chọn `Column` hoặc `Row` (hoặc con trực tiếp của nó), tab này hiện trục chính, trục phụ, `alignment` và cho phép đổi thử trực tiếp mà không cần sửa code (thay đổi thử sẽ hoàn tác khi Hot Reload).
+
+Ngoài ra, thanh công cụ còn có **Show guidelines** (vẽ viền xanh cho từng `RenderBox` và mũi tên căn lề) và **Highlight repaints** (đổi màu viền mỗi khi một vùng vẽ lại) để bạn tự kiểm chứng vùng nào thật sự repaint khi bấm tick một `TaskRow`.
+
+</Step>
+</Steps>
+
+Nếu muốn đi sâu hơn sang CPU profiler, Memory hay Network trong DevTools, bạn xem tiếp bài [Debug với Flutter DevTools](/docs/xu-ly-su-co/devtools/).
+
+## Những lỗi dễ gặp
+
+Bảng dưới đây gom nhanh năm lỗi phổ biến nhất liên quan tới `Widget`, `Element` và `BuildContext`, kèm dấu hiệu nhận biết và hướng xử lý dứt điểm:
+
+| Dấu hiệu / Lỗi gặp phải | Nguyên nhân cốt lõi | Cách sửa |
+| --- | --- | --- |
+| `Scaffold.of() called with a context that does not contain a Scaffold` (hoặc tương tự với `Navigator`, `DefaultTabController`) | Dùng `context` của widget đứng **trên** (hoặc chính là widget trả về) `Scaffold`. | Tách phần nút/giao diện thành widget con riêng, hoặc bọc điểm gọi trong `Builder` để lấy `innerContext` bên dưới. |
+| Đảo thứ tự hoặc xóa mục trong danh sách nhưng state (checkbox, chữ đang gõ, trạng thái mở rộng) bị dính vào dòng khác | Các `StatefulWidget` anh em không có `Key`, hoặc dùng `index` danh sách làm key nên `Widget.canUpdate` khớp nhầm theo vị trí. | Gắn `ValueKey(item.id)` (dùng ID ổn định của dữ liệu) cho từng phần tử. |
+| Đã gắn `ValueKey(item.id)` nhưng khi đảo thứ tự state vẫn bị reset về mặc định | Đặt `Key` vào `TaskRow` bên trong một widget bọc ngoài như `Padding` hoặc `Dismissible` không có key. | Chuyển `Key` lên widget ngoài cùng nằm trực tiếp trong danh sách (`Column.children`, `ListView`). |
+| State của widget con bị mất sạch mỗi lần widget cha gọi `setState()` | Tạo `UniqueKey()` mới ngay trong hàm `build()`, khiến `canUpdate` luôn trả về `false`. | Đổi sang `ValueKey` ổn định, hoặc nếu buộc dùng `UniqueKey` thì tạo một lần cùng model dữ liệu thay vì trong `build()`. |
+| API bị gọi lặp lại hoặc dữ liệu load lại liên tục khi mở bàn phím / xoay màn hình | Đặt lời gọi bất đồng bộ hoặc tạo `Future` mới trực tiếp trong `build()`, trong khi `MediaQuery` hay cha làm `build()` chạy lại. | Đưa tác vụ bất đồng bộ ra khỏi `build()` (chạy trong handler sự kiện hoặc quản lý ở tầng state/vòng đời phù hợp). |
+
+<Callout type="warn" title="Cảnh giác khi giữ BuildContext qua lệnh await">
+  Nếu bạn gọi một hàm `async` trong `onPressed` (ví dụ chờ API trả về) rồi sau `await` mới gọi `ScaffoldMessenger.of(context)` hay `Navigator.of(context)`, người dùng có thể đã thoát khỏi màn hình đó và `Element` đã bị gỡ khỏi cây. Luôn kiểm tra `if (!context.mounted) return;` trước khi dùng lại `context` sau `await` (xem thêm chi tiết về trạng thái `mounted` trong bài [StatefulWidget và vòng đời](/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/)).
+</Callout>
+
+## Tự kiểm tra trên máy của bạn
+
+Thay vì chỉ đọc rồi tin, bạn hãy chạy bộ widget test dưới đây để tự tay xác nhận năm khẳng định quan trọng nhất của bài:
+
+1. `BuildContext` nhận trong `build()` là cùng một đối tượng với `Element` tại vị trí đó (`identical == true`).
+2. `Scaffold.of(context)` ném `FlutterError` khi đứng trên `Scaffold`, và mở được `Drawer` khi lấy `innerContext` qua `Builder`.
+3. Không có `Key` (`useKeys: false`), đảo thứ tự làm dấu tick `_done` kẹt lại ở dòng 0 (sai công việc).
+4. Có `ValueKey(task.id)` đúng tầng (`useKeys: true`), chính `StatefulElement` cũ được giữ lại (`identical == true`) và dấu tick đi theo đúng công việc xuống dòng 1.
+5. Đặt `ValueKey` bên trong `Padding` không có key làm dấu tick bị reset về `false` khi đảo thứ tự.
+
+### Chạy bộ widget test kiểm chứng
+
+Giả sử project của bạn có `name: widget_tree_demo` trong `pubspec.yaml` và bạn đã dán màn hình mẫu vào `lib/main.dart`. Hãy tạo file `test/widget_tree_test.dart` (nhớ đổi `package:widget_tree_demo/main.dart` theo tên gói trong `pubspec.yaml` của bạn nếu khác):
+
+```dart
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:widget_tree_demo/main.dart';
+
+class WrongContextScreen extends StatelessWidget {
+  const WrongContextScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      drawer: const Drawer(child: Text('Menu')),
+      body: ElevatedButton(
+        onPressed: () => Scaffold.of(context).openDrawer(),
+        child: const Text('Mở menu sai context'),
+      ),
+    );
+  }
+}
+
+class WrappedKeyScreen extends StatefulWidget {
+  const WrappedKeyScreen({super.key});
+
+  @override
+  State<WrappedKeyScreen> createState() => _WrappedKeyScreenState();
+}
+
+class _WrappedKeyScreenState extends State<WrappedKeyScreen> {
+  final List<TaskItem> _tasks = [
+    const TaskItem(id: 'task-1', title: 'Đọc bài Widget và Element'),
+    const TaskItem(id: 'task-2', title: 'Mở Flutter Inspector soi cây'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Column(
+        children: [
+          for (final task in _tasks)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: TaskRow(key: ValueKey(task.id), title: task.title),
+            ),
+          FilledButton(
+            onPressed: () => setState(() {
+              final first = _tasks.removeAt(0);
+              _tasks.add(first);
+            }),
+            child: const Text('Đảo thứ tự'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+void main() {
+  testWidgets('BuildContext chính là Element tại vị trí đó', (tester) async {
+    BuildContext? capturedContext;
+    const probeKey = ValueKey('probe');
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          key: probeKey,
+          builder: (context) {
+            capturedContext = context;
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+
+    final builderElement = tester.element(find.byKey(probeKey));
+    expect(capturedContext, isA<Element>());
+    expect(identical(capturedContext, builderElement), isTrue);
+  });
+
+  testWidgets(
+    'Scaffold.of(context) lỗi khi đứng trên Scaffold và chạy đúng với Builder',
+    (tester) async {
+      await tester.pumpWidget(const MaterialApp(home: WrongContextScreen()));
+      await tester.tap(find.text('Mở menu sai context'));
+      final error = tester.takeException();
+      expect(error, isA<FlutterError>());
+      expect(error.toString(), contains('does not contain a Scaffold'));
+
+      await tester.pumpWidget(const TaskChecklistApp());
+      await tester.tap(find.text('Mở menu'));
+      await tester.pumpAndSettle();
+      expect(find.text('Menu lọc công việc'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Không có Key: đảo thứ tự làm state _done kẹt lại ở dòng đầu',
+    (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(home: TaskChecklistScreen(useKeys: false)),
+      );
+
+      await tester.tap(find.text('Đọc bài Widget và Element'));
+      await tester.pump();
+
+      var tiles = tester
+          .widgetList<CheckboxListTile>(find.byType(CheckboxListTile))
+          .toList();
+      expect(tiles[0].value, isTrue);
+      expect(tiles[1].value, isFalse);
+
+      await tester.tap(find.text('Đảo thứ tự'));
+      await tester.pump();
+
+      tiles = tester
+          .widgetList<CheckboxListTile>(find.byType(CheckboxListTile))
+          .toList();
+      expect((tiles[0].title as Text).data, 'Mở Flutter Inspector soi cây');
+      expect(tiles[0].value, isTrue); // Lệch: dấu tick kẹt lại ở dòng 0.
+      expect((tiles[1].title as Text).data, 'Đọc bài Widget và Element');
+      expect(tiles[1].value, isFalse);
+    },
+  );
+
+  testWidgets(
+    'Có ValueKey đúng tầng: Element và state _done đi theo đúng mục',
+    (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(home: TaskChecklistScreen(useKeys: true)),
+      );
+
+      final elementBefore = tester.element(find.byKey(const ValueKey('task-1')));
+      await tester.tap(find.text('Đọc bài Widget và Element'));
+      await tester.pump();
+
+      await tester.tap(find.text('Đảo thứ tự'));
+      await tester.pump();
+
+      final elementAfter = tester.element(find.byKey(const ValueKey('task-1')));
+      expect(identical(elementBefore, elementAfter), isTrue);
+
+      final tiles = tester
+          .widgetList<CheckboxListTile>(find.byType(CheckboxListTile))
+          .toList();
+      expect((tiles[0].title as Text).data, 'Mở Flutter Inspector soi cây');
+      expect(tiles[0].value, isFalse);
+      expect((tiles[1].title as Text).data, 'Đọc bài Widget và Element');
+      expect(tiles[1].value, isTrue);
+    },
+  );
+
+  testWidgets(
+    'Đặt Key bên trong Padding không có key: state bị reset khi đảo thứ tự',
+    (tester) async {
+      await tester.pumpWidget(const MaterialApp(home: WrappedKeyScreen()));
+
+      await tester.tap(find.text('Đọc bài Widget và Element'));
+      await tester.pump();
+      expect(
+        tester
+            .widgetList<CheckboxListTile>(find.byType(CheckboxListTile))
+            .first
+            .value,
+        isTrue,
+      );
+
+      await tester.tap(find.text('Đảo thứ tự'));
+      await tester.pump();
+
+      final tiles = tester
+          .widgetList<CheckboxListTile>(find.byType(CheckboxListTile))
+          .toList();
+      expect(tiles[0].value, isFalse);
+      expect(tiles[1].value, isFalse);
+    },
+  );
+}
+```
+
+Chạy phân tích tĩnh và widget test từ thư mục gốc của project thử nghiệm (kết quả dưới đây được ghi nhận trực tiếp trên Flutter 3.50.1 / Dart 3.14.0):
+
+```terminal-session
+title: Kiểm chứng phân tích tĩnh và 5 widget test
+context:
+  kind: local
+  cwd: widget_tree_demo
+steps:
+  - id: analyze
+    command: dart analyze
+    exitCode: 0
+    expected: Không có cảnh báo hay lỗi phân tích tĩnh nào.
+    outputs:
+      - stream: stdout
+        text: |-
+          Analyzing widget_tree_demo...
+          No issues found!
+  - id: test
+    command: flutter test test/widget_tree_test.dart
+    exitCode: 0
+    expected: Cả 5 test đều pass, xác nhận quan hệ Element/BuildContext và vai trò của Key.
+    outputs:
+      - stream: stdout
+        text: |-
+          00:00 +0: loading test/widget_tree_test.dart
+          00:00 +5: All tests passed!
+```
+
+### Ba thí nghiệm nhanh với flutter run và Inspector
+
+Sau khi test tự động pass, bạn nên tự phá thử giao diện trong lúc chạy `flutter run` để cảm nhận trực tiếp trên mắt:
+
+1. **Tắt `Key` ngay trên màn hình chạy:** đổi `home: const TaskChecklistScreen()` thành `home: const TaskChecklistScreen(useKeys: false)`, Hot Restart, tick mục đầu tiên rồi bấm **Đảo thứ tự** để tận mắt thấy dấu tick đứng yên ở dòng 0.
+2. **Thử tách nút Mở menu thành widget con:** xóa `Builder` và tách `OutlinedButton` thành `class OpenMenuButton extends StatelessWidget`. Bấm **Mở menu** để xác nhận nó vẫn mở được `Drawer` mà không cần `Builder`, vì `OpenMenuButton` đã có `StatelessElement` riêng đứng dưới `Scaffold`.
+3. **Bật *Highlight repaints* trong Flutter Inspector:** tick vào một `TaskRow` và quan sát màu viền chỉ đổi quanh khu vực của dòng đó thay vì nháy toàn bộ `SummaryBanner` phía trên.
+
+## Đọc thêm và bước tiếp theo
+
+Tài liệu chính thức từ Flutter để tra cứu chi tiết API và công cụ:
+
+- [Building user interfaces with Flutter — Flutter Docs](https://docs.flutter.dev/ui)
+- [Flutter architectural overview — Flutter Docs](https://docs.flutter.dev/resources/architectural-overview)
+- [`BuildContext` API](https://api.flutter.dev/flutter/widgets/BuildContext-class.html), [`Widget.canUpdate` API](https://api.flutter.dev/flutter/widgets/Widget/canUpdate.html) và [`Key` API](https://api.flutter.dev/flutter/foundation/Key-class.html)
+- [Use the Flutter inspector — Flutter Docs](https://docs.flutter.dev/tools/devtools/inspector)
+
+<Cards>
+  <Card
+    title="Constraints và bố cục"
+    href="/docs/giao-dien/constraints-va-layout/"
+    description="Áp dụng cơ chế constraints với Row, Column, Flex và Stack sau khi đã nắm chắc cây widget."
+  />
+  <Card
+    title="StatefulWidget và vòng đời"
+    href="/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/"
+    description="Đi sâu vào initState, didUpdateWidget, dispose và cách dùng setState an toàn theo vòng đời."
+  />
+  <Card
+    title="Kiến trúc Flutter"
+    href="/docs/nen-tang/kien-truc-flutter/"
+    description="Xem toàn cảnh ba tầng Framework/Engine/Embedder và luồng Build -> Layout -> Paint."
+  />
+  <Card
+    title="Debug với Flutter DevTools"
+    href="/docs/xu-ly-su-co/devtools/"
+    description="Khai thác sâu hơn Inspector, logging và bộ công cụ gỡ lỗi trong DevTools."
+  />
+</Cards>

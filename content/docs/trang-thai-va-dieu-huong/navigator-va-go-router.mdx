@@ -3,8 +3,1062 @@ title: "Navigator, go_router và deep link"
 description: "So sánh điều hướng bằng stack với route khai báo, bao gồm đường dẫn sâu."
 ---
 
-So sánh điều hướng bằng stack với route khai báo, bao gồm đường dẫn sâu.
+Bạn vừa làm xong màn hình danh sách công việc (`TaskListPage`), chạm vào một mục để mở màn hình chỉnh sửa rồi quay lại cập nhật danh sách. Nếu ứng dụng chỉ chạy trên điện thoại với các luồng đi tới và quay lui đơn giản, `Navigator.push()` cùng `Navigator.pop()` giải quyết gọn trong vài dòng code. Nhưng chỉ cần sản phẩm thêm một yêu cầu quen thuộc — bấm đường link `https://app.example/tasks/42` từ email để nhảy thẳng vào công việc số 42, hoặc chạy trên Flutter Web nơi người dùng bấm F5 và nút Back/Forward của trình duyệt — cách đẩy màn hình thủ công bắt đầu hụt hơi.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Bài này dẫn bạn đi trọn hành trình từ `Navigator` (điều hướng mệnh lệnh theo ngăn xếp) sang `go_router` (điều hướng khai báo theo URL) trên cùng bài toán danh sách vào chi tiết `/tasks/:id`. Bạn sẽ biết rõ khi nào gọi `context.go()` hay `context.push()`, vì sao nút Back đôi khi ném lỗi khi vào từ deep link, cách cấu hình URL Web và cách xử lý lỗi route gọn gàng.
+
+<Callout type="info" title="Phạm vi và môi trường kiểm chứng">
+  Bài viết giả định bạn đã nắm `StatefulWidget`, `BuildContext`, `ChangeNotifier` và `Future`/`async-await` từ các bài [StatefulWidget và vòng đời](/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/) và [State chia sẻ](/docs/trang-thai-va-dieu-huong/state-chia-se/). Toàn bộ mã mẫu và 5 widget test trong bài được kiểm chứng cục bộ trên **Flutter 3.50.1**, **Dart 3.14.0** và **`go_router` 18.1.5**. Từ Flutter 3.47 trở đi, template `flutter create` dùng `import 'package:material_ui/material_ui.dart';`; nếu máy bạn dùng bản Flutter cũ hơn, hãy đổi dòng import đầu tiên sang `import 'package:flutter/material.dart';` — toàn bộ phần mã còn lại giữ nguyên.
 </Callout>
+
+## Mục lục
+
+- [Chọn nhanh: Navigator, go_router và vì sao tránh named routes](#chọn-nhanh-navigator-go_router-và-vì-sao-tránh-named-routes)
+  - [So sánh ba cách điều hướng trong Flutter](#so-sánh-ba-cách-điều-hướng-trong-flutter)
+  - [Vì sao không dùng named routes làm mặc định cho deep link](#vì-sao-không-dùng-named-routes-làm-mặc-định-cho-deep-link)
+- [Từ danh sách vào chi tiết bằng Navigator push và pop trả kết quả](#từ-danh-sách-vào-chi-tiết-bằng-navigator-push-và-pop-trả-kết-quả)
+  - [Ví dụ chạy được: sửa công việc và trả dữ liệu về danh sách](#ví-dụ-chạy-được-sửa-công-việc-và-trả-dữ-liệu-về-danh-sách)
+  - [Ba chi tiết dễ sót khi dùng push và pop](#ba-chi-tiết-dễ-sót-khi-dùng-push-và-pop)
+- [Chuyển sang go_router cho đường dẫn /tasks/:id](#chuyển-sang-go_router-cho-đường-dẫn-tasksid)
+  - [Thay đổi ở điểm khởi chạy và lệnh chuyển màn hình](#thay-đổi-ở-điểm-khởi-chạy-và-lệnh-chuyển-màn-hình)
+  - [Cấu hình đầy đủ cho /tasks/:id, query parameter và deep link](#cấu-hình-đầy-đủ-cho-tasksid-query-parameter-và-deep-link)
+  - [Path parameter, query parameter hay extra?](#path-parameter-query-parameter-hay-extra)
+- [Phân biệt context.go, context.push, nút Back và thanh địa chỉ Web](#phân-biệt-contextgo-contextpush-nút-back-và-thanh-địa-chỉ-web)
+  - [Luồng xử lý của go, push và deep link](#luồng-xử-lý-của-go-push-và-deep-link)
+  - [Bảng so sánh nhanh go, push và Navigator.push](#bảng-so-sánh-nhanh-go-push-và-navigatorpush)
+  - [Nút Back, tuyến lồng nhau và bẫy context.pop khi mở deep link](#nút-back-tuyến-lồng-nhau-và-bẫy-contextpop-khi-mở-deep-link)
+  - [Chiến lược URL trên Flutter Web: Hash và Path](#chiến-lược-url-trên-flutter-web-hash-và-path)
+- [Deep link trên Web, Android và iOS hoạt động ở hai tầng](#deep-link-trên-web-android-và-ios-hoạt-động-ở-hai-tầng)
+- [Xử lý lỗi route và chuyển hướng với redirect](#xử-lý-lỗi-route-và-chuyển-hướng-với-redirect)
+  - [Phân biệt GoError và GoException](#phân-biệt-goerror-và-goexception)
+  - [Thứ tự ưu tiên onException, errorPageBuilder, errorBuilder và lỗi thiếu dữ liệu](#thứ-tự-ưu-tiên-onexception-errorpagebuilder-errorbuilder-và-lỗi-thiếu-dữ-liệu)
+  - [Chuyển hướng tập trung bằng redirect](#chuyển-hướng-tập-trung-bằng-redirect)
+- [Những lỗi dễ gặp khi điều hướng](#những-lỗi-dễ-gặp-khi-điều-hướng)
+- [Tự kiểm bằng widget test và lệnh thử deep link](#tự-kiểm-bằng-widget-test-và-lệnh-thử-deep-link)
+- [Tài liệu tham khảo và bước tiếp theo](#tài-liệu-tham-khảo-và-bước-tiếp-theo)
+
+## Chọn nhanh: Navigator, go_router và vì sao tránh named routes
+
+Trước khi cài thêm package, hãy chốt rõ bài toán điều hướng của ứng dụng đang ở mức nào. Nhiều dự án nhỏ vội dựng router phức tạp khi chưa hề có URL hay deep link, trong khi các dự án cần mở thẳng màn hình từ thông báo lại cố vá víu `Navigator.pushNamed` rồi vướng lỗi lịch sử điều hướng trên Web.
+
+### So sánh ba cách điều hướng trong Flutter
+
+Trong Flutter, hai cơ chế nền tảng là **`Navigator`** (điều hướng **mệnh lệnh — imperative**, tức bạn tự ra lệnh đẩy từng màn hình vào chồng và lấy ra) và **`Router`** (điều hướng **khai báo — declarative**, tức bạn mô tả mối quan hệ giữa URL với ngăn xếp màn hình, còn framework tự đối chiếu để dựng lại trang). Gói chính chủ [`go_router`](https://pub.dev/packages/go_router) do đội ngũ Flutter duy trì được xây ngay trên `Router` API để bạn không phải tự viết `RouteInformationParser` hay `RouterDelegate` dài dòng.
+
+| Cách điều hướng | Phù hợp nhất khi | Điểm yếu cần biết | Khuyến nghị mặc định |
+| --- | --- | --- | --- |
+| `Navigator` + `MaterialPageRoute` | Ứng dụng nhỏ không cần deep link; hộp thoại (`showDialog`), bottom sheet, màn hình chọn phụ trợ ngắn hạn | Không đồng bộ đường dẫn Web theo từng màn hình; tự quản lý luồng deep link phức tạp rất vất vả | Dùng cho luồng đơn giản và overlay tạm thời |
+| Named routes (`MaterialApp.routes` / `pushNamed`) | Chỉ giữ lại ở mã nguồn cũ đã viết sẵn | Không tùy biến được stack khi nhận deep link; không hỗ trợ nút Forward trình duyệt | **Tránh chọn làm mặc định** cho dự án mới |
+| `go_router` (`MaterialApp.router`) | Cần đường dẫn kiểu `/tasks/:id`, deep link Android/iOS, chạy Flutter Web, `redirect` kiểm tra đăng nhập | Cần thiết kế cấu trúc URL rõ ràng ngay từ đầu và truyền ID qua path thay vì object trực tiếp | **Mặc định** cho mọi app có deep link hoặc hỗ trợ Web |
+
+Nói gọn một câu: nếu màn hình là hộp thoại tạm thời không cần chia sẻ đường dẫn, dùng `Navigator` (hoặc `showDialog`). Còn ngay khi ứng dụng cần mở màn hình theo địa chỉ `/tasks/:id`, chạy Web hoặc đón deep link từ ngoài, hãy đi thẳng sang `go_router`.
+
+### Vì sao không dùng named routes làm mặc định cho deep link
+
+Bạn sẽ gặp rất nhiều bài viết cũ hướng dẫn khai báo `routes: {'/details': ...}` trên `MaterialApp` rồi gọi `Navigator.pushNamed(context, '/details')`. Tuy nhiên, chính tài liệu chính thức [Navigation and routing](https://docs.flutter.dev/ui/navigation) của Flutter hiện **không khuyến nghị** named routes cho đa số ứng dụng vì ba lý do thực tế:
+
+- **Hành vi deep link bị cố định cứng:** mỗi khi hệ điều hành đẩy một deep link mới lúc ứng dụng đang mở, Flutter luôn **đẩy (push) thêm route mới** lên đỉnh ngăn xếp hiện tại bất kể người dùng đang đứng ở đâu. Bạn không thể dễ dàng thay thế stack cũ thành đúng cấu trúc `[/, /tasks/42]`.
+- **Hỏng nút Forward trên trình duyệt:** ứng dụng dùng named routes không hỗ trợ nút tiến tới (Forward) của trình duyệt trên Flutter Web, nên trải nghiệm Back/Forward bị lệch khỏi thói quen người dùng Web.
+- **Thiếu chuẩn tách tham số URL:** muốn phân tích đường dẫn động như `/tasks/42?tab=comments`, bạn phải tự cắt chuỗi thủ công trong `onGenerateRoute`, rất dễ sót trường hợp biên khi đường dẫn có ký tự mã hóa hoặc thiếu tham số.
+
+Chính vì vậy, đừng dùng named routes làm bước đệm cho deep link. Nếu chưa cần URL, dùng `MaterialPageRoute` cho rõ ràng và an toàn kiểu dữ liệu; khi cần URL, dùng `go_router`.
+
+## Từ danh sách vào chi tiết bằng Navigator push và pop trả kết quả
+
+Hãy tưởng tượng `Navigator` giống một **chồng đĩa** ở quán ăn. Màn hình gốc (`TaskListPage`) nằm ở đáy chồng. Khi gọi `Navigator.of(context).push(...)`, Flutter đặt một chiếc đĩa mới (`TaskEditorPage`) lên trên cùng; khi gọi `Navigator.of(context).pop(result)`, chiếc đĩa trên cùng được nhấc ra và trả kèm một giá trị về tay người đã gọi `push`. Phép ví von này chỉ dừng lại ở các màn hình độc lập một chiều — khi cần thanh địa chỉ trình duyệt hay nhảy thẳng vào tầng giữa từ bên ngoài, mô hình chồng đĩa thuần túy không còn đủ.
+
+### Ví dụ chạy được: sửa công việc và trả dữ liệu về danh sách
+
+Đoạn mã dưới đây cài đặt trọn vẹn luồng danh sách -> mở màn hình sửa -> bấm **Lưu và quay lại** để trả `TaskItem` đã cập nhật về danh sách (hoặc bấm Back để hủy mà không đổi dữ liệu). Bạn có thể dán vào `lib/navigator_example.dart` và gọi `runApp(const NavigatorTaskApp())` để chạy ngay.
+
+```dart
+import 'package:material_ui/material_ui.dart';
+
+@immutable
+class TaskItem {
+  const TaskItem({
+    required this.id,
+    required this.title,
+    this.done = false,
+  });
+
+  final String id;
+  final String title;
+  final bool done;
+
+  TaskItem copyWith({String? title, bool? done}) {
+    return TaskItem(
+      id: id,
+      title: title ?? this.title,
+      done: done ?? this.done,
+    );
+  }
+}
+
+class NavigatorTaskApp extends StatelessWidget {
+  const NavigatorTaskApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const MaterialApp(home: TaskListPage());
+  }
+}
+
+class TaskListPage extends StatefulWidget {
+  const TaskListPage({super.key});
+
+  @override
+  State<TaskListPage> createState() => _TaskListPageState();
+}
+
+class _TaskListPageState extends State<TaskListPage> {
+  List<TaskItem> _tasks = const [
+    TaskItem(id: '1', title: 'Viết đặc tả API'),
+    TaskItem(id: '2', title: 'Cấu hình deep link', done: true),
+  ];
+
+  Future<void> _openEditor(TaskItem task) async {
+    final updated = await Navigator.of(context).push<TaskItem>(
+      MaterialPageRoute<TaskItem>(
+        builder: (context) => TaskEditorPage(task: task),
+      ),
+    );
+
+    // Sau await, widget có thể đã bị gỡ khỏi cây trước khi màn hình con pop.
+    if (!mounted || updated == null) return;
+
+    setState(() {
+      _tasks = [
+        for (final item in _tasks)
+          if (item.id == updated.id) updated else item,
+      ];
+    });
+
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text('Đã lưu: ${updated.title}')),
+      );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Công việc (Navigator)')),
+      body: ListView.builder(
+        itemCount: _tasks.length,
+        itemBuilder: (context, index) {
+          final task = _tasks[index];
+          return ListTile(
+            title: Text(task.title),
+            subtitle: Text(task.done ? 'Hoàn thành' : 'Đang làm'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _openEditor(task),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class TaskEditorPage extends StatefulWidget {
+  const TaskEditorPage({super.key, required this.task});
+
+  final TaskItem task;
+
+  @override
+  State<TaskEditorPage> createState() => _TaskEditorPageState();
+}
+
+class _TaskEditorPageState extends State<TaskEditorPage> {
+  late final TextEditingController _controller;
+  late bool _done;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.task.title);
+    _done = widget.task.done;
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final trimmed = _controller.text.trim();
+    if (trimmed.isEmpty) return;
+
+    Navigator.of(context).pop(
+      widget.task.copyWith(title: trimmed, done: _done),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text('Sửa công việc #${widget.task.id}')),
+      body: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _controller,
+              decoration: const InputDecoration(labelText: 'Tiêu đề'),
+            ),
+            const SizedBox(height: 12),
+            SwitchListTile(
+              title: const Text('Đã hoàn thành'),
+              value: _done,
+              onChanged: (value) => setState(() => _done = value),
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: _save,
+              child: const Text('Lưu và quay lại'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+```
+
+### Ba chi tiết dễ sót khi dùng push và pop
+
+Đoạn code trên ngắn nhưng có ba điểm nhỏ quyết định việc ứng dụng có ổn định hay không:
+
+- **Luôn khai báo kiểu trả về `push<TaskItem>` và chấp nhận kết quả `null`:** `Navigator.push<T>` trả về `Future<T?>`, không bao giờ là `Future<T>`. Lý do rất thực tế: người dùng hoàn toàn có thể vuốt cạnh màn hình, bấm nút Back phần cứng trên Android hoặc bấm mũi tên quay lại trên `AppBar` thay vì bấm nút Lưu. Khi đó `pop()` chạy ngầm không kèm tham số nên `updated` là `null`.
+- **Chặn bằng `mounted` (hoặc `context.mounted`) ngay sau `await`:** trong lúc màn hình con đang mở, màn hình cha vẫn có thể bị gỡ bỏ (chẳng hạn phiên đăng nhập hết hạn làm cả cây đổi sang màn hình đăng nhập). Nếu gọi `setState` hoặc `ScaffoldMessenger.of(context)` khi widget đã bị gỡ, Flutter sẽ báo lỗi vòng đời.
+- **Nếu cần hỏi xác nhận trước khi thoát màn hình sửa, dùng `PopScope`:** `WillPopScope` đã bị đánh dấu deprecated. Bạn bọc `Scaffold` trong `PopScope(canPop: ...)` với callback `onPopInvokedWithResult` để chặn thao tác Back khi dữ liệu chưa lưu.
+
+Mọi thứ ở đây chạy rất mượt trong phạm vi ứng dụng đóng kín. Nhưng thử đặt câu hỏi tiếp theo: làm sao gửi cho đồng nghiệp một liên kết `/tasks/2?tab=notes` để họ mở đúng công việc số 2 ngay trên trình duyệt hoặc ứng dụng di động? `MaterialPageRoute` chỉ nhận một đối tượng `TaskItem` nằm sẵn trong bộ nhớ, nên nó không có địa chỉ để mở từ ngoài. Đó là lúc `go_router` bước vào.
+
+## Chuyển sang go_router cho đường dẫn /tasks/:id
+
+Để dùng `go_router`, bạn thêm gói vào dự án bằng lệnh sau:
+
+```bash
+flutter pub add go_router
+```
+
+Tư duy cốt lõi khi chuyển sang `go_router` là đảo ngược câu hỏi. Thay vì viết "khi bấm nút này, đẩy màn hình kia lên", bạn khai báo **bản đồ đường dẫn**: ứng với `/` thì hiển thị danh sách, ứng với `/tasks/:id` thì hiển thị màn hình chi tiết nằm trên danh sách. Mọi thao tác chuyển trang, gõ URL trên trình duyệt hay nhấn deep link đều đi qua cùng một bộ đối chiếu tuyến duy nhất.
+
+### Thay đổi ở điểm khởi chạy và lệnh chuyển màn hình
+
+Khung so sánh dưới đây tách đúng hai chỗ thay đổi cốt lõi khi bạn nâng cấp từ `MaterialApp` + `Navigator` sang `MaterialApp.router` + `go_router`.
+
+```code-diff
+title: Chuyển từ MaterialApp + Navigator sang MaterialApp.router + go_router
+language: dart
+view: split
+before:
+  label: Navigator (MaterialApp)
+  code: |-
+    // 1. Điểm khởi chạy dùng MaterialApp(home: ...)
+    class NavigatorTaskApp extends StatelessWidget {
+      const NavigatorTaskApp({super.key});
+
+      @override
+      Widget build(BuildContext context) {
+        return const MaterialApp(home: TaskListPage());
+      }
+    }
+
+    // 2. Mở màn hình chi tiết bằng object trong bộ nhớ
+    Navigator.of(context).push<TaskItem>(
+      MaterialPageRoute<TaskItem>(
+        builder: (context) => TaskEditorPage(task: task),
+      ),
+    );
+after:
+  label: go_router (MaterialApp.router)
+  code: |-
+    // 1. Điểm khởi chạy dùng MaterialApp.router với routerConfig
+    class _TaskRouterAppState extends State<TaskRouterApp> {
+      late final GoRouter _router;
+      // Khởi tạo _router một lần trong initState() và gọi _router.dispose() trong dispose()
+
+      @override
+      Widget build(BuildContext context) {
+        return MaterialApp.router(routerConfig: _router);
+      }
+    }
+
+    // 2. Chuyển màn hình bằng đường dẫn mang mã định danh
+    context.go('/tasks/${task.id}?tab=overview');
+```
+
+Điểm khác biệt quan trọng nhất nằm ở dữ liệu bạn truyền đi. Với `Navigator`, bạn đưa thẳng cả đối tượng `task` qua constructor. Với `go_router`, bạn chỉ đưa `task.id` lên URL (`/tasks/1?tab=overview`), rồi màn hình đích tự tra dữ liệu từ `TaskStore` (hoặc repository/API) theo `taskId`. Cách làm này giúp màn hình chi tiết hoạt động y hệt dù người dùng đi từ danh sách, tải lại trang web bằng F5 hay mở thẳng từ deep link.
+
+### Cấu hình đầy đủ cho /tasks/:id, query parameter và deep link
+
+Khung từng bước dưới đây trình bày trọn vẹn tệp `lib/go_router_example.dart` đã chạy và kiểm chứng qua `flutter test`. Hãy bấm qua từng bước để thấy cách sáu phần phối hợp với nhau: cây tuyến lồng nhau, đọc tham số đường dẫn/query, `redirect` + `errorBuilder`, vòng đời `GoRouter`, kết hợp `go` với `push` trả kết quả, và xử lý quay lại an toàn khi mở deep link.
+
+```code-walkthrough
+title: Cấu hình GoRouter cho /tasks/:id, deep link và lỗi route (lib/go_router_example.dart)
+language: dart
+snapshots:
+  - id: router
+    title: lib/go_router_example.dart
+    code: |-
+      import 'package:material_ui/material_ui.dart';
+      import 'package:go_router/go_router.dart';
+
+      @immutable
+      class TaskItem {
+        const TaskItem({
+          required this.id,
+          required this.title,
+          this.done = false,
+        });
+
+        final String id;
+        final String title;
+        final bool done;
+
+        TaskItem copyWith({String? title, bool? done}) {
+          return TaskItem(
+            id: id,
+            title: title ?? this.title,
+            done: done ?? this.done,
+          );
+        }
+      }
+
+      class TaskStore extends ChangeNotifier {
+        TaskStore({List<TaskItem>? initialTasks})
+            : _tasks = List<TaskItem>.of(
+                initialTasks ??
+                    const [
+                      TaskItem(id: '1', title: 'Viết đặc tả API'),
+                      TaskItem(id: '2', title: 'Cấu hình deep link', done: true),
+                    ],
+              );
+
+        final List<TaskItem> _tasks;
+
+        List<TaskItem> get tasks => List<TaskItem>.unmodifiable(_tasks);
+
+        TaskItem? findById(String id) {
+          for (final task in _tasks) {
+            if (task.id == id) return task;
+          }
+          return null;
+        }
+
+        void updateTitle(String id, String newTitle) {
+          final index = _tasks.indexWhere((t) => t.id == id);
+          if (index == -1) return;
+          _tasks[index] = _tasks[index].copyWith(title: newTitle);
+          notifyListeners();
+        }
+      }
+
+      GoRouter createTaskRouter({
+        required TaskStore store,
+        String initialLocation = '/',
+      }) {
+        return GoRouter(
+          initialLocation: initialLocation,
+          redirect: (context, state) {
+            if (state.uri.path == '/home') return '/';
+            return null;
+          },
+          routes: [
+            GoRoute(
+              path: '/',
+              builder: (context, state) => TaskListScreen(store: store),
+              routes: [
+                GoRoute(
+                  path: 'tasks/:id',
+                  builder: (context, state) {
+                    final taskId = state.pathParameters['id']!;
+                    final tab = state.uri.queryParameters['tab'] ?? 'overview';
+                    return TaskDetailScreen(
+                      store: store,
+                      taskId: taskId,
+                      initialTab: tab,
+                    );
+                  },
+                  routes: [
+                    GoRoute(
+                      path: 'rename',
+                      builder: (context, state) {
+                        final taskId = state.pathParameters['id']!;
+                        final current = store.findById(taskId);
+                        return RenameTaskScreen(initialTitle: current?.title ?? '');
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
+          errorBuilder: (context, state) => NotFoundScreen(
+            uri: state.uri.toString(),
+            error: state.error,
+          ),
+        );
+      }
+
+      class TaskRouterApp extends StatefulWidget {
+        const TaskRouterApp({
+          super.key,
+          this.initialLocation = '/',
+          this.store,
+        });
+
+        final String initialLocation;
+        final TaskStore? store;
+
+        @override
+        State<TaskRouterApp> createState() => _TaskRouterAppState();
+      }
+
+      class _TaskRouterAppState extends State<TaskRouterApp> {
+        late final TaskStore _store;
+        late final bool _ownsStore;
+        late final GoRouter _router;
+
+        @override
+        void initState() {
+          super.initState();
+          _ownsStore = widget.store == null;
+          _store = widget.store ?? TaskStore();
+          _router = createTaskRouter(
+            store: _store,
+            initialLocation: widget.initialLocation,
+          );
+        }
+
+        @override
+        void dispose() {
+          _router.dispose();
+          if (_ownsStore) {
+            _store.dispose();
+          }
+          super.dispose();
+        }
+
+        @override
+        Widget build(BuildContext context) {
+          return MaterialApp.router(
+            title: 'Tasks với go_router',
+            routerConfig: _router,
+          );
+        }
+      }
+
+      class TaskListScreen extends StatelessWidget {
+        const TaskListScreen({super.key, required this.store});
+
+        final TaskStore store;
+
+        @override
+        Widget build(BuildContext context) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Danh sách công việc')),
+            body: ListenableBuilder(
+              listenable: store,
+              builder: (context, _) {
+                return ListView.builder(
+                  itemCount: store.tasks.length,
+                  itemBuilder: (context, index) {
+                    final task = store.tasks[index];
+                    return ListTile(
+                      title: Text(task.title),
+                      subtitle: Text('/tasks/${task.id}'),
+                      onTap: () => context.go('/tasks/${task.id}?tab=overview'),
+                    );
+                  },
+                );
+              },
+            ),
+          );
+        }
+      }
+
+      class TaskDetailScreen extends StatelessWidget {
+        const TaskDetailScreen({
+          super.key,
+          required this.store,
+          required this.taskId,
+          required this.initialTab,
+        });
+
+        final TaskStore store;
+        final String taskId;
+        final String initialTab;
+
+        Future<void> _rename(BuildContext context) async {
+          final newTitle = await context.push<String>('/tasks/$taskId/rename');
+          if (!context.mounted || newTitle == null || newTitle.isEmpty) return;
+          store.updateTitle(taskId, newTitle);
+        }
+
+        void _backToList(BuildContext context) {
+          if (context.canPop()) {
+            context.pop();
+          } else {
+            context.go('/');
+          }
+        }
+
+        @override
+        Widget build(BuildContext context) {
+          return ListenableBuilder(
+            listenable: store,
+            builder: (context, _) {
+              final task = store.findById(taskId);
+              if (task == null) {
+                return Scaffold(
+                  appBar: AppBar(title: const Text('Không tìm thấy công việc')),
+                  body: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('Không có công việc với mã #$taskId.'),
+                        const SizedBox(height: 12),
+                        FilledButton(
+                          onPressed: () => context.go('/'),
+                          child: const Text('Về danh sách'),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }
+
+              return Scaffold(
+                appBar: AppBar(title: Text('Công việc #${task.id}')),
+                body: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(task.title, style: Theme.of(context).textTheme.headlineSmall),
+                      const SizedBox(height: 8),
+                      Text('Tab hiện tại: $initialTab'),
+                      const SizedBox(height: 16),
+                      FilledButton(
+                        onPressed: () => _rename(context),
+                        child: const Text('Đổi tiêu đề'),
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton(
+                        onPressed: () => _backToList(context),
+                        child: const Text('Quay lại danh sách'),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          );
+        }
+      }
+
+      class RenameTaskScreen extends StatefulWidget {
+        const RenameTaskScreen({super.key, required this.initialTitle});
+
+        final String initialTitle;
+
+        @override
+        State<RenameTaskScreen> createState() => _RenameTaskScreenState();
+      }
+
+      class _RenameTaskScreenState extends State<RenameTaskScreen> {
+        late final TextEditingController _controller;
+
+        @override
+        void initState() {
+          super.initState();
+          _controller = TextEditingController(text: widget.initialTitle);
+        }
+
+        @override
+        void dispose() {
+          _controller.dispose();
+          super.dispose();
+        }
+
+        @override
+        Widget build(BuildContext context) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Đổi tiêu đề')),
+            body: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  TextField(controller: _controller),
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: () => context.pop(_controller.text.trim()),
+                    child: const Text('Xác nhận'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+      }
+
+      class NotFoundScreen extends StatelessWidget {
+        const NotFoundScreen({super.key, required this.uri, this.error});
+
+        final String uri;
+        final Exception? error;
+
+        @override
+        Widget build(BuildContext context) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Không tìm thấy trang')),
+            body: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Đường dẫn không hợp lệ: $uri'),
+                  if (error != null) Text('$error'),
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    onPressed: () => context.go('/'),
+                    child: const Text('Về trang chủ'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+      }
+steps:
+  - id: nested-routes
+    snapshot: router
+    title: Khai báo cây route lồng nhau
+    description: "Tuyến gốc bắt đầu bằng /, còn các tuyến con (tasks/:id, rename) không có dấu / ở đầu. Nhờ lồng trong /, mọi lần vào /tasks/2 đều tự động dựng sẵn TaskListScreen ở phía dưới trong stack."
+    ranges: [[64, 93]]
+  - id: read-params
+    snapshot: router
+    title: Đọc pathParameters và queryParameters
+    description: "Tham số bắt buộc :id lấy từ state.pathParameters['id']!. Tham số tùy chọn như ?tab=notes đọc từ state.uri.queryParameters['tab'] kèm giá trị mặc định."
+    ranges: [[71, 79]]
+  - id: redirect-error
+    snapshot: router
+    title: Chuyển hướng và bắt URL không tồn tại
+    description: "Callback redirect chuyển đường dẫn cũ /home về / trước khi dựng widget. Nếu URL không khớp bất kỳ tuyến nào (ví dụ /khong-ton-tai), errorBuilder hiển thị NotFoundScreen."
+    ranges: [[60, 63], [94, 97]]
+  - id: router-lifecycle
+    snapshot: router
+    title: Giữ vòng đời GoRouter ổn định
+    description: "Khởi tạo GoRouter một lần trong initState() và gọi _router.dispose() trong dispose(). Đừng tạo GoRouter(...) bên trong build(), nếu không mỗi lần rebuild ứng dụng sẽ tự bật ngược về initialLocation."
+    ranges: [[115, 147]]
+  - id: go-and-push
+    snapshot: router
+    title: Kết hợp context.go và context.push trả kết quả
+    description: "Chuyển từ danh sách vào chi tiết dùng context.go(...) để đồng bộ URL và stack. Khi mở màn hình đổi tiêu đề cần chờ chuỗi trả về, dùng await context.push<String>(...) kết hợp context.pop(...)."
+    ranges: [[168, 168], [190, 194], [292, 295]]
+  - id: safe-back-missing-data
+    snapshot: router
+    title: Quay lại an toàn và xử lý ID không có dữ liệu
+    description: "Kiểm tra context.canPop() trước khi gọi context.pop() để tránh lỗi khi stack chỉ còn 1 trang. Đồng thời tự xử lý khi store.findById(taskId) trả về null (URL /tasks/999 hợp lệ về cú pháp nên errorBuilder sẽ không chạy)."
+    ranges: [[196, 202], [209, 227]]
+```
+
+### Path parameter, query parameter hay extra?
+
+Một câu hỏi hay gặp khi mới dùng `go_router` là: dữ liệu giữa hai màn hình nên đặt ở đâu? Câu trả lời phụ thuộc vào việc dữ liệu đó có cần sống sót qua một cú F5 trên trình duyệt hay một đường link chia sẻ qua tin nhắn hay không.
+
+- **Path parameter (`/tasks/:id`):** dùng cho định danh bắt buộc của tài nguyên. Thiếu nó thì tuyến đường không có nghĩa, và nó luôn nằm gọn trong URL nên mở được bằng deep link.
+- **Query parameter (`/tasks/42?tab=notes&sort=desc`):** dùng cho bộ lọc, tab đang chọn, từ khóa tìm kiếm hoặc trạng thái tùy chọn có thể có giá trị mặc định. Khi tạo URL động có ký tự đặc biệt hoặc tiếng Việt, nên dùng `Uri(path: '/tasks/$id', queryParameters: {'tab': tab}).toString()` của Dart để tự mã hóa đúng chuẩn.
+- **`extra` (`context.go('/tasks/42', extra: previewTask)`):** chỉ nên dùng cho dữ liệu phụ trợ không bắt buộc (ví dụ bản tóm tắt để vẽ tạm trong lúc chờ tải API). Đừng bao giờ dựa hoàn toàn vào `state.extra! as TaskItem`, vì khi người dùng mở deep link từ bên ngoài hoặc tải lại trang web mà không cấu hình `extraCodec`, `extra` sẽ là `null`.
+
+Nói ngắn gọn: mọi thông tin cần để dựng lại đúng màn hình sau khi F5 phải đi qua **URL** (`pathParameters` và `queryParameters`), rồi màn hình đích tự đọc dữ liệu đầy đủ từ store hoặc repository.
+
+## Phân biệt context.go, context.push, nút Back và thanh địa chỉ Web
+
+Rất nhiều lỗi khó hiểu khi dùng `go_router` bắt nguồn từ việc coi `context.go()` và `context.push()` giống nhau. Thực tế chúng phục vụ hai mục đích khác hẳn nhau và tác động khác nhau lên cả ngăn xếp lẫn thanh địa chỉ trình duyệt.
+
+### Luồng xử lý của go, push và deep link
+
+Sơ đồ dưới đây mô phỏng ba kịch bản trên cùng một cấu trúc `GoRouter`: đi vào chi tiết bằng `context.go()`, mở màn hình đổi tên bằng `context.push()`, và mở thẳng `/tasks/42` từ deep link. Hãy chuyển từng kịch bản để để ý khối **Thanh địa chỉ & History (Flutter Web)** được kích hoạt ở kịch bản nào và bị bỏ qua ở kịch bản nào.
+
+```d2 mode=flow layout=dagre title="Khác biệt luồng xử lý giữa context.go(), context.push() và deep link"
+# @flow
+# scenarios:
+#   - id: go-detail
+#     label: context.go('/tasks/42')
+#     steps:
+#       - edge: "(trigger -> router)[0]"
+#         description: Người dùng chạm vào công việc số 42, gọi context.go('/tasks/42').
+#       - edge: "(router -> stack)[0]"
+#         description: GoRouter đối chiếu cây GoRoute lồng nhau và thay stack hiện tại bằng [/, /tasks/42].
+#       - edge: "(router -> urlbar)[0]"
+#         description: Trên Flutter Web, thanh địa chỉ chuyển thành /tasks/42 và thêm một mục vào lịch sử trình duyệt.
+#   - id: push-rename
+#     label: context.push('/tasks/42/rename')
+#     steps:
+#       - edge: "(trigger -> router)[1]"
+#         description: Từ màn hình chi tiết, người dùng bấm Đổi tiêu đề và gọi await context.push<String>('/tasks/42/rename').
+#       - edge: "(router -> stack)[1]"
+#         description: GoRouter giữ nguyên stack hiện có và đẩy thêm RenameTaskScreen lên đỉnh. Thanh địa chỉ Web mặc định không đổi.
+#       - edge: "(stack -> trigger)[0]"
+#         description: Khi bấm Xác nhận, màn hình con gọi context.pop(newTitle) để trả kết quả về lời gọi await.
+#   - id: deep-link
+#     label: Deep link /tasks/42
+#     steps:
+#       - edge: "(trigger -> router)[2]"
+#         description: Hệ điều hành hoặc trình duyệt mở thẳng đường dẫn /tasks/42 từ bên ngoài ứng dụng.
+#       - edge: "(router -> stack)[0]"
+#         description: Vì tasks/:id là tuyến con của /, GoRouter dựng sẵn cả stack [/, /tasks/42] nên nút Back vẫn quay về danh sách.
+#       - edge: "(router -> urlbar)[0]"
+#         description: Trên Web, đường dẫn /tasks/42 giữ đồng bộ với nút Back và Forward của trình duyệt.
+# @endflow
+direction: down
+
+trigger: "Nguồn kích hoạt\n(Nút bấm hoặc OS / Trình duyệt)"
+router: "GoRouter\n(Đối chiếu cây GoRoute)"
+stack: "Navigator stack\n(Danh sách Page hiển thị)"
+urlbar: "Thanh địa chỉ & History\n(Flutter Web)"
+
+trigger -> router: "context.go('/tasks/42')"
+trigger -> router: "context.push('/tasks/42/rename')"
+trigger -> router: "Deep link /tasks/42"
+router -> stack: "Dựng lại stack [/, /tasks/42]"
+router -> stack: "Đẩy thêm trang lên đỉnh stack"
+router -> urlbar: "Cập nhật URL & History API"
+stack -> trigger: "context.pop(result) trả Future<T?>"
+```
+
+Nhìn vào kịch bản thứ hai (`context.push`), bạn sẽ thấy khối **Thanh địa chỉ & History** mờ đi vì không nằm trong luồng. Đó không phải lỗi — đây là hành vi mặc định có chủ ý của `go_router` (`GoRouter.optionURLReflectsImperativeAPIs` mặc định là `false`). Một màn hình được `push()` tùy ý lên đỉnh một stack bất kỳ chưa chắc đã có thể mở độc lập bằng deep link, nên `go_router` tránh ghi đè một URL gây hiểu nhầm lên thanh địa chỉ trình duyệt. Tài liệu API chính thức của [`optionURLReflectsImperativeAPIs`](https://pub.dev/documentation/go_router/latest/go_router/GoRouter/optionURLReflectsImperativeAPIs.html) cũng khuyến cáo mạnh không nên bật cờ này lên `true` (cờ chỉ tồn tại để tương thích ngược).
+
+### Bảng so sánh nhanh go, push và Navigator.push
+
+| Tiêu chí | `context.go('/tasks/42')` | `context.push<T>('/tasks/42/rename')` | `Navigator.of(context).push<T>(...)` |
+| --- | --- | --- | --- |
+| Tác động lên stack | Thay toàn bộ stack hiện tại bằng chuỗi route khớp cây khai báo | Đẩy thêm một trang mới lên đỉnh stack hiện có | Đẩy một **pageless route** lên đỉnh `Navigator` hiện tại |
+| Có chờ kết quả qua `await`? | Không (`void`) | Có (`Future<T?>`, nhận từ `context.pop(value)`) | Có (`Future<T?>`, nhận từ `Navigator.pop(context, value)`) |
+| Cập nhật URL trên Flutter Web | **Có**, và ghi vào browser history | **Không** (mặc định `optionURLReflectsImperativeAPIs == false`) | Không |
+| Deep link trực tiếp tới trang này | Có, luôn dựng đúng một stack nhất quán | Chỉ khi URL đó có khai báo `GoRoute` hợp lệ | Không |
+| Nên dùng khi nào | Chuyển màn hình chính, tab, danh sách -> chi tiết có URL | Mở màn hình nhập/chọn ngắn hạn cần trả kết quả về màn hình gọi | Dialog (`showDialog`), bottom sheet hoặc app nhỏ không dùng `go_router` |
+
+Trong một ứng dụng dùng `go_router`, bạn hoàn toàn có thể phối hợp cả ba: dùng `context.go()` cho điều hướng chính giữa các màn hình có URL, dùng `context.push<T>()` khi cần nhận dữ liệu trả về từ một bước phụ như đổi tiêu đề, và dùng `showDialog` / `showModalBottomSheet` (vốn dùng `Navigator` bên dưới) cho hộp thoại tạm thời.
+
+Chỉ cần nhớ một quy tắc tương tác giữa `Router` và `Navigator`: mọi màn hình do `go_router` dựng đều là **page-backed route** (tạo từ danh sách `Page`), còn hộp thoại từ `showDialog` hay route từ `Navigator.push` là **pageless route** (không gắn với `Page`). Nếu một lệnh `context.go(...)` hoặc deep link mới gỡ bỏ page-backed route bên dưới, toàn bộ pageless route nằm phía trên nó cũng tự động bị đóng theo.
+
+### Nút Back, tuyến lồng nhau và bẫy context.pop khi mở deep link
+
+Vậy khi người dùng bấm nút Back thì chuyện gì xảy ra? Có hai nút Back cần phân biệt: nút quay lại bên trong ứng dụng (`AppBar` / nút tùy biến gọi `context.pop()`) và nút Back/Forward của trình duyệt Web.
+
+Với nút Back trong ứng dụng, cấu trúc khai báo `routes` quyết định tất cả:
+
+- **Khi `tasks/:id` là tuyến con của `/` (cách làm khuyến nghị như ví dụ trên):** dù người dùng vào từ danh sách hay mở thẳng deep link `/tasks/2`, `GoRouter` vẫn dựng đủ hai tầng `[/, /tasks/2]`. `AppBar` tự hiển thị mũi tên Back, `context.canPop()` trả về `true`, và bấm quay lại sẽ đưa người dùng về danh sách `/`.
+- **Khi `/tasks/:id` khai báo ở cấp cao nhất (top-level), ngang hàng với `/`:** nếu người dùng mở thẳng deep link `/tasks/2`, stack lúc này chỉ có đúng **một** màn hình là `TaskDetailScreen`. Lúc đó `context.canPop()` là `false`. Nếu bạn tự vẽ một nút Back gọi thẳng `context.pop()` mà không kiểm tra, `go_router` sẽ ném `GoError: There is nothing to pop` (đã kiểm chứng trực tiếp trên `go_router` 18.1.5).
+
+Vì thế, ở mọi nút quay lại tự viết trong UI, hãy giữ thói quen kiểm tra an toàn:
+
+```dart
+void _backToList(BuildContext context) {
+  if (context.canPop()) {
+    context.pop();
+  } else {
+    context.go('/');
+  }
+}
+```
+
+Còn trên Flutter Web, nút Back của trình duyệt đi theo **thứ tự thời gian đảo ngược** (reverse chronological navigation) của browser History API — tức là quay lại đúng URL bạn vừa thăm trước đó, ngay cả khi bạn vừa `pop` màn hình trong app. Nếu có một bước chuyển hướng tạm mà bạn không muốn lưu lại trong lịch sử trình duyệt (để người dùng bấm Back không bị kẹt vòng lặp), bạn có thể bọc lệnh chuyển trang trong `Router.neglect(context, () => context.go('/'))`.
+
+### Chiến lược URL trên Flutter Web: Hash và Path
+
+Khi chạy ứng dụng Flutter trên Web, mặc định thanh địa chỉ sẽ có dấu `#` ở giữa:
+
+- **Hash strategy (mặc định):** `https://app.example/#/tasks/42` — mọi thứ sau `#` do trình duyệt xử lý ở phía client, nên tải lại trang (F5) hoạt động ngay trên hầu hết máy chủ tĩnh mà không cần cấu hình thêm.
+- **Path strategy:** `https://app.example/tasks/42` — đường dẫn sạch, thân thiện với chia sẻ link và SEO cơ bản hơn, dùng browser History API.
+
+Để chuyển sang **Path strategy**, bạn không dùng `flutter pub add` cho `flutter_web_plugins`, mà khai báo trực tiếp nó là một SDK dependency trong `pubspec.yaml`:
+
+```yaml
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_web_plugins:
+    sdk: flutter
+  go_router: ^18.1.5
+```
+
+Sau đó gọi `usePathUrlStrategy()` một lần ngay trước `runApp(...)` trong `lib/main.dart`:
+
+```dart
+import 'package:flutter_web_plugins/url_strategy.dart';
+import 'package:material_ui/material_ui.dart';
+import 'go_router_example.dart';
+
+void main() {
+  usePathUrlStrategy();
+  runApp(const TaskRouterApp());
+}
+```
+
+<Callout type="warn" title="Bắt buộc cấu hình rewrite trên web server khi dùng Path URL">
+  Máy chủ dev khi chạy `flutter run -d chrome` đã tự động chuyển mọi đường dẫn về `index.html`, nên bạn sẽ thấy F5 ở `/tasks/42` chạy bình thường ở local. Nhưng khi deploy lên hosting thật (Nginx, Cloudflare Pages, Firebase Hosting…), nếu server không có luật rewrite mọi đường dẫn chưa khớp tệp tĩnh về `index.html`, người dùng bấm F5 hoặc mở thẳng `https://app.example/tasks/42` sẽ nhận HTTP 404 từ server trước khi ứng dụng Flutter kịp khởi chạy. Nếu không kiểm soát được cấu hình server, hãy giữ mặc định Hash strategy.
+</Callout>
+
+## Deep link trên Web, Android và iOS hoạt động ở hai tầng
+
+Một nhầm lẫn rất tốn thời gian khi làm deep link là sửa tới lui trong `GoRouter` nhưng bấm link trên điện thoại vẫn mở Chrome hoặc Safari. Lý do là deep link luôn gồm **hai tầng tách biệt**:
+
+1. **Tầng hệ điều hành (OS routing):** quyết định khi người dùng nhấn `https://app.example/tasks/42` thì hệ điều hành giao URL đó cho ứng dụng của bạn hay mở trình duyệt.
+   - **Flutter Web:** không cần cấu hình native; trình duyệt đưa thẳng đường dẫn vào `GoRouter` (chỉ lưu ý rewrite `index.html` nếu dùng Path URL).
+   - **Android (App Links):** cần khai báo `<intent-filter android:autoVerify="true">` trong `android/app/src/main/AndroidManifest.xml` (kèm cờ `flutter_deeplinking_enabled` bật trình xử lý mặc định của Flutter) và đặt tệp xác minh `/.well-known/assetlinks.json` trên domain.
+   - **iOS (Universal Links):** cần bật Associated Domains (`applinks:app.example`) trong Runner entitlements và đặt tệp `/.well-known/apple-app-site-association` trên domain.
+2. **Tầng ứng dụng (`go_router`):** khi hệ điều hành đã chuyển URI `/tasks/42?tab=notes` vào Flutter, `GoRouter` phân tích đường dẫn và cấu hình lại bộ `Page` của `Navigator`.
+
+Hành vi ở tầng ứng dụng còn phụ thuộc vào việc ứng dụng đang đóng hay đang chạy, và đây là nơi `Router` / `go_router` thể hiện rõ ưu thế so với named routes:
+
+- **Ứng dụng chưa mở (cold start):** trên Android, app nhận `initialRoute` là `/tasks/42` rồi parse thẳng vào `GoRouter`; trên iOS, app nhận `/` trước rồi nhận ngay đường dẫn đích sau đó một nhịp ngắn để cập nhật ngăn xếp.
+- **Ứng dụng đang chạy (warm start):** cả Android và iOS đều đưa đường dẫn mới vào `GoRouter`, và router **cấu hình lại toàn bộ danh sách `Page`** sao cho khớp đúng cây `GoRoute` (thay vì đẩy chồng thêm màn hình lên trên bất kỳ trang nào người dùng đang đứng).
+
+Phần chi tiết từng tệp manifest, entitlements và tệp `.well-known` phụ thuộc vào domain và quy trình build từng nền tảng; bạn có thể đối chiếu trực tiếp hai hướng dẫn chính thức [Set up app links for Android](https://docs.flutter.dev/cookbook/navigation/set-up-app-links) và [Set up universal links for iOS](https://docs.flutter.dev/cookbook/navigation/set-up-universal-links) khi triển khai thực tế.
+
+## Xử lý lỗi route và chuyển hướng với redirect
+
+Khi ứng dụng nhận URL từ người dùng hoặc deep link bên ngoài, đường dẫn có thể gõ sai, đã cũ hoặc trỏ vào tài nguyên đã bị xóa. Nếu không chủ động xử lý, người dùng sẽ nhìn thấy màn hình lỗi đỏ/xám mặc định của `go_router` hoặc tệ hơn là ứng dụng crash.
+
+### Phân biệt GoError và GoException
+
+Theo tài liệu [Error handling](https://pub.dev/documentation/go_router/latest/topics/Error%20handling-topic.html) của `go_router`, lỗi điều hướng chia làm hai nhóm hoàn toàn khác nhau:
+
+- **`GoError` và `AssertionError`:** là **lỗi lập trình** do cấu hình hoặc gọi API sai — ví dụ đường dẫn gốc không bắt đầu bằng `/`, một `GoRoute` không có `builder`/`pageBuilder`/`redirect`, hoặc gọi `context.pop()` khi stack không còn gì để pop. Bạn không bắt lỗi này để che giấu; hãy sửa tận gốc trong code.
+- **`GoException`:** là **lỗi dữ liệu đầu vào lúc chạy** khi URL gửi vào không khớp với bất kỳ tuyến nào trong `GoRouter.routes` (ví dụ `/khong-ton-tai`). Đây mới là nhóm cần xử lý lịch sự cho người dùng.
+
+### Thứ tự ưu tiên onException, errorPageBuilder, errorBuilder và lỗi thiếu dữ liệu
+
+`go_router` cung cấp ba điểm móc để xử lý `GoException` theo thứ tự ưu tiên từ cao xuống thấp:
+
+1. **`onException(context, state, router)`:** ưu tiên cao nhất; **nếu khai báo `onException`, nó sẽ ghi đè cả `errorPageBuilder` và `errorBuilder`**. Hợp khi bạn muốn ghi log URL lỗi rồi chủ động `router.go('/')` hoặc mở một trang lỗi cụ thể.
+2. **`errorPageBuilder(context, state)`:** dùng khi bạn cần tự chọn hiệu ứng chuyển trang (`CustomTransitionPage`, `NoTransitionPage`…) cho màn hình lỗi.
+3. **`errorBuilder(context, state)`:** lựa chọn gọn nhất cho đa số dự án — trả về một `Widget` thân thiện (`NotFoundScreen`) kèm nút quay về trang chủ bằng `context.go('/')` (tuyệt đối không dùng `context.pop()` ở màn hình lỗi).
+
+Có một bẫy rất hay gặp: nếu người dùng mở `/tasks/999` — đường dẫn **khớp đúng mẫu** `tasks/:id`, chỉ là không có công việc nào mang mã `999` trong kho dữ liệu — thì `GoRouter` xem đây là khớp tuyến hợp lệ và **`errorBuilder` sẽ không chạy**. Bạn phải tự kiểm tra `task == null` ngay trong `TaskDetailScreen` (như ở bước cuối của `code-walkthrough` phía trên) để hiển thị thông báo rõ ràng kèm nút quay về danh sách.
+
+### Chuyển hướng tập trung bằng redirect
+
+Khi muốn đổi đường dẫn cũ sang đường dẫn mới (như `/home` -> `/`) hoặc chặn người dùng chưa đăng nhập vào màn hình riêng tư, bạn đặt logic trong `redirect` ở cấp `GoRouter` (hoặc riêng từng `GoRoute`):
+
+```dart
+GoRouter(
+  refreshListenable: authNotifier,
+  redirect: (context, state) {
+    final loggedIn = authNotifier.isLoggedIn;
+    final goingToLogin = state.matchedLocation == '/login';
+
+    if (!loggedIn && !goingToLogin) {
+      final from = Uri.encodeComponent(state.uri.toString());
+      return '/login?from=$from';
+    }
+    if (loggedIn && goingToLogin) {
+      return state.uri.queryParameters['from'] ?? '/';
+    }
+    return null;
+  },
+  routes: [/* ... */],
+)
+```
+
+Chú ý hai điểm ở đoạn kiểm tra đăng nhập trên: luôn truyền `refreshListenable` để `GoRouter` tự chạy lại `redirect` ngay khi trạng thái đăng nhập đổi, và luôn có điều kiện thoát trả về `null` (như `!goingToLogin`) để tránh vòng lặp chuyển hướng vô hạn (khi đó `go_router` sẽ dừng và báo lỗi quá giới hạn `redirectLimit`).
+
+## Những lỗi dễ gặp khi điều hướng
+
+Trước khi đưa tính năng vào sản phẩm, hãy đối chiếu nhanh sáu lỗi phổ biến nhất sau:
+
+| Biểu hiện lỗi | Nguyên nhân gốc | Cách sửa dứt điểm |
+| --- | --- | --- |
+| Đang ở `/tasks/42`, chỉ cần đổi theme hoặc cha rebuild là bị đá về `/` | Khởi tạo `GoRouter(...)` trực tiếp bên trong hàm `build()` | Tạo `GoRouter` một lần trong `initState()` (hoặc tầng provider sống lâu hơn widget) và nhớ `dispose()` |
+| Chạy mobile ổn nhưng F5 trên Web hoặc mở deep link bị crash `Null check operator` | Truyền object chính qua `extra` rồi ép kiểu `state.extra! as TaskItem` | Đưa ID lên URL (`/tasks/:id`) và tra từ store/repository; chỉ coi `extra` là tùy chọn |
+| Bấm nút Back tự tạo khi mở thẳng deep link bị ném `GoError: There is nothing to pop` | Tuyến `/tasks/:id` đặt top-level nên stack chỉ có 1 trang khi vào từ deep link | Lồng `tasks/:id` làm con của `/`, đồng thời bọc nút Back bằng `context.canPop() ? context.pop() : context.go('/')` |
+| Cảnh báo `Don't use 'BuildContext's across async gaps` hoặc lỗi sau `await push` | Gọi `setState` / `ScaffoldMessenger.of(context)` sau `await` mà không kiểm tra widget còn trên cây | Thêm `if (!mounted) return;` (trong `State`) hoặc `if (!context.mounted) return;` ngay sau `await` |
+| Click trong app Web bình thường nhưng F5 ở `/tasks/42` ra trang 404 của server | Đã bật `usePathUrlStrategy()` nhưng server chưa rewrite đường dẫn về `index.html` | Thêm quy tắc SPA fallback trên web server, hoặc quay về mặc định Hash URL |
+| Dùng `WillPopScope` để chặn thoát màn hình nhưng không hoạt động với `go_router` | `WillPopScope` đã deprecated và không tương thích với `Router` API | Chuyển sang `PopScope` (hoặc xác nhận ngay trong sự kiện trước khi gọi `context.go`/`context.pop`) |
+
+## Tự kiểm bằng widget test và lệnh thử deep link
+
+Đừng đợi tới lúc build APK hay deploy Web mới kiểm tra đường dẫn. Với `go_router`, bạn có thể kiểm chứng gần như toàn bộ logic stack, `redirect`, deep link (`initialLocation`) và `errorBuilder` trong vòng một giây bằng `flutter test`.
+
+Tệp test `test/navigation_test.dart` dưới đây kiểm tra cả hai phần mã trong bài (`lib/navigator_example.dart` và `lib/go_router_example.dart`) qua 5 kịch bản cốt lõi:
+
+```dart
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:nav_demo/go_router_example.dart';
+import 'package:nav_demo/navigator_example.dart';
+
+void main() {
+  group('Navigator push/pop trả kết quả', () {
+    testWidgets('cập nhật công việc khi Lưu và giữ nguyên khi Back', (tester) async {
+      await tester.pumpWidget(const NavigatorTaskApp());
+
+      // Mở công việc đầu tiên rồi sửa tiêu đề và bấm Lưu.
+      await tester.tap(find.text('Viết đặc tả API'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Viết đặc tả REST API');
+      await tester.tap(find.text('Lưu và quay lại'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Viết đặc tả REST API'), findsOneWidget);
+      expect(find.text('Đã lưu: Viết đặc tả REST API'), findsOneWidget);
+
+      // Mở lại, sửa nội dung nhưng bấm Back trên AppBar -> kết quả là null.
+      await tester.tap(find.text('Viết đặc tả REST API'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Nội dung bỏ dở');
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Viết đặc tả REST API'), findsOneWidget);
+      expect(find.text('Nội dung bỏ dở'), findsNothing);
+    });
+  });
+
+  group('go_router với /tasks/:id, deep link và lỗi route', () {
+    testWidgets('go() mở chi tiết kèm query và push() trả kết quả đổi tên', (tester) async {
+      await tester.pumpWidget(const TaskRouterApp());
+
+      await tester.tap(find.text('Viết đặc tả API'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Công việc #1'), findsOneWidget);
+      expect(find.text('Tab hiện tại: overview'), findsOneWidget);
+
+      await tester.tap(find.text('Đổi tiêu đề'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Hoàn thiện đặc tả API');
+      await tester.tap(find.text('Xác nhận'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Hoàn thiện đặc tả API'), findsOneWidget);
+    });
+
+    testWidgets('deep link /tasks/2?tab=notes dựng sẵn stack cha để quay về danh sách', (tester) async {
+      await tester.pumpWidget(
+        const TaskRouterApp(initialLocation: '/tasks/2?tab=notes'),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Công việc #2'), findsOneWidget);
+      expect(find.text('Tab hiện tại: notes'), findsOneWidget);
+
+      await tester.tap(find.text('Quay lại danh sách'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Danh sách công việc'), findsOneWidget);
+    });
+
+    testWidgets('redirect /home về / và hiển thị NotFoundScreen cho URL lạ', (tester) async {
+      await tester.pumpWidget(const TaskRouterApp(initialLocation: '/home'));
+      await tester.pumpAndSettle();
+      expect(find.text('Danh sách công việc'), findsOneWidget);
+
+      await tester.pumpWidget(
+        const TaskRouterApp(key: ValueKey('not-found'), initialLocation: '/khong-ton-tai'),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Không tìm thấy trang'), findsOneWidget);
+      expect(find.text('Đường dẫn không hợp lệ: /khong-ton-tai'), findsOneWidget);
+
+      await tester.tap(find.text('Về trang chủ'));
+      await tester.pumpAndSettle();
+      expect(find.text('Danh sách công việc'), findsOneWidget);
+    });
+
+    testWidgets('ID hợp lệ về URL nhưng không có dữ liệu vẫn hiển thị màn hình thân thiện', (tester) async {
+      await tester.pumpWidget(
+        const TaskRouterApp(initialLocation: '/tasks/999'),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Không tìm thấy công việc'), findsOneWidget);
+      expect(find.text('Không có công việc với mã #999.'), findsOneWidget);
+    });
+  });
+}
+```
+
+Phiên lệnh dưới đây gom đủ bốn bước tự kiểm. Bước đầu tiên (`flutter test`) là kết quả chạy thực tế trên Flutter 3.50.1 và `go_router` 18.1.5; ba bước sau là lệnh mẫu để bạn tự chạy khi có Chrome, Android Emulator hoặc iOS Simulator đã cấu hình deep link cho domain của dự án (thay `example.invalid` và `com.example.nav_demo` bằng domain và package ID thật của bạn).
+
+```terminal-session
+title: Kiểm chứng widget test và gửi thử deep link trên Web, Android, iOS
+context:
+  kind: local
+  cwd: nav_demo
+steps:
+  - id: run-widget-tests
+    command: flutter test test/navigation_test.dart
+    exitCode: 0
+    outputs:
+      - stream: stdout
+        text: |-
+          00:00 +0: Navigator push/pop trả kết quả cập nhật công việc khi Lưu và giữ nguyên khi Back
+          00:01 +1: go_router với /tasks/:id, deep link và lỗi route go() mở chi tiết kèm query và push() trả kết quả đổi tên
+          00:01 +2: go_router với /tasks/:id, deep link và lỗi route deep link /tasks/2?tab=notes dựng sẵn stack cha để quay về danh sách
+          00:01 +3: go_router với /tasks/:id, deep link và lỗi route redirect /home về / và hiển thị NotFoundScreen cho URL lạ
+          00:01 +4: go_router với /tasks/:id, deep link và lỗi route ID hợp lệ về URL nhưng không có dữ liệu vẫn hiển thị màn hình thân thiện
+          00:01 +5: All tests passed!
+    expected: Cả 5 widget test đi qua không lỗi; kết quả trên là đầu ra quan sát thực tế trên Flutter 3.50.1 và go_router 18.1.5.
+  - id: verify-web
+    command: flutter run -d chrome
+    expected: Mở trình duyệt, vào /tasks/1, bấm F5 và thử nút Back/Forward của trình duyệt. Sau đó thử gõ thẳng /tasks/2?tab=notes và /khong-ton-tai trên thanh địa chỉ.
+  - id: test-android-deeplink
+    command: adb shell am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d "https://example.invalid/tasks/2?tab=notes" com.example.nav_demo
+    expected: Lệnh minh họa cho Android Emulator sau khi đã cấu hình intent-filter trong AndroidManifest.xml; ứng dụng mở thẳng công việc #2 ở tab notes và bấm Back quay về danh sách.
+  - id: test-ios-deeplink
+    command: xcrun simctl openurl booted "https://example.invalid/tasks/2?tab=notes"
+    expected: Lệnh minh họa trên macOS với iOS Simulator đã bật Associated Domains hoặc URL Types; ứng dụng nhảy thẳng vào công việc #2 và dựng sẵn màn hình danh sách bên dưới.
+```
+
+Trước khi đóng tính năng điều hướng, bạn có thể rà nhanh danh sách năm điểm sau:
+
+- [ ] Luồng chỉ cần dialog/bottom sheet hoặc màn hình chọn nội bộ không cần URL thì giữ ở `Navigator`; luồng có đường dẫn `/tasks/:id` hoặc deep link dùng `go_router` thay vì named routes.
+- [ ] `GoRouter` chỉ được tạo một lần (trong `initState` hoặc state container) và có gọi `dispose()` khi hủy, không tạo trong `build()`.
+- [ ] Mọi thông tin cần thiết để dựng lại màn hình sau khi F5 đều nằm trong `pathParameters` hoặc `queryParameters`, không phụ thuộc bắt buộc vào `extra`.
+- [ ] Đã kiểm tra cả trường hợp URL sai cấu trúc (`errorBuilder` / `onException`) lẫn trường hợp URL đúng mẫu nhưng không có bản ghi (`/tasks/999`).
+- [ ] Nút Back tùy biến kiểm tra `context.canPop()` hoặc đặt tuyến chi tiết làm con của `/`; nếu bật `usePathUrlStrategy()` trên Web thì đã cấu hình rewrite về `index.html`.
+
+## Tài liệu tham khảo và bước tiếp theo
+
+Các nguồn chính thức để bạn tra cứu thêm chi tiết API và cấu hình native:
+
+- [Navigation and routing](https://docs.flutter.dev/ui/navigation) — tổng quan kiến trúc `Navigator`, `Router`, lý do không khuyến nghị named routes và tương tác page-backed/pageless route trên `docs.flutter.dev`.
+- [Return data from a screen](https://docs.flutter.dev/cookbook/navigation/returning-data) — công thức `Navigator.push`/`pop` trả kết quả kèm kiểm tra `context.mounted`.
+- [Deep linking](https://docs.flutter.dev/ui/navigation/deep-linking) và [Configuring the URL strategy on the web](https://docs.flutter.dev/ui/navigation/url-strategies) — hành vi cold/warm start trên Android, iOS và cách cấu hình `usePathUrlStrategy()`.
+- [go_router trên pub.dev](https://pub.dev/packages/go_router), chủ đề [Navigation](https://pub.dev/documentation/go_router/latest/topics/Navigation-topic.html) và [Error handling](https://pub.dev/documentation/go_router/latest/topics/Error%20handling-topic.html) — tài liệu API hiện hành cho `context.go`, `context.push`, `onException`, `errorBuilder` và `optionURLReflectsImperativeAPIs`.
+
+<Cards>
+  <Card
+    title="State chia sẻ"
+    href="/docs/trang-thai-va-dieu-huong/state-chia-se/"
+    description="Cách tổ chức ChangeNotifier và truyền store xuống màn hình danh sách lẫn chi tiết."
+  />
+  <Card
+    title="Chọn cách quản lý state"
+    href="/docs/trang-thai-va-dieu-huong/chon-state-management/"
+    description="Kết nối vòng đời state toàn ứng dụng với router khi quy mô tính năng lớn dần."
+  />
+  <Card
+    title="Repository và ViewModel"
+    href="/docs/du-lieu-va-kien-truc/repository-va-view-model/"
+    description="Tách tầng lấy dữ liệu theo taskId khỏi widget màn hình chi tiết."
+  />
+  <Card
+    title="Web và Desktop"
+    href="/docs/da-nen-tang/web-va-desktop/"
+    description="Các lưu ý riêng về trình duyệt, URL, bàn phím và cửa sổ khi đưa app Flutter lên Web/Desktop."
+  />
+</Cards>

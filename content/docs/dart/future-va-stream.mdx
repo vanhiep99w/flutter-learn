@@ -3,8 +3,812 @@ title: "Future, async/await và Stream"
 description: "Xử lý kết quả bất đồng bộ, lỗi và vòng đời của subscription."
 ---
 
-Xử lý kết quả bất đồng bộ, lỗi và vòng đời của subscription.
+Hình dung bạn đang xây màn hình theo dõi đơn giao đồ ăn trong Flutter. Ngay khi mở màn hình, ứng dụng cần gọi API lấy thông tin tóm tắt của đơn hàng một lần duy nhất, đồng thời nhận liên tục các cập nhật trạng thái từ tài xế cho tới khi giao xong. Nếu bạn gộp cả hai bài toán vào một cách xử lý — hoặc tin rằng gắn từ khóa `async` sẽ tự đẩy việc nặng sang luồng nền và gọi `cancel()` sẽ tự tắt mọi tác vụ bên dưới — ứng dụng rất dễ gặp ba sự cố khó chịu: rò rỉ bộ đếm nền sau khi thoát trang, mất dấu dòng gây lỗi trong stack trace, và khựng khung hình UI.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Bài này dùng đúng kịch bản theo dõi đơn hàng để phân biệt `Future` (một kết quả) với `Stream` (chuỗi sự kiện), cách dùng `async`/`await` và `await for`, giữ nguyên stack trace khi bắt lỗi, chọn giữa single-subscription và broadcast stream, phân biệt rạch ròi giữa hủy lắng nghe với hủy tác vụ, và nhận diện giới hạn của event loop với tác vụ CPU-bound trước khi chuyển sang isolates.
+
+<Callout type="info" title="Phạm vi và môi trường kiểm chứng">
+  Các ví dụ Dart CLI trong bài đã được kiểm tra bằng `dart analyze` và chạy thực tế trên Dart SDK 3.14.0 (tương thích Dart 3.5 trở lên, có dùng `(f1, f2).wait` của Records). Bạn có thể chạy toàn bộ ví dụ trong một thư mục tạm bằng `dart run` mà không cần khởi tạo project Flutter.
 </Callout>
+
+## Mục lục
+
+- [Một kết quả hay một chuỗi sự kiện?](#một-kết-quả-hay-một-chuỗi-sự-kiện)
+  - [So sánh nhanh Future và Stream](#so-sánh-nhanh-future-và-stream)
+  - [Kiến trúc Event Loop chung của Future và Stream](#kiến-trúc-event-loop-chung-của-future-và-stream)
+- [Future và async/await trong thực tế](#future-và-asyncawait-trong-thực-tế)
+  - [Chạy tuần tự hay chạy song song với Future.wait](#chạy-tuần-tự-hay-chạy-song-song-với-futurewait)
+  - [Phần code trước await đầu tiên chạy đồng bộ](#phần-code-trước-await-đầu-tiên-chạy-đồng-bộ)
+- [Xử lý lỗi và giữ nguyên stack trace](#xử-lý-lỗi-và-giữ-nguyên-stack-trace)
+  - [Đừng dùng throw error khi muốn giữ stack gốc](#đừng-dùng-throw-error-khi-muốn-giữ-stack-gốc)
+  - [Lỗi trong Stream: await for khác gì listen?](#lỗi-trong-stream-await-for-khác-gì-listen)
+- [Đọc Stream với await for và StreamSubscription](#đọc-stream-với-await-for-và-streamsubscription)
+- [Single-subscription và Broadcast stream](#single-subscription-và-broadcast-stream)
+- [Cancel subscription: hủy lắng nghe không đồng nghĩa hủy tác vụ](#cancel-subscription-hủy-lắng-nghe-không-đồng-nghĩa-hủy-tác-vụ)
+  - [So sánh nguồn phát quên onCancel và có onCancel](#so-sánh-nguồn-phát-quên-oncancel-và-có-oncancel)
+  - [Hủy trong async* và giới hạn không hủy được của Future](#hủy-trong-async-và-giới-hạn-không-hủy-được-của-future)
+- [Vì sao async/await không giải quyết tác vụ CPU-bound?](#vì-sao-asyncawait-không-giải-quyết-tác-vụ-cpu-bound)
+- [Ví dụ Dart CLI hoàn chỉnh và kết quả chạy thực tế](#ví-dụ-dart-cli-hoàn-chỉnh-và-kết-quả-chạy-thực-tế)
+- [Lỗi dễ gặp khi làm việc với Future và Stream](#lỗi-dễ-gặp-khi-làm-việc-với-future-và-stream)
+- [Bước tự kiểm](#bước-tự-kiểm)
+  - [Chạy thành công chương trình mẫu](#chạy-thành-công-chương-trình-mẫu)
+  - [Tự tạo rò rỉ khi bỏ onCancel](#tự-tạo-rò-rỉ-khi-bỏ-oncancel)
+  - [So sánh throw error với rethrow](#so-sánh-throw-error-với-rethrow)
+- [Tài liệu tham khảo và bài tiếp theo](#tài-liệu-tham-khảo-và-bài-tiếp-theo)
+
+## Một kết quả hay một chuỗi sự kiện?
+
+Trước khi chọn API, hãy đặt một câu hỏi đơn giản: tác vụ của bạn kết thúc sau **đúng một kết quả** hay sẽ phát ra **nhiều sự kiện theo thời gian**?
+
+- Nếu là gọi HTTP lấy chi tiết đơn hàng, đọc một tệp cấu hình, hay lưu một bản ghi vào SQLite: bạn chỉ chờ một giá trị (hoặc một lỗi). Dùng **`Future<T>`**.
+- Nếu là nhận cập nhật trạng thái giao hàng qua WebSocket, lắng nghe tọa độ GPS, đọc tệp lớn theo từng đoạn byte, hay theo dõi sự kiện bấm nút: dữ liệu tới nhiều lần và có thể kèm lỗi giữa chừng trước khi luồng đóng. Dùng **`Stream<T>`**.
+
+Một cách hình dung gần gũi là đi ăn phở: `Future` giống như gọi một tô phở — bạn nhận phiếu, làm việc khác trong lúc chờ, rồi nhận đúng một tô (hoặc được báo hết hàng). `Stream` giống như ngồi cạnh băng chuyền sushi — món đi qua từng đĩa một cho tới khi bạn đứng dậy rời bàn (`cancel`) hoặc băng chuyền dừng hẳn (`done`). Điểm phép ví von này dừng lại là ở cơ chế quản lý luồng: với một số `Stream`, người nghe có thể báo nguồn phát tạm dừng (`pause`) khi xử lý không kịp, còn băng chuyền ngoài đời thì không dừng chỉ vì một thực khách.
+
+### So sánh nhanh Future và Stream
+
+| Tiêu chí | `Future<T>` | `Stream<T>` |
+| --- | --- | --- |
+| Số lần trả dữ liệu | Đúng 1 giá trị `T` **hoặc** 1 lỗi rồi kết thúc hẳn. | 0, 1 hoặc nhiều giá trị `T`, xen kẽ lỗi, rồi kết thúc bằng sự kiện `done` (hoặc bị hủy). |
+| Cú pháp tạo phổ biến | Hàm `async`, `Future.value`, `Future.delayed`, `Completer`. | Hàm `async*` với `yield`/`yield*`, `StreamController`, `Stream.periodic`. |
+| Cú pháp tiêu thụ | `await` (hoặc `.then()` / `.catchError()`). | `await for` hoặc `.listen()` trả về `StreamSubscription<T>`. |
+| Hỗ trợ hủy lắng nghe | **Không** có API `cancel()`. | Có `subscription.cancel()`, `pause()`, `resume()`. |
+| Nơi thực thi mặc định | Trên event loop của isolate hiện tại. | Trên event loop của isolate hiện tại. |
+
+### Kiến trúc Event Loop chung của Future và Stream
+
+Điểm người mới học Dart hay nhầm nhất là nghĩ `Future` hay `Stream` chạy trên luồng nền riêng. Thực tế, mỗi **isolate** (đơn vị thực thi có bộ nhớ và một luồng đơn riêng biệt trong Dart) chạy một **event loop** duy nhất. Cả `Future` lẫn `Stream` đều xếp các callback hoàn tất vào hàng đợi của chính event loop đó. Khi tác vụ đang chờ mạng hoặc chờ timer (I/O-bound), event loop rảnh tay để vẽ frame UI và xử lý thao tác chạm; nhưng nếu tác vụ bận tính toán CPU liên tục (CPU-bound), nó chiếm trọn event loop và buộc bạn phải tách sang worker isolate.
+
+```d2 title="Future và Stream chia sẻ cùng một Event Loop trong Main Isolate"
+direction: right
+
+main: Main Isolate (1 luồng, 1 Event Loop) {
+  loop: Event Loop\n(xử lý từng callback)
+  future_path: Future<T>\n1 kết quả hoặc 1 lỗi
+  stream_path: Stream<T>\n0..N sự kiện -> done / cancel
+  io_wait: Tác vụ chờ I/O\n(HTTP, Timer, Disk)
+  cpu_block: Vòng lặp CPU-bound\n(chặn Event Loop)
+
+  loop -> future_path: Hoàn tất 1 lần
+  loop -> stream_path: Phát từng sự kiện
+  io_wait -> loop: Xếp callback khi xong
+  cpu_block -> loop: Chiếm CPU liên tục {
+    style.stroke-dash: 4
+  }
+}
+
+worker: Worker Isolate\n(bộ nhớ & Event Loop riêng) {
+  compute: Isolate.run()\nXử lý CPU-bound song song
+}
+
+main.cpu_block -> worker.compute: Tách việc nặng sang bài Isolates
+```
+
+Sơ đồ trên chốt một nguyên tắc quan trọng cho toàn bộ phần còn lại của bài: `Future` và `Stream` giải quyết bài toán **chờ đợi bất đồng bộ không chặn (non-blocking I/O)**, chứ không tự tạo đa luồng cho tính toán nặng.
+
+## Future và async/await trong thực tế
+
+Viết hàm bất đồng bộ bằng `async` và `await` giúp luồng đọc code đi từ trên xuống dưới gần giống code đồng bộ, dễ kiểm soát nhánh lỗi bằng `try`/`catch` hơn nhiều so với lồng nhiều `.then()`.
+
+```dart
+Future<String> fetchOrderStatus(String orderId) async {
+  print('[fetchOrderStatus] bắt đầu chạy đồng bộ trước await');
+  await Future<void>.delayed(const Duration(milliseconds: 80));
+  return 'Đơn $orderId: Đã xác nhận';
+}
+
+Future<int> fetchShippingFee(String orderId) async {
+  await Future<void>.delayed(const Duration(milliseconds: 80));
+  return 25000;
+}
+```
+
+Khi gắn `async` vào một hàm, Dart luôn bọc giá trị trả về trong một `Future` (nếu hàm trả `String`, chữ ký phải là `Future<String>`). Bên trong hàm đó, từ khóa `await` tạm nhường quyền điều khiển lại cho event loop để làm việc khác, rồi mới nối lại dòng kế tiếp khi `Future` hoàn tất.
+
+### Chạy tuần tự hay chạy song song với Future.wait
+
+Một lỗi hiệu năng rất phổ biến là đặt `await` liên tiếp cho hai yêu cầu hoàn toàn độc lập với nhau:
+
+```dart
+// Tuần tự: yêu cầu thứ 2 chỉ bắt đầu sau khi yêu cầu thứ 1 xong (~160ms)
+final status = await fetchOrderStatus('ORD-104');
+final fee = await fetchShippingFee('ORD-104');
+
+// Song song trên I/O: cả hai cùng xuất phát, tổng thời gian bằng cái chậm hơn (~80ms)
+final (status2, fee2) = await (
+  fetchOrderStatus('ORD-104'),
+  fetchShippingFee('ORD-104'),
+).wait;
+```
+
+Ở cách viết thứ hai, bạn dùng extension `.wait` trên **Record** (có từ Dart 3.0) để giữ nguyên kiểu tĩnh riêng cho từng kết quả (`String` và `int`) mà không cần ép kiểu từ `List<Object>` như `Future.wait([f1, f2])`. Khi số lượng `Future` có cùng kiểu và thay đổi động (ví dụ tải danh sách N món ăn), hãy dùng `Future.wait<T>(futures)`.
+
+<Callout type="idea" title="Khi nào chọn tuần tự, khi nào chọn .wait?">
+  Dùng `await` tuần tự khi bước sau phụ thuộc dữ liệu từ bước trước (ví dụ lấy `userId` rồi mới tải danh sách đơn của user đó). Khi hai lệnh I/O độc lập nhau, gom bằng `(f1, f2).wait` hoặc `Future.wait` để tránh cộng dồn độ trễ mạng. Lưu ý: nếu một `Future` trong `.wait` ném lỗi, `(f1, f2).wait` ném `ParallelWaitError` chứa cả kết quả thành công lẫn danh sách lỗi; còn `Future.wait` mặc định hoàn tất với lỗi đầu tiên (vẫn đợi các future còn lại xong trước khi ném trừ khi đặt `eagerError: true`).
+</Callout>
+
+### Phần code trước await đầu tiên chạy đồng bộ
+
+Nhiều người mặc định rằng gọi một hàm `async` sẽ đẩy toàn bộ thân hàm sang vòng lặp sự kiện kế tiếp. Điều đó không đúng trong Dart: **mọi dòng lệnh đứng trước `await` đầu tiên đều chạy đồng bộ ngay tại thời điểm gọi hàm**.
+
+Trong ví dụ trên, nếu bạn gọi:
+
+```dart
+final statusFuture = fetchOrderStatus('ORD-104');
+print('[main] dòng này chạy ngay sau khi gọi fetchOrderStatus');
+final status = await statusFuture;
+```
+
+Thứ tự in ra thực tế luôn là:
+
+```text
+[fetchOrderStatus] bắt đầu chạy đồng bộ trước await
+[main] dòng này chạy ngay sau khi gọi fetchOrderStatus
+```
+
+Hiểu chi tiết này rất có ích khi gỡ lỗi: nếu phần code trước `await` đầu tiên đọc một tham số không hợp lệ và ném lỗi, lỗi đó vẫn được Dart gói thành `Future.error` (trả về qua `statusFuture`) thay vì văng đồng bộ ra khỏi lời gọi hàm — nhưng bất kỳ side effect nào như `print`, tăng biến đếm hay gửi log trước `await` đầu tiên đã xảy ra ngay lập tức rồi.
+
+## Xử lý lỗi và giữ nguyên stack trace
+
+Với `async`/`await`, bạn bắt lỗi bất đồng bộ bằng chính khối `try` / `catch` quen thuộc. Tuy nhiên, có một chi tiết nhỏ nhưng quyết định tốc độ gỡ lỗi trên production: **cách bạn ném lại (re-throw) lỗi sẽ quyết định stack trace có còn giữ dòng gây lỗi gốc hay không**.
+
+### Đừng dùng throw error khi muốn giữ stack gốc
+
+Giả sử hàm `parseOrderPayload` ở tầng dữ liệu ném `FormatException` vì JSON thiếu trường `totalAmount`. Tầng repository bắt lỗi này để ghi log hoặc đổi sang ngoại lệ nghiệp vụ `OrderLoadException`. Xem sự khác nhau giữa 3 cách viết trong walkthrough dưới đây:
+
+```code-walkthrough
+title: So sánh throw error, rethrow và Error.throwWithStackTrace
+language: dart
+snapshots:
+  - id: order-errors
+    title: order_errors.dart
+    code: |-
+      class OrderLoadException implements Exception {
+        OrderLoadException(this.message);
+        final String message;
+
+        @override
+        String toString() => 'OrderLoadException: $message';
+      }
+
+      Future<Map<String, Object?>> parseOrderPayload(String rawJson) async {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        throw const FormatException('Thiếu trường totalAmount');
+      }
+
+      Future<Map<String, Object?>> badReThrow() async {
+        try {
+          return await parseOrderPayload('{}');
+        } catch (error) {
+          throw error;
+        }
+      }
+
+      Future<Map<String, Object?>> goodReThrow() async {
+        try {
+          return await parseOrderPayload('{}');
+        } catch (error) {
+          rethrow;
+        }
+      }
+
+      Future<Map<String, Object?>> wrapWithOriginalStack() async {
+        try {
+          return await parseOrderPayload('{}');
+        } catch (error, stackTrace) {
+          Error.throwWithStackTrace(
+            OrderLoadException('Không đọc được đơn hàng ($error)'),
+            stackTrace,
+          );
+        }
+      }
+steps:
+  - id: origin
+    snapshot: order-errors
+    title: Nguồn gốc lỗi ở tầng parse
+    description: Lỗi FormatException phát sinh tại dòng 11 bên trong parseOrderPayload. Đây là stack frame bạn cần thấy trong báo cáo crash.
+    ranges: [[9, 12]]
+  - id: bad-throw
+    snapshot: order-errors
+    title: Bẫy throw error làm mất stack gốc
+    description: Viết `throw error;` tạo ra một stack trace mới bắt đầu ngay tại `badReThrow` (dòng 18). Dấu vết `parseOrderPayload` biến mất khỏi đỉnh stack.
+    ranges: [[14, 20]]
+  - id: good-rethrow
+    snapshot: order-errors
+    title: Dùng rethrow để giữ nguyên lỗi và stack
+    description: Khi chỉ muốn log rồi đẩy nguyên lỗi lên tầng trên, dùng `rethrow;`. Stack trace giữ nguyên frame #0 tại `parseOrderPayload`.
+    ranges: [[22, 28]]
+  - id: wrap-stack
+    snapshot: order-errors
+    title: Bọc sang exception mới nhưng giữ stack gốc
+    description: Khi cần đổi sang OrderLoadException, bắt đủ hai tham số `catch (error, stackTrace)` rồi gọi `Error.throwWithStackTrace` để vừa có kiểu lỗi sạch vừa không mất dòng gây lỗi.
+    ranges: [[30, 39]]
+```
+
+Khi chạy cả ba hàm trên Dart 3.14.0 và in hai dòng đầu của stack trace, bạn thấy ngay sự khác biệt:
+
+```text
+[throw error (mất gốc)] FormatException: Thiếu trường totalAmount
+#0      badReThrow (file:///.../order_errors.dart:18:5)
+<asynchronous suspension>
+
+[rethrow (giữ gốc)] FormatException: Thiếu trường totalAmount
+#0      parseOrderPayload (file:///.../order_errors.dart:11:3)
+<asynchronous suspension>
+
+[Error.throwWithStackTrace] OrderLoadException: Không đọc được đơn hàng (FormatException: Thiếu trường totalAmount)
+#0      parseOrderPayload (file:///.../order_errors.dart:11:3)
+<asynchronous suspension>
+```
+
+Nguyên tắc ngắn gọn để áp dụng hàng ngày: muốn đẩy tiếp nguyên lỗi thì dùng **`rethrow`**, muốn đổi sang exception khác thì luôn bắt kèm `stackTrace` và gọi **`Error.throwWithStackTrace`**. Tuyệt đối tránh `throw error;` trong khối `catch`.
+
+### Lỗi trong Stream: await for khác gì listen?
+
+Không giống `Future` chỉ kết thúc sau một lỗi, một `Stream` có thể phát dữ liệu, phát một lỗi tạm thời (ví dụ tài xế đi qua hầm làm mất tín hiệu GPS), rồi tiếp tục phát dữ liệu mới sau đó. Cách bạn đọc stream sẽ quyết định lỗi đó làm **dừng hẳn luồng** hay **chỉ được ghi nhận rồi đi tiếp**:
+
+```dart
+Stream<String> gpsUpdates() async* {
+  yield 'GPS: 10.7769, 106.7009';
+  await Future<void>.delayed(const Duration(milliseconds: 20));
+  yield* Stream<String>.error(StateError('Mất tín hiệu GPS trong hầm'));
+  await Future<void>.delayed(const Duration(milliseconds: 20));
+  yield 'GPS: 10.7795, 106.7031';
+}
+```
+
+- **Với `await for` bọc trong `try`/`catch`:** ngay khi gặp lỗi đầu tiên, vòng lặp thoát vào khối `catch` và tự hủy subscription. Tọa độ thứ hai (`10.7795, 106.7031`) sẽ **không** được nhận.
+- **Với `stream.listen(..., onError: ..., cancelOnError: false)`:** mặc định `cancelOnError` là `false`. Callback `onError` nhận lỗi (nhận 1 tham số `error` hoặc 2 tham số `(Object error, StackTrace stackTrace)`), nhưng subscription vẫn sống và nhận tiếp tọa độ thứ hai. Nếu bạn muốn `listen()` cũng dừng ngay ở lỗi đầu tiên, đặt rõ `cancelOnError: true`.
+
+<Callout type="warn" title="Quên truyền onError cho Stream.listen">
+  Nếu một `Stream` phát ra sự kiện lỗi mà lời gọi `.listen(...)` không truyền callback `onError`, lỗi đó trở thành **unhandled async error** (lỗi bất đồng bộ chưa được xử lý) và bị đẩy ra `Zone` hiện tại, làm crash chương trình CLI hoặc báo lỗi chưa bắt trong Flutter. Luôn cung cấp `onError` hoặc xử lý lỗi trước bằng `handleError` / `await for` trong `try`/`catch`.
+</Callout>
+
+## Đọc Stream với await for và StreamSubscription
+
+Có hai cách tiêu thụ một `Stream<T>` trong Dart. Chọn sai cách thường khiến code hoặc khó dọn dẹp tài nguyên, hoặc rườm rà không cần thiết.
+
+**Cách 1: `await for` — gọn khi bạn muốn tiêu thụ tuần tự từ đầu tới cuối.**
+
+```dart
+Stream<String> watchOrderProgress(String orderId) async* {
+  const milestones = [
+    'Đã nhận đơn',
+    'Tài xế đang tới quán',
+    'Đang giao hàng',
+    'Giao thành công',
+  ];
+  for (final step in milestones) {
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    yield '[$orderId] $step';
+  }
+}
+
+Future<void> printUntilDone() async {
+  await for (final event in watchOrderProgress('ORD-104')) {
+    print('Nhận sự kiện: $event');
+    if (event.contains('Đang giao')) {
+      break; // Tự động gọi cancel() lên subscription bên dưới
+    }
+  }
+}
+```
+
+Mỗi vòng lặp `await for` chờ sự kiện tiếp theo. Khi bạn dùng `break`, `return` hoặc ném lỗi bên trong vòng lặp, Dart tự hủy subscription giúp bạn. Tuy nhiên, `await for` có hai hạn chế rõ ràng:
+1. Hàm chứa `await for` sẽ đứng chờ cho tới khi stream đóng (`done`); nếu bạn dùng với một stream sống mãi (như sự kiện mạng hoặc WebSocket) thì phần code sau vòng lặp không bao giờ chạy.
+2. Bạn không có đối tượng `StreamSubscription` trong tay để chủ động `pause()`, `resume()`, hoặc `cancel()` từ một phương thức khác (như `dispose()` của một `StatefulWidget` hay `close()` của một controller).
+
+**Cách 2: `.listen()` trả về `StreamSubscription<T>` — dùng mặc định cho vòng đời UI và service.**
+
+```dart
+late final StreamSubscription<String> _orderSub;
+
+void startWatching(String orderId) {
+  _orderSub = watchOrderProgress(orderId).listen(
+    (event) => print('Cập nhật UI: $event'),
+    onError: (Object error, StackTrace stackTrace) {
+      print('Lỗi luồng đơn hàng: $error');
+    },
+    onDone: () => print('Luồng đã kết thúc'),
+  );
+}
+
+Future<void> stopWatching() async {
+  await _orderSub.cancel();
+}
+```
+
+Lựa chọn thực tế mình khuyên dùng: với các tác vụ ngắn hạn chạy theo trình tự (đọc file theo chunk, tổng hợp dữ liệu từ một stream hữu hạn trong script hoặc hàm repository), dùng **`await for`** cho gọn. Với màn hình Flutter, bloc/controller, hoặc mọi luồng sự kiện cần dừng bất cứ lúc nào từ bên ngoài, luôn dùng **`.listen()`**, lưu biến `StreamSubscription` và gọi **`cancel()`** khi đối tượng bị hủy.
+
+## Single-subscription và Broadcast stream
+
+Dart chia mọi `Stream` thành hai loại dựa trên số lượng người nghe được phép đăng ký. Hiểu sai loại stream là nguyên nhân quen thuộc của lỗi runtime `Bad state: Stream has already been listened to`.
+
+- **Single-subscription stream (mặc định):** Đây là loại do hàm `async*` và `StreamController<T>()` tạo ra. Nó chỉ chấp nhận **đúng một listener** trong suốt vòng đời. Đổi lại, nó đảm bảo tính toàn vẹn cho chuỗi dữ liệu: sự kiện thêm vào trước khi có listener được đệm lại (buffer), và listener có thể `pause()`/`resume()` để điều tiết tốc độ xử lý (*backpressure* — ngăn nguồn phát bắn sự kiện nhanh hơn tốc độ tiêu thụ). Dùng loại này cho đọc tệp, phản hồi HTTP stream, hoặc một phiên làm việc riêng lẻ.
+- **Broadcast stream:** Tạo bằng `StreamController<T>.broadcast()` hoặc chuyển đổi từ stream sẵn có qua `.asBroadcastStream()`. Nó cho phép **nhiều listener** cùng nghe một lúc, nhưng **không đệm sự kiện cũ** cho người đến sau: sự kiện phát ra khi chưa có ai lắng nghe sẽ bị bỏ qua, và listener đăng ký muộn chỉ thấy các sự kiện từ thời điểm đó trở đi. Dùng loại này cho bus sự kiện, thông báo thay đổi trạng thái kết nối, hoặc trạng thái đơn hàng cần hiển thị đồng thời ở nhiều widget.
+
+Đoạn code dưới đây minh họa trực tiếp hai hành vi khác nhau này:
+
+```dart
+import 'dart:async';
+
+Future<void> main() async {
+  // 1. Single-subscription: đệm sự kiện trước khi listen, cấm listen lần 2
+  final single = StreamController<String>();
+  single.add('Sự kiện #1 (phát trước khi listen)');
+  single.add('Sự kiện #2');
+
+  single.stream.listen((e) => print('[single-1] $e'));
+  try {
+    single.stream.listen((e) => print('[single-2] $e'));
+  } on StateError catch (e) {
+    print('Gọi listen lần 2 bị chặn: $e');
+  }
+  await single.close();
+
+  // 2. Broadcast: nhiều listener, không phát lại sự kiện cũ
+  final broadcast = StreamController<String>.broadcast(
+    onListen: () => print('[broadcast] đã có listener đầu tiên'),
+    onCancel: () => print('[broadcast] không còn listener nào'),
+  );
+
+  // Chưa có ai lắng nghe -> sự kiện #0 bị bỏ qua
+  broadcast.add('Sự kiện #0 (bị bỏ qua)');
+
+  final uiSub = broadcast.stream.listen((e) => print('[UI banner] $e'));
+  broadcast.add('Sự kiện #1: Tài xế đã nhận đơn');
+
+  final logSub = broadcast.stream.listen((e) => print('[Analytics] $e'));
+  broadcast.add('Sự kiện #2: Đang giao tới bạn');
+
+  await Future<void>.delayed(const Duration(milliseconds: 20));
+  await uiSub.cancel();
+  await logSub.cancel();
+  await broadcast.close();
+}
+```
+
+Khi chạy đoạn code trên Dart 3.14.0, bạn sẽ thấy `[single-1]` nhận đủ cả `#1` và `#2` dù chúng được thêm trước khi `.listen()`, lời gọi `.listen()` thứ hai ném `Bad state: Stream has already been listened to.`, còn với broadcast thì `#0` biến mất hoàn toàn và `[Analytics]` chỉ nhận từ `#2` trở đi.
+
+<Callout type="warn" title="Cẩn thận với .asBroadcastStream()">
+  Gọi `.asBroadcastStream()` lên một single-subscription stream cho phép nhiều nơi cùng `.listen()`, nhưng mặc định khi tất cả listener hủy đăng ký, stream gốc bên dưới **không tự bị hủy** trừ khi bạn truyền `onCancel: (sub) => sub.cancel()`. Ngoài ra, nếu một listener tới sau khi stream gốc đã phát xong, nó sẽ bỏ lỡ toàn bộ sự kiện trước đó. Khi cần chia sẻ sự kiện trực tiếp giữa nhiều bên ngay từ đầu, ưu tiên `StreamController.broadcast()` để kiểm soát `onListen`/`onCancel` rõ ràng.
+</Callout>
+
+## Cancel subscription: hủy lắng nghe không đồng nghĩa hủy tác vụ
+
+Đây là chỗ rất nhiều bug rò rỉ tài nguyên (memory leak, timer chạy ngầm, polling gọi API mãi dù người dùng đã rời màn hình) phát sinh.
+
+Khi bạn gọi `await subscription.cancel()`, Dart chỉ đảm bảo **hai việc**:
+1. Listener của bạn ngừng nhận sự kiện từ subscription đó.
+2. Stream nhận được tín hiệu hủy (`onCancel` trên `StreamController`, hoặc ngắt tại lệnh `yield` tiếp theo trong `async*`).
+
+Dart **không biết** bên trong nguồn phát của bạn đang mở một `Timer.periodic`, một socket hay một chuỗi gọi HTTP. Nếu bạn không viết logic dọn dẹp khi nhận tín hiệu hủy, **hủy lắng nghe chỉ là bạn bịt tai lại, còn nguồn phát vẫn tiếp tục chạy và tiêu tốn tài nguyên phía sau**.
+
+Chuyển qua lại hai tab trong sơ đồ dưới đây để thấy rõ sự khác biệt giữa việc chỉ gọi `cancel()` và việc nối `onCancel` xuống tận nguồn phát:
+
+```d2 mode=tabs title="Hủy lắng nghe khác gì hủy tác vụ nền?"
+direction: right
+
+timer: Timer.periodic\n(tác vụ nền)
+controller: StreamController
+sub: StreamSubscription
+listener: Listener (UI)
+
+timer -> controller: Phát nhịp định kỳ
+controller -> sub: Đẩy sự kiện
+sub -> listener: Gọi onData()
+
+scenarios: {
+  "1 · Quên onCancel (rò rỉ)": {
+    (sub -> listener)[0]: null
+    listener -> sub: gọi cancel()
+    sub -> listener: Ngừng nhận sự kiện {
+      style.stroke-dash: 4
+    }
+    (timer -> controller)[0]: Vẫn chạy nhịp #3, #4... (hasListener=false)
+  }
+  "2 · Gắn onCancel (dừng hẳn)": {
+    (sub -> listener)[0]: null
+    (timer -> controller)[0]: null
+    listener -> sub: gọi cancel()
+    sub -> controller: Kích hoạt onCancel()
+    controller -> timer: gọi timer.cancel()
+  }
+}
+```
+
+### So sánh nguồn phát quên onCancel và có onCancel
+
+Xem chính xác những dòng code cần thay đổi khi xây một nguồn phát định kỳ (`heartbeat`) bằng `StreamController`:
+
+```code-diff
+title: Nối onListen và onCancel để dừng Timer khi listener hủy đăng ký
+language: dart
+view: split
+before:
+  label: Quên onCancel (Timer vẫn chạy ngầm)
+  code: |-
+    Stream<int> leakyHeartbeat(void Function(String) log) {
+      final controller = StreamController<int>();
+      var tick = 0;
+      Timer.periodic(const Duration(milliseconds: 30), (timer) {
+        tick++;
+        log('[producer] tạo nhịp #$tick (hasListener=${controller.hasListener})');
+        if (!controller.isClosed) {
+          controller.add(tick);
+        }
+      });
+      return controller.stream;
+    }
+after:
+  label: Gắn onListen và onCancel (dừng Timer ngay)
+  code: |-
+    Stream<int> cleanHeartbeat(void Function(String) log) {
+      Timer? timer;
+      late final StreamController<int> controller;
+      controller = StreamController<int>(
+        onListen: () {
+          var tick = 0;
+          timer = Timer.periodic(const Duration(milliseconds: 30), (t) {
+            tick++;
+            log('[producer] tạo nhịp #$tick');
+            controller.add(tick);
+          });
+        },
+        onCancel: () {
+          log('[producer] onCancel kích hoạt -> hủy Timer');
+          timer?.cancel();
+        },
+      );
+      return controller.stream;
+    }
+```
+
+Ở phiên bản **Trước**, `Timer.periodic` khởi chạy ngay khi gọi `leakyHeartbeat()` dù chưa có ai lắng nghe, và ngay cả khi listener gọi `await sub.cancel()` ở nhịp `#2`, log thực tế vẫn tiếp tục in `tạo nhịp #3 (hasListener=false)`, `#4`, `#5`... vì chẳng ai giữ tham chiếu tới `timer` để hủy nó.
+
+Ở phiên bản **Sau**, hai thay đổi đi cùng nhau giải quyết dứt điểm vấn đề:
+- Đưa `Timer.periodic` vào `onListen` giúp nguồn phát **lười (lazy)**: chỉ tốn tài nguyên khi thật sự có người lắng nghe.
+- Gắn `onCancel` gọi `timer?.cancel()` đảm bảo ngay khoảnh khắc listener cuối cùng gọi `cancel()`, nguồn phát dừng ngay lập tức. Nếu là `StreamController` single-subscription và bạn muốn hỗ trợ tạm dừng, hãy gắn thêm `onPause` và `onResume`.
+
+### Hủy trong async* và giới hạn không hủy được của Future
+
+Hai tình huống thực tế khác cũng hay gây nhầm lẫn:
+
+**1. Dọn dẹp trong generator `async*` bằng `try / finally`:**
+Bạn có thể bọc vòng lặp `async*` trong `try { ... } finally { ... }` để dọn tài nguyên khi listener gọi `cancel()`. Tuy nhiên, hãy chú ý **thời điểm `finally` chạy**: nếu listener gọi `sub.cancel()` đúng lúc generator đang dừng ở giữa một lệnh `await` (ví dụ đang chờ một `Future.delayed` hay request mạng), Dart **không** ngắt ngang giữa lệnh `await` đó. Lệnh `await` vẫn chạy xong rồi tới câu lệnh `yield` kế tiếp, Dart mới dừng generator và chạy khối `finally`. Nếu bạn cần dừng tài nguyên **ngay lập tức** (như hủy `Timer` hay đóng kết nối), hãy dùng `StreamController(onCancel: ...)` thay vì `async*`.
+
+**2. `Future` trong Dart không có cơ chế hủy tích hợp:**
+Một khi bạn đã tạo và khởi chạy một `Future` (ví dụ gọi API gửi đơn hàng hay đồng bộ 4 bước liên tiếp), Dart không có phương thức `future.cancel()`. Bỏ qua không `await` nó nữa, hay đóng màn hình Flutter, chỉ có nghĩa là bạn không đọc kết quả — thân hàm bên trong vẫn chạy cho tới hết.
+
+Để thực sự hủy tác vụ phía sau một `Future`, bạn phải thiết kế **hủy có hợp tác (cooperative cancellation)**:
+- Với HTTP request, dùng cơ chế hủy của thư viện mạng (ví dụ đóng `http.Client`, dùng `AbortableRequest` hoặc `CancelToken` của Dio).
+- Với tác vụ nhiều bước do bạn tự viết, truyền một `CancellationToken` đơn giản và kiểm tra giữa các bước:
+
+```dart
+class CancellationToken {
+  bool _isCanceled = false;
+  bool get isCanceled => _isCanceled;
+  void cancel() => _isCanceled = true;
+}
+
+Future<void> syncOrderSteps(CancellationToken token) async {
+  for (var step = 1; step <= 4; step++) {
+    if (token.isCanceled) {
+      print('[sync] thấy token đã hủy -> dừng trước bước $step');
+      return;
+    }
+    print('[sync] đang chạy bước $step');
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+  }
+}
+```
+
+Khi người dùng rời màn hình, bạn gọi `token.cancel()`. Bước hiện tại hoàn tất phần chờ đang dở, vòng lặp kiểm tra `token.isCanceled` ở đầu bước tiếp theo và thoát sạch thay vì tiếp tục chạy các bước còn lại. Trong Flutter `StatefulWidget`, nhớ kiểm tra thêm `if (!mounted) return;` trước khi gọi `setState` sau một lệnh `await` để không cập nhật widget đã bị gỡ khỏi cây.
+
+## Vì sao async/await không giải quyết tác vụ CPU-bound?
+
+Quay lại sơ đồ Event Loop ở đầu bài. Nhiều lập trình viên khi thấy màn hình giật lag (jank) do giải mã một tệp JSON lớn, băm mật khẩu hay xử lý ảnh liền bọc hàm đó vào `Future<T> ... async { ... }` và hy vọng UI sẽ mượt hơn. Cách đó **không có tác dụng**.
+
+Lý do rất trực tiếp: đánh dấu `async` chỉ biến giá trị trả về thành `Future`. Phần thân đồng bộ bên trong vẫn chạy trên **chính main isolate** và giữ chặt CPU cho đến khi tính xong, khiến event loop không thể chạy các callback khác — trong Flutter là không thể vẽ khung hình mới ở mốc 16,6 ms (60 Hz) hoặc 8,3 ms (120 Hz).
+
+Bạn có thể tự kiểm chứng ngay bằng một đoạn code Dart thuần: đặt một `Timer.periodic` gõ nhịp mỗi 50 ms (đóng vai trò nhịp khung hình của event loop), sau đó chạy thử một vòng lặp đếm số nguyên tố đặt bên trong hàm `async`:
+
+```dart
+Future<int> countPrimesAsync(int limit) async {
+  // Dù là hàm async, vòng lặp này vẫn chạy đồng bộ trên chính event loop hiện tại.
+  var count = 0;
+  for (var n = 2; n <= limit; n++) {
+    var isPrime = true;
+    for (var d = 2; d * d <= n; d++) {
+      if (n % d == 0) {
+        isPrime = false;
+        break;
+      }
+    }
+    if (isPrime) count++;
+  }
+  return count;
+}
+```
+
+Trong lúc `await Future.delayed(...)` (chờ I/O/timer), các nhịp `Timer.periodic` gõ rất đều quanh mốc 50 ms. Nhưng ngay khi `countPrimesAsync(1500000)` chạy, event loop bị đóng băng suốt thời gian vòng lặp thực thi: vài nhịp timer bị bỏ qua hoàn toàn, rồi nhịp kế tiếp bị dồn trễ gần 200 ms.
+
+Nói ngắn gọn về ranh giới lựa chọn:
+- Tác vụ **I/O-bound** (gọi HTTP, đọc/ghi DB, đọc file, WebSocket, timer): giữ ở main isolate và dùng **`Future` / `Stream`**.
+- Tác vụ **CPU-bound** (parse JSON vài megabyte, nén/giải nén, xử lý ảnh, mã hóa, tính toán nặng kéo dài hơn vài mili-giây): đừng dùng `async`/`await` đơn thuần để "trốn" chặn UI — hãy đẩy sang worker isolate bằng `Isolate.run(...)`, nội dung trọng tâm của bài tiếp theo [Isolates và tác vụ CPU-bound](/docs/dart/isolates/).
+
+## Ví dụ Dart CLI hoàn chỉnh và kết quả chạy thực tế
+
+Đoạn mã dưới đây gộp 5 thí nghiệm cốt lõi của bài vào một file độc lập `order_async_demo.dart` (chạy song song `.wait`, giữ stack trace với `Error.throwWithStackTrace`, hủy subscription có `onCancel`, dừng sớm `Future` bằng `CancellationToken`, và chứng minh CPU-bound trong hàm `async` chặn event loop):
+
+```dart
+import 'dart:async';
+
+class OrderLoadException implements Exception {
+  OrderLoadException(this.message);
+  final String message;
+
+  @override
+  String toString() => 'OrderLoadException: $message';
+}
+
+class CancellationToken {
+  bool _isCanceled = false;
+  bool get isCanceled => _isCanceled;
+  void cancel() => _isCanceled = true;
+}
+
+Future<String> fetchOrderStatus(String orderId) async {
+  await Future<void>.delayed(const Duration(milliseconds: 60));
+  return 'Đơn $orderId: Đã xác nhận';
+}
+
+Future<int> fetchShippingFee(String orderId) async {
+  await Future<void>.delayed(const Duration(milliseconds: 60));
+  return 25000;
+}
+
+Future<Map<String, Object?>> parseOrderPayload(String raw) async {
+  await Future<void>.delayed(const Duration(milliseconds: 10));
+  throw const FormatException('Thiếu trường totalAmount');
+}
+
+Future<Map<String, Object?>> loadOrderWithStack() async {
+  try {
+    return await parseOrderPayload('{}');
+  } catch (error, stackTrace) {
+    Error.throwWithStackTrace(
+      OrderLoadException('Không đọc được đơn ($error)'),
+      stackTrace,
+    );
+  }
+}
+
+Stream<int> heartbeatWithCleanup(void Function(String) log) {
+  Timer? timer;
+  late final StreamController<int> controller;
+  controller = StreamController<int>(
+    onListen: () {
+      var tick = 0;
+      timer = Timer.periodic(const Duration(milliseconds: 30), (t) {
+        tick++;
+        log('[producer] phát nhịp #$tick');
+        controller.add(tick);
+        if (tick >= 5) {
+          t.cancel();
+          controller.close();
+        }
+      });
+    },
+    onCancel: () {
+      log('[producer] onCancel -> dừng Timer');
+      timer?.cancel();
+    },
+  );
+  return controller.stream;
+}
+
+Future<void> syncOrderSteps(CancellationToken token) async {
+  for (var step = 1; step <= 4; step++) {
+    if (token.isCanceled) {
+      print('[sync] thấy token đã hủy -> dừng trước bước $step');
+      return;
+    }
+    print('[sync] đang chạy bước $step');
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+  }
+}
+
+Future<int> countPrimesAsync(int limit) async {
+  var count = 0;
+  for (var n = 2; n <= limit; n++) {
+    var isPrime = true;
+    for (var d = 2; d * d <= n; d++) {
+      if (n % d == 0) {
+        isPrime = false;
+        break;
+      }
+    }
+    if (isPrime) count++;
+  }
+  return count;
+}
+
+Future<void> main() async {
+  print('=== 1. Future song song bằng (f1, f2).wait ===');
+  final (status, fee) = await (
+    fetchOrderStatus('ORD-104'),
+    fetchShippingFee('ORD-104'),
+  ).wait;
+  print('$status | Phí giao hàng: ${fee}đ');
+
+  print('\n=== 2. Bọc lỗi nhưng giữ nguyên stack trace gốc ===');
+  try {
+    await loadOrderWithStack();
+  } catch (error, stackTrace) {
+    print(error);
+    print(stackTrace.toString().trim().split('\n').first);
+  }
+
+  print('\n=== 3. Hủy subscription có nối onCancel ===');
+  late StreamSubscription<int> sub;
+  sub = heartbeatWithCleanup(print).listen((value) async {
+    print('[listener] nhận nhịp #$value');
+    if (value == 2) {
+      await sub.cancel();
+    }
+  });
+  await Future<void>.delayed(const Duration(milliseconds: 140));
+
+  print('\n=== 4. Dừng sớm Future nhiều bước bằng CancellationToken ===');
+  final token = CancellationToken();
+  final syncFuture = syncOrderSteps(token);
+  await Future<void>.delayed(const Duration(milliseconds: 45));
+  token.cancel();
+  await syncFuture;
+
+  print('\n=== 5. CPU-bound trong hàm async vẫn chặn event loop ===');
+  final watch = Stopwatch()..start();
+  var last = 0;
+  final ticker = Timer.periodic(const Duration(milliseconds: 50), (t) {
+    final now = watch.elapsedMilliseconds;
+    print('[tick #${t.tick}] t=${now}ms (chênh ${now - last}ms)');
+    last = now;
+  });
+  await Future<void>.delayed(const Duration(milliseconds: 110));
+  final primes = await countPrimesAsync(1500000);
+  print('Đếm xong $primes số nguyên tố lúc t=${watch.elapsedMilliseconds}ms');
+  await Future<void>.delayed(const Duration(milliseconds: 80));
+  ticker.cancel();
+}
+```
+
+Phiên terminal dưới đây ghi lại kết quả kiểm tra tĩnh và chạy thực tế trên Dart SDK 3.14.0 (đường dẫn tệp và mốc mili-giây ở mục 5 sẽ thay đổi tùy tốc độ CPU máy bạn):
+
+```terminal-session
+title: Kiểm tra tĩnh và chạy order_async_demo.dart trên Dart 3.14.0
+context:
+  kind: local
+  label: Dart CLI (Dart SDK 3.14.0)
+  cwd: /tmp/order_async_demo
+steps:
+  - id: analyze
+    title: Phân tích tĩnh bằng dart analyze
+    command: dart analyze order_async_demo.dart
+    outputs:
+      - stream: stdout
+        text: |-
+          Analyzing order_async_demo.dart...
+          No issues found!
+    expected: Exit code 0 và không có lỗi hay cảnh báo analyzer.
+    exitCode: 0
+  - id: run
+    title: Chạy toàn bộ 5 thí nghiệm
+    command: dart run order_async_demo.dart
+    outputs:
+      - stream: stdout
+        text: |-
+          === 1. Future song song bằng (f1, f2).wait ===
+          Đơn ORD-104: Đã xác nhận | Phí giao hàng: 25000đ
+
+          === 2. Bọc lỗi nhưng giữ nguyên stack trace gốc ===
+          OrderLoadException: Không đọc được đơn (FormatException: Thiếu trường totalAmount)
+          #0      parseOrderPayload (file:///.../order_async_demo.dart:29:3)
+
+          === 3. Hủy subscription có nối onCancel ===
+          [producer] phát nhịp #1
+          [listener] nhận nhịp #1
+          [producer] phát nhịp #2
+          [listener] nhận nhịp #2
+          [producer] onCancel -> dừng Timer
+
+          === 4. Dừng sớm Future nhiều bước bằng CancellationToken ===
+          [sync] đang chạy bước 1
+          [sync] đang chạy bước 2
+          [sync] thấy token đã hủy -> dừng trước bước 3
+
+          === 5. CPU-bound trong hàm async vẫn chặn event loop ===
+          [tick #1] t=51ms (chênh 51ms)
+          [tick #2] t=100ms (chênh 49ms)
+          Đếm xong 114155 số nguyên tố lúc t=281ms
+          [tick #5] t=281ms (chênh 181ms)
+          [tick #6] t=300ms (chênh 19ms)
+          [tick #7] t=350ms (chênh 50ms)
+        annotations:
+          - id: stack-preserved
+            title: Stack trace vẫn trỏ về parseOrderPayload
+            description: Nhờ Error.throwWithStackTrace, exception mới vẫn giữ nguyên dòng ném lỗi ban đầu.
+            ranges: [[5, 6]]
+          - id: on-cancel-fired
+            title: onCancel dừng Timer ngay sau nhịp #2
+            description: Không còn nhịp #3, #4 nào được tạo thêm sau khi listener hủy đăng ký.
+            ranges: [[13, 13]]
+          - id: cpu-stall
+            title: Nhịp #3 và #4 bị bỏ qua, nhịp #5 trễ 181ms
+            description: Vòng lặp tính số nguyên tố chặn hoàn toàn event loop dù nằm trong hàm async.
+            ranges: [[23, 24]]
+    expected: Exit code 0; thấy rõ stack trace gốc, Timer dừng đúng lúc, token dừng sớm ở bước 3 và nhịp event loop bị trễ khi chạy CPU-bound.
+    exitCode: 0
+```
+
+## Lỗi dễ gặp khi làm việc với Future và Stream
+
+1. **Quên `await` một `Future` (unawaited future):** Nếu bạn gọi một hàm `async` mà không `await` và cũng không gắn xử lý lỗi, ngoại lệ xảy ra bên trong sẽ không rơi vào khối `try`/`catch` bao ngoài mà trở thành unhandled async error. Hãy bật rule lint `unawaited_futures` và chỉ bỏ qua `await` có chủ đích bằng `unawaited(...)` (từ `dart:async`) khi bạn đã xử lý lỗi bên trong hàm đó.
+2. **Dùng `async` trong `forEach`:** Viết `items.forEach((item) async { await upload(item); });` **không** chờ từng phần tử chạy xong, vì `List.forEach` nhận hàm trả về `void` và bỏ qua `Future` sinh ra. Hãy dùng vòng `for (final item in items)` nếu cần chạy tuần tự, hoặc `Future.wait(items.map(upload))` nếu muốn chạy song song.
+3. **Quên `cancel()` `StreamSubscription` hoặc quên `close()` `StreamController`:** Trong Flutter, subscription không hủy trong `dispose()` tiếp tục giữ tham chiếu tới `State` và gọi `setState` trên widget đã bị gỡ. Ở phía nguồn phát, `StreamController` không đóng khi không còn dùng nữa có thể giữ bộ nhớ hoặc làm `await for` ở phía người nghe treo mãi không kết thúc.
+4. **Dùng `throw error` trong `catch` thay vì `rethrow`:** Làm mất toàn bộ dấu vết tới hàm gây lỗi ban đầu, khiến log lỗi trên production chỉ dừng ở lớp bọc bên ngoài.
+5. **Gọi `.listen()` hai lần trên single-subscription stream:** Thường xảy ra khi truyền thẳng một `Stream` (như stream trả về từ hàm `async*` hoặc `StreamController()`) vào hai `StreamBuilder` khác nhau. Hoặc dùng `StreamController.broadcast()`, hoặc thiết kế state holder chia sẻ dữ liệu đúng cách.
+6. **Gắn `async` cho hàm tính toán nặng rồi nghĩ nó không chặn UI:** Như mục 5 của chương trình mẫu đã chứng minh, `async` không di chuyển phép tính sang luồng khác. Mọi tính toán nặng đều cần chuyển sang isolate.
+
+## Bước tự kiểm
+
+Hãy tạo một thư mục tạm ngoài dự án chính (`mktemp -d`) với tệp `pubspec.yaml` có `environment: { sdk: ^3.5.0 }` và thực hành nhanh 3 bước sau để kiểm chứng trực tiếp trên máy bạn:
+
+<Steps>
+<Step>
+
+### Chạy thành công chương trình mẫu
+
+Lưu toàn bộ mã nguồn `order_async_demo.dart` vào thư mục tạm rồi chạy `dart analyze order_async_demo.dart` và `dart run order_async_demo.dart`. Thành công khi analyzer báo `No issues found!` và đủ 5 mục đầu ra xuất hiện đúng thứ tự, đặc biệt là dòng `[producer] onCancel -> dừng Timer` và độ trễ bất thường của `[tick]` ở mục 5.
+
+</Step>
+<Step>
+
+### Tự tạo rò rỉ khi bỏ onCancel
+
+Trong `heartbeatWithCleanup`, tạm xóa callback `onCancel` và đổi `onListen` thành khởi tạo `Timer.periodic` ngay bên ngoài constructor (giống vế "Trước" trong `CodeDiff`). Chạy lại `dart run order_async_demo.dart` và quan sát `[producer] phát nhịp #3`, `#4`, `#5` tiếp tục in ra sau khi listener đã gọi `sub.cancel()`. Sau đó khôi phục lại `onCancel`.
+
+</Step>
+<Step>
+
+### So sánh throw error với rethrow
+
+Trong `loadOrderWithStack`, đổi `Error.throwWithStackTrace(...)` thành `throw error;` rồi chạy lại. Quan sát dòng `#0` của stack trace giờ chỉ còn trỏ tới `loadOrderWithStack` thay vì `parseOrderPayload`. Sau đó đổi lại thành `rethrow;` hoặc `Error.throwWithStackTrace` để xác nhận frame `parseOrderPayload` quay trở lại.
+
+</Step>
+</Steps>
+
+## Tài liệu tham khảo và bài tiếp theo
+
+Các tài liệu chính thức để tra cứu chi tiết hơn về `dart:async`, xử lý lỗi và mô hình đồng thời của Dart:
+
+- [Asynchronous programming: futures, async, await — dart.dev](https://dart.dev/libraries/async/async-await)
+- [Futures and error handling — dart.dev](https://dart.dev/libraries/async/futures-error-handling)
+- [Asynchronous programming: Streams — dart.dev](https://dart.dev/libraries/async/using-streams)
+- [Creating streams in Dart — dart.dev](https://dart.dev/libraries/async/creating-streams)
+- [Concurrency in Dart — dart.dev](https://dart.dev/language/concurrency)
+- [StreamSubscription API — api.dart.dev](https://api.dart.dev/dart-async/StreamSubscription-class.html)
+- [Error.throwWithStackTrace API — api.dart.dev](https://api.dart.dev/dart-core/Error/throwWithStackTrace.html)
+
+<Cards>
+  <Card
+    title="Records, patterns và sealed classes"
+    href="/docs/dart/records-va-patterns/"
+    description="Ôn lại Records (như cú pháp (f1, f2).wait) và pattern matching trong Dart 3."
+  />
+  <Card
+    title="Isolates và tác vụ CPU-bound"
+    href="/docs/dart/isolates/"
+    description="Tách vòng lặp tính toán nặng ra khỏi main isolate bằng Isolate.run và truyền thông điệp qua port."
+  />
+</Cards>

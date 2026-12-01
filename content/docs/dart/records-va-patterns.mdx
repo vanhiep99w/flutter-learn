@@ -3,8 +3,954 @@ title: "Records, patterns và sealed classes"
 description: "Dùng destructuring và kiểm tra exhaustiveness để biểu diễn các trường hợp nghiệp vụ."
 ---
 
-Dùng destructuring và kiểm tra exhaustiveness để biểu diễn các trường hợp nghiệp vụ.
+Khi màn hình danh sách công việc trong ứng dụng Flutter nhận dữ liệu từ API hoặc bộ nhớ đệm cục bộ, thứ bạn cầm trong tay thường là danh sách `Map<String, Object?>`. Mỗi nhiệm vụ lại có hình dáng khác nhau tùy trạng thái: việc mới tạo có `priority`, việc đang làm có `assignee` và `progress`, còn việc đã xong có `completedAt`. Dữ liệu thực tế cũng không mấy khi sạch sẽ — đôi lúc server gửi `'progress': '65'` dạng chuỗi thay vì số nguyên, gửi ngày hoàn thành không hợp lệ, hoặc trả thêm một trạng thái mới như `'archived'` mà phiên bản app hiện tại chưa hỗ trợ.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Nếu bạn viết theo thói quen cũ — ép kiểu trực tiếp bằng `raw['progress'] as int` rồi nối dài chuỗi `if/else` — chương trình vẫn biên dịch sạch lỗi nhưng sẽ văng `_TypeError` ngay trên máy người dùng. Chưa kể khi đội sản phẩm thêm một trạng thái nghiệp vụ mới, rất dễ sót một chỗ `switch` nằm sâu trong lớp UI.
+
+Bài này dùng chính bài toán parse và hiển thị dữ liệu nhiệm vụ để bạn áp dụng bốn công cụ ra mắt từ Dart 3: **records**, **destructuring**, **map/object patterns** (xử lý mismatch an toàn thay vì ép kiểu) và **sealed classes** đi kèm **exhaustive switch**.
+
+<Callout type="info" title="Phạm vi và môi trường kiểm chứng">
+  Toàn bộ ví dụ Dart CLI và kết quả `dart analyze` trong bài đã được chạy thực tế trên Dart SDK 3.14.0 (records, patterns và `sealed` yêu cầu ngôn ngữ Dart 3.0 trở lên). Bạn có thể chạy lại mọi ví dụ bằng `dart analyze` và `dart run` mà không cần tạo project Flutter.
 </Callout>
+
+## Mục lục
+
+- [Bài toán parse dữ liệu nhiệm vụ](#bài-toán-parse-dữ-liệu-nhiệm-vụ)
+- [Typed records và destructuring](#typed-records-và-destructuring)
+  - [Destructuring giá trị record](#destructuring-giá-trị-record)
+  - [Structural typing của record khác gì class định danh](#structural-typing-của-record-khác-gì-class-định-danh)
+- [Map patterns, object patterns và xử lý mismatch thay vì ép kiểu](#map-patterns-object-patterns-và-xử-lý-mismatch-thay-vì-ép-kiểu)
+  - [Vì sao ép kiểu thiếu kiểm tra dễ gây lỗi lúc chạy](#vì-sao-ép-kiểu-thiếu-kiểm-tra-dễ-gây-lỗi-lúc-chạy)
+  - [Map patterns và guard when trong parseTask](#map-patterns-và-guard-when-trong-parsetask)
+  - [Object patterns để bóc tách model đã có kiểu](#object-patterns-để-bóc-tách-model-đã-có-kiểu)
+- [Sealed classes và exhaustive switch](#sealed-classes-và-exhaustive-switch)
+- [Ví dụ Dart CLI hoàn chỉnh và kết quả dart analyze](#ví-dụ-dart-cli-hoàn-chỉnh-và-kết-quả-dart-analyze)
+  - [Chương trình parse và tổng hợp nhiệm vụ](#chương-trình-parse-và-tổng-hợp-nhiệm-vụ)
+  - [Quan sát mã lỗi analyzer với sealed và pattern](#quan-sát-mã-lỗi-analyzer-với-sealed-và-pattern)
+- [Lỗi dễ gặp khi dùng records, patterns và sealed classes](#lỗi-dễ-gặp-khi-dùng-records-patterns-và-sealed-classes)
+- [Bước tự kiểm](#bước-tự-kiểm)
+  - [Chạy thành công bộ parse nhiệm vụ](#chạy-thành-công-bộ-parse-nhiệm-vụ)
+  - [Tự kích hoạt lỗi non-exhaustive switch khi thêm trạng thái mới](#tự-kích-hoạt-lỗi-non-exhaustive-switch-khi-thêm-trạng-thái-mới)
+  - [Kiểm chứng bẫy thiếu key trong map pattern](#kiểm-chứng-bẫy-thiếu-key-trong-map-pattern)
+- [Tài liệu tham khảo và bài tiếp theo](#tài-liệu-tham-khảo-và-bài-tiếp-theo)
+
+## Bài toán parse dữ liệu nhiệm vụ
+
+Giả sử ứng dụng vừa giải mã JSON thành một danh sách 6 bản ghi `Map<String, Object?>`: ba bản ghi hợp lệ tương ứng ba trạng thái, và ba bản ghi lỗi đại diện cho những sự cố hay gặp ngoài thực tế.
+
+```dart
+final payloads = <Map<String, Object?>>[
+  {
+    'id': 't-01',
+    'title': 'Kiểm thử màn hình đăng nhập',
+    'status': 'todo',
+    'priority': 3,
+    'note': '  Ưu tiên trước bản release  ',
+    'extraFromApi': true, // Trường mới backend gửi thêm
+  },
+  {
+    'id': 't-02',
+    'title': 'Tối ưu danh sách nhiệm vụ',
+    'status': 'in_progress',
+    'assignee': 'Minh Anh',
+    'progress': 65,
+  },
+  {
+    'id': 't-03',
+    'title': 'Cập nhật icon thông báo',
+    'status': 'done',
+    'completedAt': '2026-11-10T09:30:00Z',
+  },
+  {
+    'id': 't-04',
+    'title': 'Nhiệm vụ sai kiểu tiến độ',
+    'status': 'in_progress',
+    'assignee': 'Hoàng Nam',
+    'progress': '65', // Sai kiểu: String thay vì int
+  },
+  {
+    'id': 't-05',
+    'title': 'Nhiệm vụ sai trạng thái',
+    'status': 'archived', // Trạng thái app chưa hỗ trợ
+  },
+  {
+    'id': 't-06',
+    'title': 'Nhiệm vụ sai ngày hoàn thành',
+    'status': 'done',
+    'completedAt': 'not-a-date', // Không phải ISO-8601
+  },
+];
+```
+
+Thay vì cố ép từng bản ghi vào một class duy nhất đầy trường nullable (`assignee?`, `progress?`, `completedAt?`), ta tách rõ luồng dữ liệu thành hai tầng có kiểu chặt chẽ. Sơ đồ dưới đây mô tả đường đi của từng `Map<String, Object?>` qua hàm `parseTask` sang hai họ `sealed class`, trước khi vào các biểu thức `switch` hiển thị.
+
+```d2 title="Luồng parse payload nhiệm vụ sang sealed types"
+direction: right
+
+raw: "Map<String, Object?>\n(payload thô từ API)"
+parser: "parseTask(raw)\nMap patterns + when guard"
+
+result: "sealed TaskParseResult" {
+  parsed: "TaskParsed(task)"
+  failure: "TaskParseFailure\n(code, message, raw)"
+}
+
+task_hierarchy: "sealed Task" {
+  todo: "TodoTask\n(priority, note?)"
+  progress: "InProgressTask\n(assignee, progress)"
+  done: "DoneTask\n(completedAt)"
+}
+
+ui: "formatTaskRow(task)\nExhaustive switch -> (badge, detail)"
+log: "Ghi log / gom danh sách failures"
+
+raw -> parser: "Kiểm tra cấu trúc & kiểu"
+parser -> result.parsed: "Khớp pattern & guard"
+parser -> result.failure: "Mismatch / dữ liệu lỗi"
+result.parsed -> task_hierarchy.todo: "status == 'todo'"
+result.parsed -> task_hierarchy.progress: "status == 'in_progress'"
+result.parsed -> task_hierarchy.done: "status == 'done'"
+task_hierarchy -> ui: "Bắt buộc đủ mọi lớp con"
+result.failure -> log: "Không văng TypeError"
+```
+
+Nhìn vào ranh giới ở `parseTask(raw)`, bạn sẽ thấy một nguyên tắc thiết kế rất rõ: **dữ liệu bẩn bị chặn ngay ở biên**. Một payload thiếu trường hoặc sai kiểu không làm sập cả lô dữ liệu, mà được đóng gói thành `TaskParseFailure` mang mã lỗi cụ thể. Phần bên trong ứng dụng chỉ làm việc với `TodoTask`, `InProgressTask` và `DoneTask`, nên không bao giờ rơi vào trạng thái nửa vời kiểu "đã `done` nhưng `completedAt` lại là `null`".
+
+## Typed records và destructuring
+
+Khi viết hàm `parseTaskBatch` để xử lý cả lô 6 payload trên, bạn cần trả về đồng thời ba thứ: danh sách nhiệm vụ hợp lệ, danh sách lỗi, và số lượng việc chờ làm có độ ưu tiên cao. Tương tự, hàm `formatTaskRow(Task task)` chỉ cần trả về cặp nhãn `(badge, detail)` để widget vẽ một dòng tóm tắt.
+
+Trước Dart 3, muốn trả về nhiều giá trị có kiểm tra kiểu, bạn phải tạo thêm một class phụ chỉ dùng đúng một chỗ. **Record** giải quyết gọn bài toán này: nó là một kiểu dữ liệu ẩn danh (không cần khai báo class), bất biến (immutable), cố định số lượng trường và có thể chứa nhiều kiểu khác nhau.
+
+Record hỗ trợ hai loại trường:
+
+- **Positional fields** (trường theo vị trí): truy cập bằng `.$1`, `.$2`, phù hợp khi cặp giá trị ngắn và tự rõ nghĩa.
+- **Named fields** (trường có tên, đặt trong `{}`): truy cập theo tên trường, rõ nghĩa hơn khi có từ ba trường trở lên hoặc các trường có cùng kiểu dữ liệu.
+
+Bạn có thể đặt bí danh bằng `typedef` để chữ ký hàm đọc tự nhiên hơn:
+
+```dart
+// Record có tên trường (named fields)
+typedef BatchSummary = ({
+  List<Task> tasks,
+  List<TaskParseFailure> failures,
+  int urgentTodoCount,
+});
+
+// Record theo vị trí (positional fields) kèm tên gợi ý trong chữ ký
+(String badge, String detail) formatTaskRow(Task task) => switch (task) {
+  TodoTask(:final title, priority: 3) => ('Gấp', title),
+  TodoTask(:final title, :final priority) => ('Chờ làm (P$priority)', title),
+  InProgressTask(:final title, :final assignee, :final progress) => (
+    'Đang làm $progress%',
+    '$title — $assignee',
+  ),
+  DoneTask(
+    :final title,
+    completedAt: DateTime(:final year, :final month, :final day),
+  ) =>
+    (
+      'Xong',
+      '$title ($year-${month.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')})',
+    ),
+};
+```
+
+Lưu ý một chi tiết nhỏ ở kiểu trả về `(String badge, String detail)`: tên `badge` và `detail` ở trường vị trí chỉ là nhãn tài liệu giúp IDE hiển thị gợi ý dễ đọc, không đổi kiểu thực sự của record — kiểu thực tế vẫn là `(String, String)`. Ngược lại, tên trường bên trong `{...}` của `BatchSummary` là **một phần cấu thành của kiểu dữ liệu**.
+
+### Destructuring giá trị record
+
+Thay vì gán kết quả vào một biến tạm rồi chấm `summary.tasks`, `row.$1`, `row.$2`, bạn có thể dùng **destructuring** (bóc tách trực tiếp các trường thành biến cục bộ) ngay tại nơi nhận giá trị:
+
+```dart
+final (:tasks, :failures, :urgentTodoCount) = parseTaskBatch(payloads);
+
+for (final task in tasks) {
+  final (badge, detail) = formatTaskRow(task);
+  print('[$badge] ${task.id}: $detail');
+}
+
+// Bỏ qua phần không dùng bằng wildcard _
+final (badgeOnly, _) = formatTaskRow(tasks.first);
+```
+
+Cú pháp `:tasks` là cách viết rút gọn cho `tasks: final tasks` khi tên biến cục bộ trùng với tên trường của record. Ngoài ra, Dart tự động sinh `==` và `hashCode` theo giá trị cho mọi record — hai record cùng cấu trúc và cùng giá trị từng trường sẽ bằng nhau, kể cả khi bạn viết thứ tự named fields khác nhau:
+
+```dart
+final r1 = (id: 't-01', priority: 2);
+final r2 = (priority: 2, id: 't-01');
+print(r1 == r2); // true (đã kiểm chứng trên Dart 3.14.0)
+print(r1.hashCode == r2.hashCode); // true
+```
+
+Tính chất value equality này khiến record rất tiện làm key cho `Map` hoặc phần tử trong `Set`, ví dụ bộ đệm theo cặp `(String projectId, String status)`.
+
+### Structural typing của record khác gì class định danh
+
+Đây là điểm dễ nhầm nhất khi mới dùng record kết hợp với `typedef`.
+
+Record dùng **structural typing** (định kiểu theo cấu trúc): trình biên dịch chỉ nhìn vào "hình dáng" (số trường vị trí, tập tên trường có tên, và kiểu từng trường) để quyết định hai kiểu có tương thích hay không. `typedef` trên record **không tạo ra một kiểu mới** — nó chỉ là tên gọi tắt.
+
+Trong khi đó, `class` dùng **nominal typing** (kiểu định danh): hai class có tên khác nhau luôn là hai kiểu hoàn toàn tách biệt, dù bên trong có cùng một bộ field giống hệt nhau.
+
+Hãy xem ngay sự khác biệt khi biên dịch đoạn code dưới đây:
+
+```dart
+typedef TaskRefRecord = ({String id});
+typedef UserRefRecord = ({String id});
+
+final class TaskRefClass {
+  const TaskRefClass(this.id);
+  final String id;
+}
+
+final class UserRefClass {
+  const UserRefClass(this.id);
+  final String id;
+}
+
+void checkTyping() {
+  TaskRefRecord taskRec = (id: 't-01');
+  UserRefRecord userRec = taskRec; // Hợp lệ: cả hai đều là ({String id})
+  print(userRec.id);
+
+  final taskObj = TaskRefClass('t-01');
+  // UserRefClass userObj = taskObj; // Lỗi biên dịch: invalid_assignment
+}
+```
+
+Ở hai dòng đầu trong `checkTyping()`, Dart cho phép gán `taskRec` vào `userRec` mà không một lời cảnh báo, bởi về mặt cấu trúc cả hai đều là `({String id})`. Nếu ứng dụng của bạn có hai khái niệm nghiệp vụ cùng lưu một chuỗi `id` nhưng tuyệt đối không được truyền nhầm cho nhau (ví dụ `TaskId` và `UserId`), dùng record + `typedef` sẽ **không** bảo vệ được bạn khỏi lỗi truyền ngược tham số.
+
+Bảng dưới tóm tắt sự khác biệt để bạn chọn đúng ngay từ lúc thiết kế:
+
+| Tiêu chí | Record (`(T1, {T2 name})`) | Class (`class`, `final class`, `sealed class`) |
+| --- | --- | --- |
+| Cơ chế kiểu | Structural typing (theo hình dáng trường) | Nominal typing (theo tên khai báo) |
+| So sánh `==` và `hashCode` | Tự động theo giá trị từng trường | Mặc định theo tham chiếu (trừ khi tự override) |
+| Khai báo method / bất biến nghiệp vụ | Không có constructor validation hay method riêng | Có constructor, `assert`, method và đóng gói logic |
+| Hỗ trợ phân nhánh `sealed` | Không (không có kế thừa giữa các record) | Có (`sealed class` + exhaustive `switch`) |
+| Khi nào nên chọn | Giá trị trả về nhiều phần ở phạm vi nội bộ, cặp dữ liệu tạm, composite key cho `Map`/`Set` | Domain model đi qua nhiều tầng (`TodoTask`), kiểu cần phân biệt danh tính (`TaskId` vs `UserId`), trạng thái cần exhaustiveness |
+
+Nguyên tắc mặc định mình khuyên dùng: **chọn record cho giá trị ghép tạm hoặc kết quả trả về nhiều trường trong phạm vi hàm/file, còn dữ liệu nghiệp vụ cốt lõi và kiểu đi qua ranh giới giữa các module thì luôn tạo class**.
+
+## Map patterns, object patterns và xử lý mismatch thay vì ép kiểu
+
+Đã có model rõ ràng rồi, giờ ta đi vào phần quan trọng nhất: biến `Map<String, Object?>` thô thành `TaskParseResult` mà không tự gài bẫy `TypeError`.
+
+### Vì sao ép kiểu thiếu kiểm tra dễ gây lỗi lúc chạy
+
+Cách viết phổ biến nhưng rủi ro khi đọc `Map<String, Object?>` là dùng toán tử ép kiểu `as` ngay trên giá trị lấy ra từ map. Đoạn diff dưới đây đặt cạnh nhau cách viết ép kiểu mù cho nhiệm vụ `'in_progress'` và cách viết kiểm tra bằng map pattern kèm guard `when`:
+
+```code-diff
+title: Ép kiểu thiếu kiểm tra so với map pattern trả về TaskParseFailure
+language: dart
+view: split
+before:
+  label: Ép kiểu bằng as (dễ crash lúc chạy)
+  code: |-
+    InProgressTask parseInProgressUnsafe(Map<String, Object?> raw) {
+      final id = raw['id'] as String;
+      final title = raw['title'] as String;
+      final assignee = raw['assignee'] as String;
+      final progress = raw['progress'] as int;
+
+      return InProgressTask(
+        id: id.trim(),
+        title: title.trim(),
+        assignee: assignee.trim(),
+        progress: progress,
+      );
+    }
+after:
+  label: Map pattern + guard (mismatch an toàn)
+  code: |-
+    TaskParseResult parseInProgressSafe(Map<String, Object?> raw) {
+      if (raw case {
+        'id': String id,
+        'title': String title,
+        'status': 'in_progress',
+        'assignee': String assignee,
+        'progress': int progress,
+      } when id.trim().isNotEmpty &&
+          title.trim().isNotEmpty &&
+          assignee.trim().isNotEmpty &&
+          progress >= 0 &&
+          progress <= 100) {
+        return TaskParsed(
+          InProgressTask(
+            id: id.trim(),
+            title: title.trim(),
+            assignee: assignee.trim(),
+            progress: progress,
+          ),
+        );
+      }
+
+      return TaskParseFailure(
+        code: 'invalid_payload',
+        message: 'Thiếu trường bắt buộc, sai kiểu hoặc tiến độ ngoài 0..100.',
+        raw: raw,
+      );
+    }
+```
+
+Với bản bên trái (`parseInProgressUnsafe`), `dart analyze` báo sạch lỗi. Nhưng ngay khi nhận payload `t-04` có `'progress': '65'`, chương trình lập tức ném `_TypeError: type 'String' is not a subtype of type 'int' in type cast`. Tệ hơn nữa, dù `'progress'` đúng là `int` nhưng mang giá trị `150` hay `-10`, bản ép kiểu vẫn nuốt trôi dữ liệu vô lý đó vào model.
+
+Ở bản bên phải (`parseInProgressSafe`), `if (raw case {...} when ...)` là một **ngữ cảnh refutable** (cho phép pattern không khớp). Khi `'progress'` là `'65'`, bị thiếu key, là `null`, hoặc vượt ngoài khoảng `0..100`, pattern đơn giản **mismatch** — không có ngoại lệ nào bị ném ra — và luồng chạy rơi thẳng xuống câu lệnh trả về `TaskParseFailure`.
+
+<Callout type="warn" title="Phân biệt refutable và irrefutable context">
+  Trong Dart, `if-case` và `switch` là **refutable context**: pattern không khớp chỉ chuyển sang nhánh khác. Ngược lại, khai báo biến `final {'id': String id} = raw;` là **irrefutable context** (bắt buộc phải khớp). Với `Map<String, Object?>`, analyzer sẽ chặn ngay bằng lỗi `pattern_type_mismatch_in_irrefutable_context`. Nhưng nếu dữ liệu là `Map<String, String>` và bạn viết `final {'id': id} = map;`, code vẫn biên dịch qua và sẽ ném `StateError: Bad state: Pattern matching error` lúc chạy nếu map thiếu key `'id'`. Do đó, không bao giờ dùng pattern declaration trực tiếp cho map đến từ bên ngoài.
+</Callout>
+
+### Map patterns và guard when trong parseTask
+
+Trước khi ghép nhiều trạng thái vào `switch (raw)`, bạn cần nắm chắc hai quy tắc hoạt động của **map pattern** trong Dart 3 — đây là hai chỗ hay gây bất ngờ nhất nếu bạn suy đoán theo các ngôn ngữ khác:
+
+1. **Cho phép khóa thừa:** Pattern `{'id': String id, 'status': 'todo'}` khớp với mọi `Map` có chứa hai key đó, dù map còn nhiều key khác như `'extraFromApi': true`. Điều này rất có lợi khi backend bổ sung trường mới mà không làm hỏng client cũ.
+2. **Mọi key ghi trong pattern đều bắt buộc tồn tại:** Dart kiểm tra sự tồn tại của từng key (`containsKey`) **kể cả khi subpattern cho phép `null`**. Hãy xem kết quả đã chạy kiểm chứng trên Dart 3.14.0:
+
+```dart
+final withoutNote = <String, Object?>{'id': 't-01'};
+final withNullNote = <String, Object?>{'id': 't-01', 'note': null};
+
+for (final (label, map) in [('missing key', withoutNote), ('explicit null', withNullNote)]) {
+  if (map case {'id': String id, 'note': String? note}) {
+    print('$label -> MATCHED (id=$id, note=$note)');
+  } else {
+    print('$label -> MISMATCH');
+  }
+}
+// Output thực tế:
+// missing key -> MISMATCH
+// explicit null -> MATCHED (id=t-01, note=null)
+```
+
+Chính vì quy tắc số 2, trong `parseTask` ta chỉ đưa các trường **bắt buộc** vào map pattern; trường tùy chọn như `'note'` được đọc tách riêng bằng biểu thức `switch (raw['note'])`.
+
+Hãy đi qua từng bước của hàm `parseTask` (bản rút gọn hai trạng thái `'todo'` và `'done'` để tập trung vào cơ chế khớp; bản đủ ba trạng thái nằm ở phần chương trình CLI phía dưới):
+
+```code-walkthrough
+title: Cách parseTask kết hợp map pattern, guard when và fallback lỗi
+language: dart
+snapshots:
+  - id: parse-task
+    title: parse_task.dart
+    code: |-
+      TaskParseResult parseTask(Map<String, Object?> raw) {
+        switch (raw) {
+          case {
+            'id': String id,
+            'title': String title,
+            'status': 'todo',
+            'priority': int priority,
+          }
+              when id.trim().isNotEmpty &&
+                  title.trim().isNotEmpty &&
+                  priority >= 1 &&
+                  priority <= 3:
+            final note = switch (raw['note']) {
+              String text when text.trim().isNotEmpty => text.trim(),
+              _ => null,
+            };
+            return TaskParsed(
+              TodoTask(
+                id: id.trim(),
+                title: title.trim(),
+                priority: priority,
+                note: note,
+              ),
+            );
+
+          case {
+            'id': String id,
+            'title': String title,
+            'status': 'done',
+            'completedAt': String completedAtRaw,
+          }
+              when id.trim().isNotEmpty && title.trim().isNotEmpty:
+            final completedAt = DateTime.tryParse(completedAtRaw);
+            if (completedAt == null) {
+              return TaskParseFailure(
+                code: 'invalid_completed_at',
+                message: 'Trường "completedAt" không đúng định dạng ISO-8601.',
+                raw: raw,
+              );
+            }
+            return TaskParsed(
+              DoneTask(
+                id: id.trim(),
+                title: title.trim(),
+                completedAt: completedAt.toUtc(),
+              ),
+            );
+
+          case {'status': String status}
+              when status != 'todo' && status != 'done':
+            return TaskParseFailure(
+              code: 'unsupported_status',
+              message: 'Trạng thái "$status" chưa được hỗ trợ.',
+              raw: raw,
+            );
+
+          default:
+            return TaskParseFailure(
+              code: 'invalid_payload',
+              message: 'Thiếu trường bắt buộc, sai kiểu hoặc giá trị ngoài phạm vi.',
+              raw: raw,
+            );
+        }
+      }
+steps:
+  - id: todo-pattern
+    snapshot: parse-task
+    title: Khớp đồng thời tên key, kiểu tĩnh và giá trị hằng
+    description: Nhánh này chỉ khớp khi map chứa đủ 4 key, 'status' đúng bằng 'todo', còn 'id', 'title' là String và 'priority' là int. Các key dư như 'extraFromApi' được bỏ qua an toàn.
+    ranges: [[3, 8]]
+  - id: when-guard
+    snapshot: parse-task
+    title: Ràng buộc miền giá trị bằng guard when
+    description: Sau khi khớp kiểu, guard when kiểm tra chuỗi không rỗng và priority nằm trong 1..3. Nếu guard trả về false, nhánh này mismatch và Dart tiếp tục thử các case bên dưới.
+    ranges: [[9, 12]]
+  - id: optional-field
+    snapshot: parse-task
+    title: Đọc trường tùy chọn ngoài map pattern
+    description: Không đặt 'note' vào map pattern để tránh làm mismatch các payload không gửi key 'note'. Dùng switch expression gọn để chuẩn hóa chuỗi không rỗng mà vẫn không cần ép kiểu bằng as.
+    ranges: [[13, 16]]
+  - id: parse-date
+    snapshot: parse-task
+    title: Tách lỗi định dạng ngày thành mã lỗi riêng
+    description: Gọi DateTime.tryParse một lần sau khi đã chắc chắn 'completedAt' là String. Nếu sai định dạng (như 'not-a-date'), trả về mã invalid_completed_at rõ ràng thay vì gộp chung vào invalid_payload.
+    ranges: [[33, 40]]
+  - id: fallback-order
+    snapshot: parse-task
+    title: Phân loại trạng thái lạ trước nhánh default
+    description: Nhánh unsupported_status đứng trước default để tách riêng lỗi hợp đồng API (như status 'archived') với lỗi thiếu trường hoặc sai kiểu dữ liệu.
+    ranges: [[49, 62]]
+```
+
+Một câu hỏi bạn có thể nghĩ ngay lúc này: "Tại sao không dùng luôn `'id': final id as String` hay `'id': final id!` ngay trong map pattern cho ngắn?". Câu trả lời là **cast pattern (`as`) và null-assert pattern (`!`) không tạo ra mismatch** — chúng ném ngoại lệ ngay khi điều kiện không thỏa, làm mất sạch lợi ích bảo vệ của `switch`/`if-case`. Trong refutable context, luôn dùng biến có kiểu (`String id`, `int priority`) thay vì `as` hoặc `!`.
+
+### Object patterns để bóc tách model đã có kiểu
+
+Map pattern xử lý dữ liệu thô ở biên; khi đã có object đúng kiểu như `Task` hoặc `TaskParseResult`, bạn dùng **object pattern** để vừa kiểm tra lớp con, vừa bóc thẳng giá trị từ các field/getter của nó.
+
+Hãy nhìn lại ba cú pháp object pattern hữu ích nhất trong bài toán nhiệm vụ:
+
+1. **Rút gọn tên getter bằng `:final`:** Thay vì viết `TodoTask(title: final title, priority: final priority)`, viết gọn thành `TodoTask(:final title, :final priority)`.
+2. **Kết hợp hằng số hoặc toán tử quan hệ (relational pattern):** `TodoTask(:final title, priority: 3)` chỉ khớp nhiệm vụ có độ ưu tiên đúng bằng 3; còn trong `parseTaskBatch`, `if (task case TodoTask(priority: >= 3))` kiểm tra điều kiện mà không cần mở hẳn một khối `switch`.
+3. **Lồng object pattern (nested pattern):** Với `DoneTask`, bạn có thể bóc luôn các getter của đối tượng `DateTime` nằm bên trong chỉ trong một dòng pattern:
+
+```dart
+case DoneTask(
+  :final title,
+  completedAt: DateTime(:final year, :final month, :final day),
+):
+  print('$title hoàn thành ngày $year-$month-$day');
+```
+
+So với kiểu cũ (`if (task is DoneTask) { final dt = task.completedAt; ... }`), object pattern gom kiểm tra kiểu, kiểm tra điều kiện trường và gán biến cục bộ vào cùng một biểu thức khai báo, giảm hẳn các biến trung gian dễ gõ nhầm.
+
+## Sealed classes và exhaustive switch
+
+Sau một thời gian vận hành, giả sử sản phẩm cần thêm trạng thái thứ tư: `BlockedTask` (nhiệm vụ đang bị chặn kèm lý do).
+
+Nếu `Task` chỉ được khai báo là `abstract class Task`, bất kỳ file hay package nào khác đều có thể kế thừa `Task`. Vì trình biên dịch không thể liệt kê hết tất cả lớp con khả dĩ, nó **không thể** kiểm tra xem `switch (task)` của bạn đã bao phủ đủ trường hợp hay chưa — bắt buộc phải có `default:` hoặc `_ =>`. Khi bạn thêm `BlockedTask`, mọi `switch` cũ vẫn biên dịch thành công và âm thầm rơi vào `default:`, để lọt lỗi ra tận lúc chạy.
+
+Từ khóa **`sealed`** trong Dart 3 khóa chặt điểm hở này:
+
+- **Tập lớp con đóng trong cùng một library:** Mọi lớp con trực tiếp kế thừa hoặc cài đặt `sealed class` phải được khai báo trong cùng một library (cùng file `.dart` hoặc các file `part` của nó). Bên ngoài library đó, không ai có thể `extends`, `implements` hay dùng làm mixin.
+- **Ngầm là `abstract`:** Không thể khởi tạo trực tiếp `Task()`; mọi thực thể bắt buộc phải là một trong các lớp con cụ thể.
+- **Kiểm tra exhaustiveness lúc biên dịch:** Khi bạn `switch` trên một biến kiểu `Task` (hoặc `TaskParseResult`), trình biên dịch đối chiếu từng nhánh với danh sách lớp con trực tiếp. Thiếu bất kỳ lớp con nào, `dart analyze` lập tức báo lỗi `non_exhaustive_switch_expression` (hoặc `non_exhaustive_switch_statement`).
+
+```dart
+sealed class Task {
+  const Task({required this.id, required this.title});
+
+  final String id;
+  final String title;
+}
+
+final class TodoTask extends Task { /* ... */ }
+final class InProgressTask extends Task { /* ... */ }
+final class DoneTask extends Task { /* ... */ }
+```
+
+Bạn để ý các lớp con lá được gắn thêm `final class`. Bản thân `sealed` chỉ khóa việc mở rộng trực tiếp trên `Task`; nếu để `class TodoTask extends Task` không có modifier, code bên ngoài library vẫn có thể `extends TodoTask`. Gắn `final class` cho lớp lá giúp khóa trọn toàn bộ nhánh dữ liệu, đúng tinh thần mô hình hóa trạng thái nghiệp vụ cố định.
+
+<Callout type="warn" title="Đừng dùng wildcard _ => khi switch trên sealed class">
+  Nếu bạn thêm nhánh `_ => ('Khác', task.title)` vào `formatTaskRow(Task task)`, trình biên dịch coi mọi lớp con mới thêm trong tương lai đều đã được xử lý bởi `_ =>`. Bạn sẽ mất sạch cảnh báo biên dịch khi bổ sung `BlockedTask`. Chỉ dùng `_ =>` hoặc `default:` cho kiểu mở (như `Map`, `String`, `int`), **không dùng** cho `sealed class` trừ khi bạn thực sự có lý do gom nhóm các trường hợp còn lại.
+</Callout>
+
+Một chi tiết nữa cần nhớ về sự kết hợp giữa `sealed` và `when`: **một nhánh có điều kiện `when` không được trình biên dịch tính là phủ hết lớp con đó**, vì Dart không chứng minh tĩnh biểu thức boolean bất kỳ trong `when`. Do đó, nếu bạn viết `TodoTask(:final priority) when priority >= 3 => ...`, bạn vẫn phải có một nhánh `TodoTask(...)` không kèm `when` ở phía dưới để `switch` được công nhận là exhaustive.
+
+## Ví dụ Dart CLI hoàn chỉnh và kết quả dart analyze
+
+Bây giờ hãy ghép tất cả các mảnh ghép ở trên thành hai file hoàn chỉnh có thể chạy trực tiếp bằng Dart CLI: một file chuẩn sạch lỗi để chạy xử lý lô 6 payload nhiệm vụ, và một file cố ý kích hoạt ba lỗi phân tích tĩnh quan trọng nhất của bài.
+
+### Chương trình parse và tổng hợp nhiệm vụ
+
+Lưu đoạn mã sau thành `task_parser_demo.dart`:
+
+```dart
+sealed class Task {
+  const Task({required this.id, required this.title});
+
+  final String id;
+  final String title;
+}
+
+final class TodoTask extends Task {
+  const TodoTask({
+    required super.id,
+    required super.title,
+    required this.priority,
+    this.note,
+  });
+
+  final int priority;
+  final String? note;
+}
+
+final class InProgressTask extends Task {
+  const InProgressTask({
+    required super.id,
+    required super.title,
+    required this.assignee,
+    required this.progress,
+  });
+
+  final String assignee;
+  final int progress;
+}
+
+final class DoneTask extends Task {
+  const DoneTask({
+    required super.id,
+    required super.title,
+    required this.completedAt,
+  });
+
+  final DateTime completedAt;
+}
+
+sealed class TaskParseResult {
+  const TaskParseResult();
+}
+
+final class TaskParsed extends TaskParseResult {
+  const TaskParsed(this.task);
+
+  final Task task;
+}
+
+final class TaskParseFailure extends TaskParseResult {
+  const TaskParseFailure({
+    required this.code,
+    required this.message,
+    required this.raw,
+  });
+
+  final String code;
+  final String message;
+  final Map<String, Object?> raw;
+}
+
+typedef BatchSummary = ({
+  List<Task> tasks,
+  List<TaskParseFailure> failures,
+  int urgentTodoCount,
+});
+
+TaskParseResult parseTask(Map<String, Object?> raw) {
+  switch (raw) {
+    case {
+      'id': String id,
+      'title': String title,
+      'status': 'todo',
+      'priority': int priority,
+    }
+        when id.trim().isNotEmpty &&
+            title.trim().isNotEmpty &&
+            priority >= 1 &&
+            priority <= 3:
+      final note = switch (raw['note']) {
+        String text when text.trim().isNotEmpty => text.trim(),
+        _ => null,
+      };
+      return TaskParsed(
+        TodoTask(
+          id: id.trim(),
+          title: title.trim(),
+          priority: priority,
+          note: note,
+        ),
+      );
+
+    case {
+      'id': String id,
+      'title': String title,
+      'status': 'in_progress',
+      'assignee': String assignee,
+      'progress': int progress,
+    }
+        when id.trim().isNotEmpty &&
+            title.trim().isNotEmpty &&
+            assignee.trim().isNotEmpty &&
+            progress >= 0 &&
+            progress <= 100:
+      return TaskParsed(
+        InProgressTask(
+          id: id.trim(),
+          title: title.trim(),
+          assignee: assignee.trim(),
+          progress: progress,
+        ),
+      );
+
+    case {
+      'id': String id,
+      'title': String title,
+      'status': 'done',
+      'completedAt': String completedAtRaw,
+    }
+        when id.trim().isNotEmpty && title.trim().isNotEmpty:
+      final completedAt = DateTime.tryParse(completedAtRaw);
+      if (completedAt == null) {
+        return TaskParseFailure(
+          code: 'invalid_completed_at',
+          message: 'Trường "completedAt" không đúng định dạng ISO-8601.',
+          raw: raw,
+        );
+      }
+      return TaskParsed(
+        DoneTask(
+          id: id.trim(),
+          title: title.trim(),
+          completedAt: completedAt.toUtc(),
+        ),
+      );
+
+    case {'status': String status}
+        when status != 'todo' && status != 'in_progress' && status != 'done':
+      return TaskParseFailure(
+        code: 'unsupported_status',
+        message: 'Trạng thái "$status" chưa được hỗ trợ.',
+        raw: raw,
+      );
+
+    default:
+      return TaskParseFailure(
+        code: 'invalid_payload',
+        message: 'Thiếu trường bắt buộc, sai kiểu hoặc giá trị ngoài phạm vi.',
+        raw: raw,
+      );
+  }
+}
+
+(String badge, String detail) formatTaskRow(Task task) => switch (task) {
+  TodoTask(:final title, priority: 3) => ('Gấp', title),
+  TodoTask(:final title, :final priority) => ('Chờ làm (P$priority)', title),
+  InProgressTask(:final title, :final assignee, :final progress) => (
+    'Đang làm $progress%',
+    '$title — $assignee',
+  ),
+  DoneTask(
+    :final title,
+    completedAt: DateTime(:final year, :final month, :final day),
+  ) =>
+    (
+      'Xong',
+      '$title ($year-${month.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')})',
+    ),
+};
+
+BatchSummary parseTaskBatch(List<Map<String, Object?>> payloads) {
+  final tasks = <Task>[];
+  final failures = <TaskParseFailure>[];
+  var urgentTodoCount = 0;
+
+  for (final raw in payloads) {
+    switch (parseTask(raw)) {
+      case TaskParsed(:final task):
+        tasks.add(task);
+        if (task case TodoTask(priority: >= 3)) {
+          urgentTodoCount++;
+        }
+      case final TaskParseFailure failure:
+        failures.add(failure);
+    }
+  }
+
+  return (
+    tasks: tasks,
+    failures: failures,
+    urgentTodoCount: urgentTodoCount,
+  );
+}
+
+void main() {
+  final payloads = <Map<String, Object?>>[
+    {
+      'id': 't-01',
+      'title': 'Kiểm thử màn hình đăng nhập',
+      'status': 'todo',
+      'priority': 3,
+      'note': '  Ưu tiên trước bản release  ',
+      'extraFromApi': true,
+    },
+    {
+      'id': 't-02',
+      'title': 'Tối ưu danh sách nhiệm vụ',
+      'status': 'in_progress',
+      'assignee': 'Minh Anh',
+      'progress': 65,
+    },
+    {
+      'id': 't-03',
+      'title': 'Cập nhật icon thông báo',
+      'status': 'done',
+      'completedAt': '2026-11-10T09:30:00Z',
+    },
+    {
+      'id': 't-04',
+      'title': 'Nhiệm vụ sai kiểu tiến độ',
+      'status': 'in_progress',
+      'assignee': 'Hoàng Nam',
+      'progress': '65',
+    },
+    {
+      'id': 't-05',
+      'title': 'Nhiệm vụ sai trạng thái',
+      'status': 'archived',
+    },
+    {
+      'id': 't-06',
+      'title': 'Nhiệm vụ sai ngày hoàn thành',
+      'status': 'done',
+      'completedAt': 'not-a-date',
+    },
+  ];
+
+  final (:tasks, :failures, :urgentTodoCount) = parseTaskBatch(payloads);
+
+  print('Hợp lệ: ${tasks.length} | Lỗi: ${failures.length} | Việc gấp: $urgentTodoCount');
+  for (final task in tasks) {
+    final (badge, detail) = formatTaskRow(task);
+    print('[$badge] ${task.id}: $detail');
+  }
+  for (final failure in failures) {
+    print('[LỖI:${failure.code}] ${failure.raw['id'] ?? 'unknown'} -> ${failure.message}');
+  }
+}
+```
+
+### Quan sát mã lỗi analyzer với sealed và pattern
+
+File thứ hai (`task_parser_errors.dart`) cố ý gom ba tình huống điển hình: quên xử lý một lớp con của `sealed class`, dùng refutable map pattern trong irrefutable declaration, và gán chéo hai class định danh (đặt ngay cạnh cặp `typedef` record để thấy sự tương phản):
+
+```dart
+sealed class TaskState {
+  const TaskState();
+}
+
+final class TodoState extends TaskState {
+  const TodoState(this.priority);
+  final int priority;
+}
+
+final class DoneState extends TaskState {
+  const DoneState();
+}
+
+final class BlockedState extends TaskState {
+  const BlockedState(this.reason);
+  final String reason;
+}
+
+// 1. Lỗi thiếu nhánh BlockedState khi switch trên sealed class
+String labelFor(TaskState state) => switch (state) {
+  TodoState(:final priority) => 'Chờ làm P$priority',
+  DoneState() => 'Hoàn thành',
+};
+
+// 2. Lỗi dùng refutable map pattern trong irrefutable declaration
+void badDestructure(Map<String, Object?> raw) {
+  final {'id': String id} = raw;
+  print(id);
+}
+
+// 3. So sánh structural typing (record) và nominal typing (class)
+typedef TaskRefRecord = ({String id});
+typedef UserRefRecord = ({String id});
+
+final class TaskRefClass {
+  const TaskRefClass(this.id);
+  final String id;
+}
+
+final class UserRefClass {
+  const UserRefClass(this.id);
+  final String id;
+}
+
+void checkTyping() {
+  TaskRefRecord taskRec = (id: 't-01');
+  UserRefRecord userRec = taskRec; // Hợp lệ: structural typing
+  print(userRec.id);
+
+  final taskObj = TaskRefClass('t-01');
+  UserRefClass userObj = taskObj; // Lỗi: nominal typing
+  print(userObj.id);
+}
+```
+
+Phiên terminal dưới đây ghi lại đúng kết quả thực tế khi chạy `dart analyze` và `dart run` trên Dart SDK 3.14.0:
+
+```terminal-session
+title: Kiểm chứng task_parser_demo.dart và các mã lỗi analyzer
+description: Kết quả thực tế quan sát trên Dart SDK 3.14.0 trong thư mục dự án tạm có pubspec.yaml (sdk ^3.5.0).
+context:
+  kind: local
+  label: Dart 3.14.0
+  cwd: ~/task_records_patterns_demo
+steps:
+  - id: analyze-demo
+    title: Phân tích file parse nhiệm vụ hoàn chỉnh
+    command: dart analyze task_parser_demo.dart
+    outputs:
+      - stream: stdout
+        text: |-
+          Analyzing task_parser_demo.dart...
+          No issues found!
+    expected: Không có lỗi hay cảnh báo tĩnh nào.
+    exitCode: 0
+  - id: run-demo
+    title: Chạy bộ parse với 3 payload hợp lệ và 3 payload lỗi
+    command: dart run task_parser_demo.dart
+    outputs:
+      - stream: stdout
+        text: |-
+          Hợp lệ: 3 | Lỗi: 3 | Việc gấp: 1
+          [Gấp] t-01: Kiểm thử màn hình đăng nhập
+          [Đang làm 65%] t-02: Tối ưu danh sách nhiệm vụ — Minh Anh
+          [Xong] t-03: Cập nhật icon thông báo (2026-11-10)
+          [LỖI:invalid_payload] t-04 -> Thiếu trường bắt buộc, sai kiểu hoặc giá trị ngoài phạm vi.
+          [LỖI:unsupported_status] t-05 -> Trạng thái "archived" chưa được hỗ trợ.
+          [LỖI:invalid_completed_at] t-06 -> Trường "completedAt" không đúng định dạng ISO-8601.
+    expected: Cả 3 payload lỗi đều rẽ sang TaskParseFailure theo đúng mã lỗi, không ném TypeError.
+    exitCode: 0
+  - id: analyze-errors
+    title: Quan sát 3 mã lỗi tĩnh trên task_parser_errors.dart
+    command: dart analyze task_parser_errors.dart
+    outputs:
+      - stream: stdout
+        text: |-
+          Analyzing task_parser_errors.dart...
+
+            error - task_parser_errors.dart:20:37 - The type 'TaskState' isn't exhaustively matched by the switch cases since it doesn't match the pattern 'BlockedState()'. Try adding a wildcard pattern or cases that match 'BlockedState()'. - non_exhaustive_switch_expression
+            error - task_parser_errors.dart:27:16 - The matched value of type 'Object?' isn't assignable to the required type 'String'. Try changing the required type of the pattern, or the matched value type. - pattern_type_mismatch_in_irrefutable_context
+            error - task_parser_errors.dart:51:26 - A value of type 'TaskRefClass' can't be assigned to a variable of type 'UserRefClass'. Try changing the type of the variable, or casting the right-hand type to 'UserRefClass'. - invalid_assignment
+
+          3 issues found.
+        annotations:
+          - id: non-exhaustive
+            title: Báo đích danh lớp con bị thiếu
+            description: Analyzer chỉ rõ BlockedState() chưa có nhánh xử lý trong switch expression.
+            ranges: [[3, 3]]
+          - id: irrefutable-mismatch
+            title: Chặn destructure kiểu chưa chắc khớp
+            description: Không cho dùng pattern String trực tiếp khi giá trị lấy từ map có kiểu tĩnh Object?.
+            ranges: [[4, 4]]
+          - id: nominal-class
+            title: Class định danh chặn gán chéo kiểu
+            description: Dòng 47 gán record TaskRefRecord sang UserRefRecord không báo lỗi, nhưng dòng 51 gán class thì bị chặn ngay.
+            ranges: [[5, 5]]
+    expected: Exit code 3 kèm đúng 3 mã lỗi tĩnh ở cuối mỗi dòng.
+    exitCode: 3
+```
+
+Tra cứu nhanh ý nghĩa ba mã lỗi vừa quan sát:
+
+| Mã lỗi analyzer | Ý nghĩa | Cách sửa ưu tiên |
+| --- | --- | --- |
+| `non_exhaustive_switch_expression` / `non_exhaustive_switch_statement` | Biểu thức hoặc lệnh `switch` trên `sealed` / `enum` / `bool` còn thiếu ít nhất một trường hợp (hoặc nhánh đang có `when` guard mà thiếu nhánh không guard). | Bổ sung `case` tường minh cho lớp con còn thiếu; tránh thêm `_ =>` theo thói quen. |
+| `pattern_type_mismatch_in_irrefutable_context` | Kiểu tĩnh vế phải không chắc chắn khớp với pattern trong khai báo biến hoặc phép gán. | Đưa pattern vào `if-case` hoặc `switch` (refutable context) để xử lý nhánh mismatch. |
+| `invalid_assignment` | Gán một giá trị sang biến có kiểu định danh khác không tương thích (như `TaskRefClass` sang `UserRefClass`). | Giữ đúng kiểu định danh hoặc viết hàm chuyển đổi tường minh thay vì ép kiểu. |
+
+## Lỗi dễ gặp khi dùng records, patterns và sealed classes
+
+1. **Đưa trường tùy chọn (`'note': String? note`) vào thẳng map pattern:** Như đã kiểm chứng ở trên, map pattern yêu cầu key phải tồn tại trong map. Nếu payload không gửi key `'note'`, cả nhánh `'todo'` sẽ mismatch dù subpattern chấp nhận `null`. Chỉ liệt kê trường bắt buộc trong map pattern và đọc trường tùy chọn ở phần thân nhánh.
+2. **Dùng pattern declaration cho map bên ngoài (`final {'id': id} = map;`):** Với `Map<String, Object?>`, analyzer chặn ngay. Nguy hiểm hơn là với `Map<String, String>`: code biên dịch sạch nhưng sẽ ném `StateError: Bad state: Pattern matching error` lúc chạy nếu map thiếu key `'id'`. Luôn dùng `if-case` hoặc `switch` khi key chưa được bảo đảm tồn tại.
+3. **Nhét `as` hoặc `!` vào trong pattern để "qua mắt" kiểu `Object?`:** Viết `'progress': final progress as int` trong `case` làm mất cơ chế mismatch an toàn và ném `_TypeError` ngay khi giá trị là `'65'`. Dùng variable pattern có kiểu (`'progress': int progress`) để mismatch rẽ sang nhánh lỗi.
+4. **Thêm `_ =>` hoặc `default:` vào `switch` trên `sealed class`:** Tiện tay thêm nhánh gom chung sẽ vô hiệu hóa luôn kiểm tra exhaustiveness — lý do chính để bạn chọn `sealed`. Khi thêm trạng thái mới sau này, trình biên dịch sẽ im lặng bỏ qua chỗ bị quên.
+5. **Tưởng `typedef` trên record tạo ra kiểu định danh riêng:** `typedef TaskId = ({String id})` và `typedef UserId = ({String id})` hoàn toàn gán lẫn cho nhau được vì record dùng structural typing. Nếu cần chống truyền nhầm tham số cùng kiểu nền, hãy dùng `class` (hoặc `extension type` khi cần zero-cost wrapper).
+
+## Bước tự kiểm
+
+Thực hành nhanh ba bước sau trong một thư mục tạm ngoài dự án chính để tự xác nhận các cơ chế biên dịch và runtime vừa học:
+
+<Steps>
+<Step>
+
+### Chạy thành công bộ parse nhiệm vụ
+
+Tạo thư mục tạm có `pubspec.yaml` (`environment: { sdk: ^3.5.0 }`) và lưu `task_parser_demo.dart`. Chạy `dart analyze task_parser_demo.dart` rồi `dart run task_parser_demo.dart`. Thành công khi analyzer báo `No issues found!` và output in đúng `Hợp lệ: 3 | Lỗi: 3 | Việc gấp: 1` kèm ba mã lỗi `invalid_payload`, `unsupported_status`, `invalid_completed_at`.
+
+</Step>
+<Step>
+
+### Tự kích hoạt lỗi non-exhaustive switch khi thêm trạng thái mới
+
+Thêm lớp con mới ngay dưới `DoneTask` trong `task_parser_demo.dart`:
+
+```dart
+final class BlockedTask extends Task {
+  const BlockedTask({
+    required super.id,
+    required super.title,
+    required this.reason,
+  });
+
+  final String reason;
+}
+```
+
+Chưa vội sửa `formatTaskRow`, hãy chạy `dart analyze task_parser_demo.dart`. Bạn sẽ thấy analyzer chặn ngay với lỗi `non_exhaustive_switch_expression` và chỉ đích danh `BlockedTask()`. Sau đó thử bổ sung nhánh `BlockedTask` vào cả `parseTask` và `formatTaskRow` cho tới khi `dart analyze` xanh trở lại.
+
+</Step>
+<Step>
+
+### Kiểm chứng bẫy thiếu key trong map pattern
+
+Trong nhánh `'todo'` của `parseTask`, thử thêm dòng `'note': String? note,` vào map pattern rồi xóa key `'note'` khỏi payload `'t-01'` trong `main()`. Chạy lại `dart run task_parser_demo.dart`: bạn sẽ thấy `t-01` bị đẩy sang `[LỖI:invalid_payload]` dù kiểu subpattern là `String?`. Hoàn tác lại bước này để giữ nguyên cách đọc `'note'` ngoài map pattern.
+
+</Step>
+</Steps>
+
+## Tài liệu tham khảo và bài tiếp theo
+
+Nguồn chính thức từ đội ngũ Dart để tra cứu đầy đủ cú pháp pattern và bảng ma trận class modifiers:
+
+- [Records — dart.dev](https://dart.dev/language/records)
+- [Patterns — dart.dev](https://dart.dev/language/patterns)
+- [Pattern types — dart.dev](https://dart.dev/language/pattern-types)
+- [Class modifiers (`sealed`, `final`) — dart.dev](https://dart.dev/language/class-modifiers)
+- [Diagnostic messages — dart.dev](https://dart.dev/tools/diagnostics)
+
+<Cards>
+  <Card
+    title="Lớp, generics và mixins"
+    href="/docs/dart/lop-generics-va-mixins/"
+    description="Ôn lại thiết kế class, constructor, interface và generics làm nền cho sealed hierarchy."
+  />
+  <Card
+    title="Future, async/await và Stream"
+    href="/docs/dart/future-va-stream/"
+    description="Đưa bộ parse dữ liệu vào luồng bất đồng bộ khi tải danh sách nhiệm vụ từ mạng."
+  />
+  <Card
+    title="HTTP và JSON"
+    href="/docs/du-lieu-va-kien-truc/http-va-json/"
+    description="Áp dụng kỹ thuật giải mã JSON và xử lý lỗi payload trong kiến trúc gọi API của ứng dụng Flutter."
+  />
+</Cards>

@@ -3,8 +3,704 @@ title: "Phát hành Android và iOS"
 description: "Chuẩn bị versioning, ký bản build và phân phối qua các kho ứng dụng."
 ---
 
-Chuẩn bị versioning, ký bản build và phân phối qua các kho ứng dụng.
+Ứng dụng chạy mượt bằng `flutter run` trên máy cá nhân vẫn cách một bản phát hành thực thụ khá xa. Ở chế độ debug, Flutter dùng chứng chỉ ký tạm, tự bật quyền truy cập mạng trên Android để nối DevTools, giữ lại toàn bộ thông tin gỡ lỗi và không cần đối chiếu mã định danh hay số phiên bản với bất kỳ kho ứng dụng nào. Khi chuyển sang phát hành, hai hệ sinh thái Android và iOS tách thành hai đường ống hoàn toàn khác nhau: Android đóng gói **Android App Bundle** (`.aab`) và ký bằng khóa tải lên (**upload key**), còn iOS bắt buộc build trên macOS có Xcode để tạo **archive** (`.xcarchive`) và xuất gói `.ipa` gắn với chứng chỉ phân phối của Apple.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Bài này dẫn bạn đi trọn quy trình chuẩn bị một bản release di động có thể kiểm chứng được — từ danh sách kiểm tra trước khi build (**preflight**), quy ước `version` / `build number`, thiết lập chữ ký riêng cho Android và iOS, thử nghiệm qua kênh nội bộ và TestFlight, cho tới giám sát lỗi sau khi ra mắt và ứng phó khi gặp sự cố trong giới hạn rollback của hai kho ứng dụng.
+
+<Callout type="info" title="Phạm vi bài viết và môi trường kiểm chứng">
+  Bài này kế thừa kiến thức về tách môi trường và CI ở bài [Flavors và CI](/docs/kiem-thu-va-phat-hanh/flavors-va-ci/). Quy trình không chạy bước tải tệp thực tế lên Google Play hay App Store Connect, không nhúng bí mật thật và không chốt cứng các quy định có thể thay đổi theo thời điểm của hai kho ứng dụng (như mức `targetSdk` tối thiểu hằng năm, số lượng tester hay thời gian xét duyệt — hãy đối chiếu trực tiếp trang tài liệu chính thức của Google Play và Apple trước mỗi đợt nộp bản).
+
+  Nhánh Android trong bài (tạo keystore tạm bằng `keytool`, cấu hình `android/app/build.gradle.kts`, chạy `flutter build appbundle --release` kèm `--build-name`, `--build-number`, `--obfuscate`, `--split-debug-info`, xác minh chứng chỉ bằng `keytool -printcert` và chạy `flutter analyze` / `flutter test` cho hook bắt lỗi) đã được kiểm chứng cục bộ trên **Flutter 3.50.1**, **Dart 3.14.0** và **Android SDK 36.0.0** (Ubuntu Linux). Nhánh iOS (`flutter build ipa`, Xcode archive) đòi hỏi macOS và Xcode nên chưa chạy build thực tế trên môi trường kiểm chứng này; các lệnh và đường dẫn iOS được đối chiếu trực tiếp với [tài liệu chính thức của Flutter](https://docs.flutter.dev/deployment/ios) và cấu trúc dự án `ios/` sinh ra từ Flutter 3.50.1.
 </Callout>
+
+## Mục lục
+
+- [Vì sao build chạy xanh ở máy bạn vẫn chưa sẵn sàng lên kho ứng dụng?](#vì-sao-build-chạy-xanh-ở-máy-bạn-vẫn-chưa-sẵn-sàng-lên-kho-ứng-dụng)
+- [Preflight trước khi đóng gói bản phát hành](#preflight-trước-khi-đóng-gói-bản-phát-hành)
+- [Quản lý version và build number xuyên suốt hai nền tảng](#quản-lý-version-và-build-number-xuyên-suốt-hai-nền-tảng)
+  - [Ánh xạ từ pubspec.yaml sang Android và iOS](#ánh-xạ-từ-pubspecyaml-sang-android-và-ios)
+  - [Ghi đè bằng cờ build và tránh đụng độ versionCode](#ghi-đè-bằng-cờ-build-và-tránh-đụng-độ-versioncode)
+- [Nhánh Android: cấu hình ký bản build và đóng gói App Bundle](#nhánh-android-cấu-hình-ký-bản-build-và-đóng-gói-app-bundle)
+  - [Upload key khác gì App signing key trên Google Play?](#upload-key-khác-gì-app-signing-key-trên-google-play)
+  - [Tạo upload keystore, key.properties và sửa build.gradle.kts](#tạo-upload-keystore-keyproperties-và-sửa-buildgradlekts)
+  - [Đóng gói AAB, obfuscate và lưu file symbols](#đóng-gói-aab-obfuscate-và-lưu-file-symbols)
+- [Nhánh iOS: ký ứng dụng, archive và xuất IPA](#nhánh-ios-ký-ứng-dụng-archive-và-xuất-ipa)
+  - [Điều kiện môi trường và mô hình ký của Apple](#điều-kiện-môi-trường-và-mô-hình-ký-của-apple)
+  - [Kiểm tra Runner.xcworkspace và tạo archive bằng flutter build ipa](#kiểm-tra-runnerxcworkspace-và-tạo-archive-bằng-flutter-build-ipa)
+- [Thử nghiệm qua kênh nội bộ và TestFlight trước khi mở rộng](#thử-nghiệm-qua-kênh-nội-bộ-và-testflight-trước-khi-mở-rộng)
+  - [Android: kiểm tra AAB bằng bundletool và Google Play Internal Testing](#android-kiểm-tra-aab-bằng-bundletool-và-google-play-internal-testing)
+  - [iOS: kiểm tra archive bằng Validate App và phân phối qua TestFlight](#ios-kiểm-tra-archive-bằng-validate-app-và-phân-phối-qua-testflight)
+- [Giám sát sau phát hành và giới hạn rollback trên di động](#giám-sát-sau-phát-hành-và-giới-hạn-rollback-trên-di-động)
+  - [Gắn hook bắt lỗi toàn cục và giải mã stack trace](#gắn-hook-bắt-lỗi-toàn-cục-và-giải-mã-stack-trace)
+  - [Vì sao không thể rollback ứng dụng di động như triển khai web?](#vì-sao-không-thể-rollback-ứng-dụng-di-động-như-triển-khai-web)
+- [Lỗi dễ gặp khi phát hành Android và iOS](#lỗi-dễ-gặp-khi-phát-hành-android-và-ios)
+- [Bước tự kiểm](#bước-tự-kiểm)
+  - [Tự dựng và xác minh chữ ký bản Android App Bundle](#tự-dựng-và-xác-minh-chữ-ký-bản-android-app-bundle)
+  - [Xác minh cấu hình chặn rò rỉ secret và build release khi thiếu key.properties](#xác-minh-cấu-hình-chặn-rò-rỉ-secret-và-build-release-khi-thiếu-keyproperties)
+  - [Kiểm tra hook bắt lỗi release bằng flutter analyze và flutter test](#kiểm-tra-hook-bắt-lỗi-release-bằng-flutter-analyze-và-flutter-test)
+  - [Rà soát nhánh iOS trên máy macOS khi sẵn sàng](#rà-soát-nhánh-ios-trên-máy-macos-khi-sẵn-sàng)
+- [Tài liệu tham khảo và bài tiếp theo](#tài-liệu-tham-khảo-và-bài-tiếp-theo)
+
+## Vì sao build chạy xanh ở máy bạn vẫn chưa sẵn sàng lên kho ứng dụng?
+
+Khi bạn gõ `flutter run`, Flutter chạy ở chế độ **debug** dùng trình biên dịch JIT (*Just-In-Time*) để hỗ trợ Hot Reload. Bản **release** lại biên dịch mã Dart sang mã máy gốc AOT (*Ahead-Of-Time*), lược bỏ phần lớn câu kiểm tra `assert(...)`, bật **tree-shaking** (cắt bỏ glyph font và mã không dùng tới) và bật **R8** (trình thu gọn và làm rối mã native trên Android). Những thay đổi này khiến nhiều lỗi không hề lộ mặt trong lúc phát triển nhưng lập tức nổ ra trên bản release — chẳng hạn app quên khai báo quyền `INTERNET` trong `AndroidManifest.xml`, hoặc mã dựa vào `runtimeType.toString()` bị gãy sau khi bật làm rối mã (**obfuscate**).
+
+Quan trọng hơn, từ cùng một mã nguồn Dart và `pubspec.yaml`, đường ống đóng gói sẽ rẽ thành hai nhánh có hiện vật (**artifact**), cơ chế ký số và kênh phân phối hoàn toàn tách biệt. Sơ đồ dưới đây phác họa hai nhánh đó cùng kho lưu trữ file ký hiệu gỡ lỗi (**symbols**) phục vụ điều tra crash về sau.
+
+```d2 title="Hai nhánh đóng gói phát hành Android và iOS từ cùng một mã nguồn Flutter"
+direction: right
+
+shared: "Nguồn chung trong dự án" {
+  code: "Mã nguồn Dart + pubspec.yaml\n(version: x.y.z+n)"
+  preflight: "Preflight\n(analyze, test, manifest, secrets)"
+  code -> preflight: "kiểm tra trước build"
+}
+
+android: "Nhánh Android (Linux / macOS / Windows)" {
+  a_sign: "Upload Keystore (.jks)\n+ android/key.properties"
+  a_build: "flutter build appbundle\n(--release, --obfuscate)"
+  a_aab: "app-release.aab\n(ký bằng upload key)"
+  a_play: "Google Play Console\nPlay App Signing -> Internal Testing\n-> Staged Rollout"
+  a_sign -> a_build: "Gradle nạp signingConfig"
+  a_build -> a_aab: "xuất bundle"
+  a_aab -> a_play: "tải lên & ký lại bằng\napp signing key"
+}
+
+ios: "Nhánh iOS (Bắt buộc macOS + Xcode)" {
+  i_sign: "Distribution Certificate\n+ Provisioning Profile"
+  i_build: "flutter build ipa\n(--release, --obfuscate)"
+  i_out: ".xcarchive + .ipa\n(ký theo export method)"
+  i_asc: "App Store Connect\nValidate -> TestFlight\n-> Phased Release"
+  i_sign -> i_build: "Xcode ký archive"
+  i_build -> i_out: "đóng gói & xuất IPA"
+  i_out -> i_asc: "tải lên qua Transporter /\nXcode / altool"
+}
+
+symbols: "Kho lưu trữ Symbols\n(theo từng version + build)\napp.*.symbols + dSYM" {
+  shape: cylinder
+}
+
+shared.preflight -> android.a_build: "nhánh Android"
+shared.preflight -> ios.i_build: "nhánh iOS"
+android.a_build -> symbols: "lưu --split-debug-info"
+ios.i_build -> symbols: "lưu --split-debug-info\nvà dSYM từ .xcarchive"
+```
+
+Nhìn vào sơ đồ trên, bạn thấy có hai thứ **không thể thay thế cho nhau**: một là khóa ký và chứng chỉ của từng nền tảng, hai là thư mục symbols tương ứng với đúng bản build vừa xuất. Nếu bạn đánh mất bộ file `.symbols` sau khi bật `--obfuscate`, báo cáo crash gửi về từ máy người dùng sẽ chỉ còn địa chỉ bộ nhớ và tên ký hiệu đã bị mã hóa, gần như không thể đọc lại ra dòng mã Dart gốc.
+
+## Preflight trước khi đóng gói bản phát hành
+
+Trước khi đụng tới lệnh `flutter build`, hãy chạy qua một vòng **preflight** ngắn để chặn những lỗi sơ đẳng nhưng tốn hàng giờ xây lại bản build hoặc chờ xét duyệt lại trên kho ứng dụng.
+
+| Hạng mục kiểm tra | Chỗ cần rà soát | Lỗi hay bị bỏ sót nhất |
+| --- | --- | --- |
+| **Mã định danh ứng dụng** | `applicationId` trong `android/app/build.gradle.kts` và `PRODUCT_BUNDLE_IDENTIFIER` trong Xcode | Để nguyên `com.example.*` từ template `flutter create` — cả hai kho đều từ chối hoặc khóa cứng tên gói không đổi được sau lần nộp đầu tiên. |
+| **Tên hiển thị và icon** | `android:label` trong `AndroidManifest.xml`, `CFBundleDisplayName` trong `ios/Runner/Info.plist`, bộ icon adaptive (Android) và `Assets.xcassets` (iOS) | Để nguyên tên kỹ thuật dạng `taskboard_release` hoặc quên thay icon chữ F mặc định của Flutter. |
+| **Quyền truy cập nền tảng** | `android/app/src/main/AndroidManifest.xml` và `ios/Runner/Info.plist` | Thiếu `<uses-permission android:name="android.permission.INTERNET"/>` ở Android release (debug tự có nên không phát hiện), hoặc thiếu chuỗi giải thích quyền (`NSCameraUsageDescription`, `NSPhotoLibraryUsageDescription`...) trên iOS khiến Apple từ chối ngay lúc kiểm duyệt. |
+| **Chất lượng mã và test** | `flutter analyze` và `flutter test` | Đóng gói nhầm nhánh có cảnh báo lỗi tĩnh hoặc test đỏ, hoặc để sót biến `--dart-define` trỏ vào máy chủ staging. |
+| **Vệ sinh bí mật và Git** | `git status --ignored`, `android/.gitignore`, cấu hình CI secrets | Vô tình commit `key.properties`, file `.jks`/`.keystore`, file `.p12`, khóa `.p8` của App Store Connect hoặc nhúng API secret cứng trong code Dart. |
+
+Một chi tiết nhỏ nhưng rất đáng nhớ về `AndroidManifest.xml`: template mặc định do `flutter create` tạo ra chỉ bật quyền `INTERNET` trong bản manifest dành cho `debug` và `profile`, còn file `android/app/src/main/AndroidManifest.xml` **không có sẵn dòng quyền này**. Nếu ứng dụng của bạn có gọi HTTP, hãy kiểm tra chắc chắn thẻ `<uses-permission android:name="android.permission.INTERNET"/>` nằm ngay dưới thẻ gốc `<manifest>` trước khi tạo bản release.
+
+Nói ngắn gọn: chỉ bấm chạy build phát hành khi `flutter analyze` không còn lỗi, bộ test tự động đã xanh, mã định danh không còn tiền tố `com.example`, và lệnh `git status` không có bất kỳ file khóa ký nào đang chờ commit.
+
+## Quản lý version và build number xuyên suốt hai nền tảng
+
+Mỗi lần đẩy bản mới lên Google Play hay App Store Connect, kho ứng dụng cần phân biệt hai thông tin riêng: **tên phiên bản hiển thị cho người dùng** (ví dụ `1.2.0`) và **số thứ tự bản build nội bộ** (ví dụ `42`) để hệ điều hành biết bản nào mới hơn bản nào khi cập nhật.
+
+### Ánh xạ từ pubspec.yaml sang Android và iOS
+
+Flutter cho phép khai báo một nguồn duy nhất trong `pubspec.yaml` theo định dạng `version: <build-name>+<build-number>`:
+
+```yaml
+# pubspec.yaml
+name: taskboard_release
+description: "Ứng dụng quản lý công việc nội bộ."
+publish_to: 'none'
+version: 1.2.0+42
+```
+
+Khi chạy lệnh build, công cụ Flutter tự truyền hai phần này xuống cả hai dự án native thông qua các biến sinh tự động:
+
+| Thành phần trong `pubspec.yaml` | Ví dụ | Ánh xạ sang Android (`build.gradle.kts`) | Ánh xạ sang iOS (`Info.plist`) | Vai trò |
+| --- | --- | --- | --- | --- |
+| Phần trước dấu `+` (`--build-name`) | `1.2.0` | `versionName` (`flutter.versionName`) | `CFBundleShortVersionString` (`$(FLUTTER_BUILD_NAME)`) | Chuỗi phiên bản hiển thị trên trang cửa hàng cho người dùng xem. |
+| Phần sau dấu `+` (`--build-number`) | `42` | `versionCode` (`flutter.versionCode`) | `CFBundleVersion` (`$(FLUTTER_BUILD_NUMBER)`) | Số định danh nội bộ của từng bản tải lên để kho ứng dụng sắp thứ tự cập nhật. |
+
+Điểm khác nhau quan trọng giữa hai nền tảng nằm ở quy tắc tăng số build:
+
+- **Android (`versionCode`)**: phải là một **số nguyên dương tăng nghiêm ngặt** trên toàn bộ lịch sử ứng dụng (bản sau phải lớn hơn mọi bản đã tải lên trước đó, dù bạn giữ nguyên hay nâng `versionName`). Bạn không thể tái sử dụng hoặc giảm `versionCode` đã nộp lên Play Console.
+- **iOS (`CFBundleVersion`)**: phải là chuỗi số dương phân tách bằng dấu chấm (như `42` hoặc `42.1`) và phải **duy nhất và lớn hơn** các build trước đó trong cùng một phiên bản `CFBundleShortVersionString` khi đã tải lên App Store Connect.
+
+Mặc định, mình khuyên bạn dùng **một số nguyên tăng đều toàn cục** cho cả Android và iOS (ví dụ gắn với số chạy CI hoặc số thứ tự release như `42`, `43`, `44`). Cách này đáp ứng luật khắt khe hơn của Android, đồng thời tránh hoàn toàn cảnh trên TestFlight là build `1.2.0 (4)` còn trên Play Console là `1.2.0 (19)` khiến cả đội khó tra chéo khi người dùng báo lỗi.
+
+### Ghi đè bằng cờ build và tránh đụng độ versionCode
+
+Bạn không nhất thiết phải sửa `pubspec.yaml` cho từng lần thử nghiệm trên CI. Cả `flutter build appbundle` lẫn `flutter build ipa` đều hỗ trợ hai cờ `--build-name` và `--build-number` để ghi đè giá trị trong `pubspec.yaml` ngay lúc build:
+
+```bash
+# Ví dụ ghi đè trong pipeline CI mà không tạo commit thừa vào pubspec.yaml
+flutter build appbundle --release --build-name=1.2.0 --build-number=42
+```
+
+Một bẫy rất dễ gặp nếu bạn phát hành file APK tách kiến trúc (`flutter build apk --split-per-abi`) thay vì dùng App Bundle (`.aab`): mặc định Flutter tự cộng thêm `ABI_VERSION * 1000` vào `versionCode` để tránh trùng mã phiên bản giữa ba file APK (`armeabi-v7a`, `arm64-v8a`, `x86_64`). Nếu đợt trước bạn lỡ nộp APK tách kiến trúc có `versionCode` nhảy vọt lên `2042`, thì đợt sau chuyển sang nộp `.aab` với `versionCode = 43` sẽ bị Play Console từ chối ngay vì nhỏ hơn `2042`. Vì vậy, khi phát hành lên Google Play, **hãy chọn App Bundle (`.aab`) ngay từ bản đầu tiên** và chỉ dùng APK tách ABI cho kênh cài trực tiếp ngoài Play Store.
+
+## Nhánh Android: cấu hình ký bản build và đóng gói App Bundle
+
+Trên Google Play, **Android App Bundle** (`.aab`) là định dạng đóng gói ưu tiên theo [tài liệu chính thức của Flutter](https://docs.flutter.dev/deployment/android#build-an-app-bundle). Khác với một file `.apk` nhồi sẵn mã gốc cho mọi loại CPU, file `.aab` chứa mã biên dịch cho các kiến trúc mục tiêu (`armeabi-v7a`, `arm64-v8a`, `x86_64` theo mặc định) cùng tài nguyên đa độ phân giải; khi người dùng bấm cài đặt, Google Play tự sinh và gửi đúng phần `.apk` khớp với thiết bị đó để giảm dung lượng tải xuống.
+
+### Upload key khác gì App signing key trên Google Play?
+
+Nhiều bạn mới phát hành lần đầu hay nhầm lẫn hai loại khóa ký trên Android rồi sợ rằng mất máy là mất hẳn quyền cập nhật ứng dụng. Thực tế, mô hình **Play App Signing** tách trách nhiệm ra thành hai khóa riêng:
+
+- **Upload key (khóa tải lên)**: khóa nằm trong file keystore (`.jks`) do bạn hoặc hệ thống CI giữ. Bạn dùng khóa này để ký file `.aab` trước khi tải lên Play Console nhằm chứng minh gói đó thực sự do nhóm phát triển gửi.
+- **App signing key (khóa ký ứng dụng)**: khóa do Google Play bảo quản an toàn trên hạ tầng của Google. Sau khi xác thực chữ ký upload key, Google Play gỡ chữ ký tải lên và ký lại các file `.apk` phân phối tới máy người dùng cuối bằng app signing key.
+
+Hãy hình dung upload key giống như chiếc thẻ ra vào kho giao hàng của bạn, còn app signing key là con dấu chính thức của cửa hàng đóng lên từng kiện hàng gửi tới khách. Nếu lỡ mất hoặc nghi lộ thẻ ra vào (upload key), bạn vẫn có thể gửi yêu cầu cấp lại upload key mới trên Play Console mà không làm đứt chuỗi cập nhật của người dùng đang cài app. Tuy nhiên, ẩn dụ này dừng lại ở chỗ: nếu bạn **tự quản lý khóa ngoài Play App Signing** (khi phân phối ngoài Play Store) và làm mất khóa, sẽ không có cơ chế khôi phục nào và bạn buộc phải đổi `applicationId` thành một ứng dụng hoàn toàn mới. Do đó, hãy luôn bật **Play App Signing** khi phát hành trên Google Play và sao lưu file keystore tải lên vào trình quản lý bí mật (**secret manager**) có kiểm soát quyền truy cập.
+
+### Tạo upload keystore, key.properties và sửa build.gradle.kts
+
+Từ các phiên bản Flutter gần đây (bao gồm Flutter 3.50.1), dự án tạo mới dùng **Gradle Kotlin DSL** (`android/app/build.gradle.kts`) thay cho cú pháp Groovy cũ (`android/app/build.gradle`), và file `android/.gitignore` đã chặn sẵn ba mẫu nhạy cảm:
+
+```text
+# Trích từ android/.gitignore mặc định của Flutter 3.50.1
+key.properties
+**/*.keystore
+**/*.jks
+```
+
+Dù template đã chặn sẵn, bạn vẫn nên kiểm tra lại file `android/.gitignore` ở các dự án nâng cấp từ phiên bản cũ để chắc chắn không ai có thể vô tình đưa khóa lên kho Git.
+
+Quy trình thiết lập ký release cho Android gồm ba bước nối tiếp:
+
+1. **Sinh upload keystore bằng `keytool`** (lưu file `.jks` bên ngoài thư mục repo, ví dụ trong thư mục cá nhân hoặc nạp từ CI secret). Khi chạy lệnh tương tác, `keytool` sẽ hỏi mật khẩu keystore, mật khẩu key và thông tin tổ chức.
+2. **Tạo file `android/key.properties`** ngay trong thư mục `android/` (không commit lên Git) để khai báo đường dẫn và mật khẩu cho Gradle đọc lúc build:
+
+```properties
+# android/key.properties — KHÔNG commit file này lên Git
+storePassword=<mat-khau-keystore>
+keyPassword=<mat-khau-key>
+keyAlias=upload
+storeFile=/duong/dan/tuyet/doi/toi/upload-keystore.jks
+```
+
+Trên Windows, dùng dấu gạch chéo kép trong `storeFile` (ví dụ `C:\\Users\\<ten-user>\\upload-keystore.jks`) hoặc dấu `/` để Java `Properties` không hiểu nhầm ký tự thoát.
+
+3. **Cập nhật `android/app/build.gradle.kts`** để thay `signingConfigs.getByName("debug")` bằng cấu hình `release` đọc từ `key.properties`. Khối so sánh dưới đây chỉ ra đúng các dòng cần thêm và thay đổi so với template mặc định của Flutter 3.50.1:
+
+```code-diff
+title: Chuyển android/app/build.gradle.kts từ ký bằng debug key sang release signingConfig
+language: kotlin
+view: split
+before:
+  label: Template mặc định (ký release bằng debug key)
+  code: |-
+    plugins {
+        id("com.android.application")
+        // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+        id("dev.flutter.flutter-gradle-plugin")
+    }
+
+    android {
+        namespace = "com.example.taskboard.taskboard_release"
+        compileSdk = flutter.compileSdkVersion
+        ndkVersion = flutter.ndkVersion
+
+        defaultConfig {
+            applicationId = "com.example.taskboard.taskboard_release"
+            minSdk = flutter.minSdkVersion
+            targetSdk = flutter.targetSdkVersion
+            versionCode = flutter.versionCode
+            versionName = flutter.versionName
+        }
+
+        buildTypes {
+            release {
+                // TODO: Add your own signing config for the release build.
+                // Signing with the debug keys for now, so `flutter run --release` works.
+                signingConfig = signingConfigs.getByName("debug")
+            }
+        }
+    }
+after:
+  label: Cấu hình nạp key.properties cho release
+  code: |-
+    import java.io.FileInputStream
+    import java.util.Properties
+
+    plugins {
+        id("com.android.application")
+        // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+        id("dev.flutter.flutter-gradle-plugin")
+    }
+
+    val keystoreProperties = Properties()
+    val keystorePropertiesFile = rootProject.file("key.properties")
+    if (keystorePropertiesFile.exists()) {
+        FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }
+    }
+
+    android {
+        namespace = "com.example.taskboard.taskboard_release"
+        compileSdk = flutter.compileSdkVersion
+        ndkVersion = flutter.ndkVersion
+
+        defaultConfig {
+            applicationId = "com.example.taskboard.taskboard_release"
+            minSdk = flutter.minSdkVersion
+            targetSdk = flutter.targetSdkVersion
+            versionCode = flutter.versionCode
+            versionName = flutter.versionName
+        }
+
+        signingConfigs {
+            create("release") {
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+                storeFile = keystoreProperties.getProperty("storeFile")?.let { file(it) }
+                storePassword = keystoreProperties.getProperty("storePassword")
+            }
+        }
+
+        buildTypes {
+            release {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+    }
+```
+
+Tại sao cách viết này an toàn hơn việc fallback về `debug` khi thiếu `key.properties`? Hãy xem hai tình huống thực tế mà mình đã chạy kiểm chứng trực tiếp với cấu hình trên:
+
+- Khi lập trình viên mới clone repo về máy (không có file `android/key.properties`) và chạy `flutter build apk --debug` hay `flutter run`, tác vụ **debug vẫn thành công bình thường** vì Gradle chỉ kiểm tra `signingConfigs["release"]` khi chạy tác vụ release.
+- Khi ai đó hoặc pipeline CI vô tình chạy `flutter build appbundle --release` mà quên cung cấp `key.properties`, tác vụ `:app:validateSigningRelease` của Gradle **lập tức báo lỗi và dừng build** (`Keystore file not set for signing config release`) thay vì âm thầm xuất ra một file `.aab` ký bằng debug key.
+
+<Callout type="info" title="Dự án cũ còn dùng Groovy (build.gradle)">
+  Nếu dự án của bạn vẫn dùng `android/app/build.gradle` thay vì `.kts`, logic hoàn toàn tương tự: dùng `def keystoreProperties = new Properties()`, khai báo `signingConfigs { release { ... } }` và đặt `signingConfig = signingConfigs.release` trong `buildTypes.release`. Tham khảo tab Groovy ngay trên [hướng dẫn phát hành Android của Flutter](https://docs.flutter.dev/deployment/android#configure-signing-in-gradle).
+</Callout>
+
+### Đóng gói AAB, obfuscate và lưu file symbols
+
+Khi đã nối xong `signingConfig`, bạn đóng gói bản phát hành kèm hai cờ `--obfuscate` (đổi tên lớp, hàm Dart sang ký hiệu rút gọn khó đọc ngược) và `--split-debug-info=<thư-mục>` (tách bảng ánh xạ gỡ lỗi ra khỏi file nhị phân để giảm dung lượng app và giữ lại phục vụ giải mã crash). Lưu ý: **hai cờ này bắt buộc phải đi cùng nhau** và chỉ hoạt động ở chế độ `--release`; đồng thời `--split-debug-info` không dùng chung được với `--analyze-size` trong cùng một lệnh build.
+
+Phiên dòng lệnh dưới đây tóm gọn chuỗi thao tác đầy đủ đã được chạy thử cục bộ trên Flutter 3.50.1 (sử dụng keystore giả lập trong thư mục tạm, **không** dùng mật khẩu hay đường dẫn thật):
+
+```terminal-session
+title: Tạo upload keystore thử nghiệm, build AAB có obfuscate và xác minh chữ ký
+description: Kết quả quan sát thực tế trên Ubuntu Linux với Flutter 3.50.1 và Android SDK 36.0.0 trong thư mục tạm dùng thông tin giả lập (không tải lên Play Console).
+context:
+  kind: local
+  label: Linux + Flutter 3.50.1 + Android SDK 36
+  cwd: ~/work/taskboard_release
+steps:
+  - id: gen-keystore
+    title: Tạo upload keystore (chạy một lần ngoài thư mục Git)
+    warning: Không lưu file .jks trong kho mã nguồn công khai và không dùng mật khẩu yếu cho ứng dụng thật.
+    command: |-
+      keytool -genkeypair -v \
+        -keystore ~/demo-upload-keystore.jks \
+        -storetype JKS \
+        -keyalg RSA \
+        -keysize 2048 \
+        -validity 10000 \
+        -alias upload
+    outputs:
+      - stream: stderr
+        text: |-
+          Generating 2,048 bit RSA key pair and self-signed certificate (SHA384withRSA) with a validity of 10,000 days
+            for: CN=Demo Upload, OU=Mobile, O=Example, L=HCMC, ST=HCMC, C=VN
+          [Storing /home/user/demo-upload-keystore.jks]
+    expected: Sinh ra file keystore RSA 2048-bit có alias "upload". Keytool có thể ghi chú gợi ý chuẩn PKCS12; cả JKS lẫn PKCS12 đều được Gradle chấp nhận.
+    exitCode: 0
+  - id: build-aab
+    title: Build Android App Bundle release kèm obfuscate và symbols
+    command: |-
+      flutter build appbundle --release \
+        --build-name=1.2.0 \
+        --build-number=42 \
+        --obfuscate \
+        --split-debug-info=build/symbols/android-1.2.0-42
+    outputs:
+      - stream: stdout
+        text: |-
+          Running Gradle task 'bundleRelease'...
+          Font asset "CupertinoIcons.ttf" was tree-shaken, reducing it from 257628 to 844 bytes (99.7% reduction).
+          Font asset "MaterialIcons-Regular.otf" was tree-shaken, reducing it from 1645184 to 1368 bytes (99.9% reduction).
+          ✓ Built build/app/outputs/bundle/release/app-release.aab (42.4MB)
+        annotations:
+          - id: aab-path
+            title: Đường dẫn hiện vật AAB thực tế
+            description: Bản không dùng flavor được xuất tại build/app/outputs/bundle/release/app-release.aab. Nếu có flavor (ví dụ prod), tên file sẽ là app-prod-release.aab.
+            ranges: [[4, 4]]
+    expected: Xuất thành công file app-release.aab và sinh ba file symbols (app.android-arm.symbols, app.android-arm64.symbols, app.android-x64.symbols) trong thư mục build/symbols/android-1.2.0-42/.
+    exitCode: 0
+  - id: verify-cert
+    title: Kiểm tra chữ ký bên trong file AAB trước khi đưa lên kênh thử nghiệm
+    command: keytool -printcert -jarfile build/app/outputs/bundle/release/app-release.aab
+    outputs:
+      - stream: stdout
+        text: |-
+          Signer #1:
+
+          Certificate #1:
+          Owner: CN=Demo Upload, OU=Mobile, O=Example, L=HCMC, ST=HCMC, C=VN
+          Issuer: CN=Demo Upload, OU=Mobile, O=Example, L=HCMC, ST=HCMC, C=VN
+          Signature algorithm name: SHA384withRSA
+          Subject Public Key Algorithm: 2048-bit RSA key
+        annotations:
+          - id: owner-check
+            title: Xác nhận đúng upload key
+            description: Trường Owner phải khớp chứng chỉ upload key của nhóm bạn, tuyệt đối không phải CN=Android Debug.
+            ranges: [[4, 5]]
+    expected: Thấy thông tin chứng chỉ upload key và dấu vân tay SHA1/SHA256 khớp với keystore đã tạo.
+    exitCode: 0
+```
+
+Đừng nhầm lẫn hai cảnh báo bạn có thể thấy khi chạy thực tế:
+
+- **Obfuscation không phải là mã hóa bí mật.** Như [tài liệu obfuscate của Flutter](https://docs.flutter.dev/deployment/obfuscate#limitations) nhấn mạnh, `--obfuscate` chỉ đổi tên ký hiệu hàm/lớp trong mã Dart để gây khó cho việc dịch ngược, hoàn toàn **không** mã hóa tài nguyên hay chuỗi API key bạn để trong app.
+- **Lưu trữ bộ file `build/symbols/android-1.2.0-42/` ngay sau khi build xong** (ví dụ tải lên artifact storage của CI gắn với tag `v1.2.0+42`). Vì thư mục `build/` bị xóa khi bạn chạy `flutter clean`, để quên bộ symbols ở đó nghĩa là mất khả năng giải mã stack trace của toàn bộ bản `1.2.0+42`.
+
+## Nhánh iOS: ký ứng dụng, archive và xuất IPA
+
+Nếu Android cho phép bạn đóng gói `.aab` trên cả Linux, Windows lẫn macOS, thì nhánh iOS có một ranh giới cứng: **bắt buộc cần macOS cài Xcode** vì trình biên dịch, trình liên kết native và công cụ ký mã (`codesign`, `xcodebuild`) chỉ tồn tại trong bộ công cụ của Apple. Nếu bạn chạy `flutter build --help` trên Linux hoặc Windows, lệnh con `ipa` thậm chí sẽ không xuất hiện trong danh sách khả dụng.
+
+### Điều kiện môi trường và mô hình ký của Apple
+
+Trước khi tạo bản archive iOS, bạn cần hoàn tất ba mảnh ghép từ tài khoản **Apple Developer Program** và **App Store Connect**:
+
+1. **Bundle Identifier đã đăng ký**: mã định danh duy nhất (ví dụ `com.example.taskboard`) đăng ký trong mục Identifiers của Apple Developer và tạo sẵn bản ghi ứng dụng tương ứng trên [App Store Connect](https://appstoreconnect.apple.com/).
+2. **Distribution Certificate (chứng chỉ phân phối)**: cặp khóa công khai/bí mật định danh tổ chức phát hành, tách biệt với Development Certificate chỉ dùng để chạy thử trên máy gắn cáp USB.
+3. **Provisioning Profile (hồ sơ cấp phép)**: tệp do Apple ký liên kết bốn thông tin lại với nhau — *Bundle ID nào*, *chứng chỉ nào được phép ký*, *quyền năng (Capabilities) nào được bật* (như Push Notifications, Sign in with Apple) và *kênh phân phối nào* (App Store, Ad Hoc hay Enterprise).
+
+Mặc định, nếu phát hành thủ công từ máy macOS cá nhân, mình khuyên bạn bật **Automatically manage signing** trong Xcode để Xcode tự tạo và gia hạn chứng chỉ cùng Provisioning Profile theo tài khoản Team. Ngược lại, khi chạy trên **CI macOS không có giao diện tương tác**, bạn nên chuyển sang quản lý ký rõ ràng bằng **App Store Connect API Key** (file `.p8` lưu trong CI secrets) kết hợp công cụ tự động hóa như Fastlane `match` hoặc [Codemagic CLI Tools](https://docs.flutter.dev/deployment/ios#create-a-build-archive-with-codemagic-cli-tools) nạp vào keychain tạm thời rồi xóa sạch sau job build.
+
+### Kiểm tra Runner.xcworkspace và tạo archive bằng flutter build ipa
+
+Một lỗi kinh điển của người mới làm Flutter trên macOS là mở nhầm file `ios/Runner.xcodeproj` thay vì **`ios/Runner.xcworkspace`**. Khi dự án có plugin sử dụng CocoaPods, workspace mới là nơi nối phần `Runner` với các thư viện `Pods`; mở `.xcodeproj` sẽ làm hỏng bước liên kết thư viện lúc archive.
+
+Trước khi build, mở workspace từ thư mục dự án bằng `open ios/Runner.xcworkspace`, chọn target **Runner** và rà soát nhanh bốn mục:
+
+- Tab **General -> Identity**: xác nhận **Display Name**, **Bundle Identifier**, đồng thời kiểm tra **Version** và **Build** đang dùng biến `$(FLUTTER_BUILD_NAME)` và `$(FLUTTER_BUILD_NUMBER)` (hoặc khớp đúng bản muốn phát hành).
+- Tab **Signing & Capabilities**: chọn đúng **Team**, xác nhận không có dấu chấm than đỏ về Provisioning Profile và kiểm tra các Capability thật sự cần dùng.
+- Tab **Build Settings -> Deployment**: kiểm tra **iOS Deployment Target** khớp với mức tối thiểu mà Flutter và các plugin trong dự án hỗ trợ.
+- Thư mục **Runner/Assets.xcassets**: đã thay trọn bộ icon ứng dụng và launch image thay vì giữ ảnh mặc định của template.
+
+Sau khi xác minh xong trong Xcode, bạn dùng lệnh `flutter build ipa` để tạo đồng thời **Xcode archive** (`.xcarchive`) và gói phân phối **IPA** (`.ipa`):
+
+```bash
+# Chạy trên macOS đã cấu hình Xcode và signing cho target Runner
+flutter build ipa --release \
+  --build-name=1.2.0 \
+  --build-number=42 \
+  --obfuscate \
+  --split-debug-info=build/symbols/ios-1.2.0-42
+```
+
+Lệnh này mặc định sử dụng phương thức xuất `app-store` (phù hợp để nộp lên TestFlight và App Store) và tạo hai đầu ra riêng:
+
+- **Archive**: `build/ios/archive/Runner.xcarchive` — chứa toàn bộ bản build đã biên dịch cùng các tệp **dSYM** (ký hiệu gỡ lỗi phần mã native Swift/Objective-C và Flutter Engine). Hãy lưu trữ cặp `.symbols` (Dart) và thư mục `dSYMs` bên trong `.xcarchive` cho từng bản phát hành.
+- **Gói IPA**: `build/ios/ipa/*.ipa` — gói ứng dụng đã ký sẵn sàng kiểm tra và tải lên App Store Connect.
+
+Nếu bạn chạy trên CI với cấu hình ký thủ công, hãy truyền thêm cờ `--export-options-plist=/duong/dan/ExportOptions.plist` để chỉ định rõ phương thức xuất (`app-store`, `ad-hoc`, `development` hoặc `enterprise`), Team ID và tên Provisioning Profile thay vì phụ thuộc vào trạng thái đăng nhập Xcode cục bộ. Còn khi muốn chỉ tạo archive để kiểm tra trong Xcode Organizer mà chưa cần xuất `.ipa`, bạn vẫn có thể mở trực tiếp `build/ios/archive/Runner.xcarchive` bằng Xcode.
+
+## Thử nghiệm qua kênh nội bộ và TestFlight trước khi mở rộng
+
+Đừng bao giờ đưa một bản build vừa đóng gói xong thẳng lên 100% người dùng sản phẩm. Khoảng cách giữa bản chạy trên máy lập trình với bản tải xuống từ kho ứng dụng lớn hơn bạn nghĩ: bản phân phối đã bị R8 thu gọn mã, đã bật `--obfuscate`, đã đi qua quá trình ký lại (Play App Signing) và chạy trên hàng loạt phiên bản hệ điều hành, cỡ màn hình khác nhau.
+
+Hai nền tảng đều có kênh thử nghiệm nhanh dành riêng cho đội ngũ phát triển và kiểm thử nội bộ — hãy xem đây là **cổng kiểm soát bắt buộc** trước khi gửi xét duyệt phát hành rộng rãi.
+
+### Android: kiểm tra AAB bằng bundletool và Google Play Internal Testing
+
+Trước khi tải `.aab` lên Play Console, bạn có thể kiểm tra ngay bản APK sinh ra từ `.aab` trên thiết bị Android gắn cáp USB bằng công cụ [`bundletool`](https://developer.android.com/tools/bundletool) chính thức của Google:
+
+```bash
+# Minh họa quy trình kiểm tra .aab cục bộ bằng bundletool (không tải lên Play)
+# Tải bundletool-all.jar từ trang phát hành chính thức của Google trước khi chạy
+java -jar bundletool-all.jar build-apks \
+  --bundle=build/app/outputs/bundle/release/app-release.aab \
+  --output=build/app-release.apks \
+  --ks=/duong/dan/upload-keystore.jks \
+  --ks-key-alias=upload \
+  --connected-device
+
+java -jar bundletool-all.jar install-apks --apks=build/app-release.apks
+```
+
+Cờ `--connected-device` giúp `bundletool` chỉ tạo đúng tập APK khớp với chiếc máy đang cắm cáp, mô phỏng sát cách Google Play giao ứng dụng cho người dùng thật.
+
+Sau khi chạy thông các luồng chính trên máy thật (đăng nhập, gọi API qua HTTPS, nâng cấp đè lên phiên bản cũ để kiểm tra di chuyển dữ liệu cục bộ), bạn đưa file `.aab` lên kênh **Internal testing** trên [Google Play Console](https://play.google.com/console/). Kênh nội bộ phân phối bản cài đặt cho danh sách tester đã cấp quyền gần như tức thì, đồng thời cho bạn chạy thử trọn vòng đời tải từ Play Store (đã ký bằng App signing key) và xem báo cáo **Pre-launch report** tự động của Google Play. Chỉ khi kênh nội bộ ổn định, bạn mới **promote** (thăng cấp đúng hiện vật `.aab` đó, không build lại) sang Closed testing hoặc Production.
+
+### iOS: kiểm tra archive bằng Validate App và phân phối qua TestFlight
+
+Trước khi tải bản build lên App Store Connect, hãy tận dụng bước **Validate App** ngay trên máy macOS:
+
+1. Mở file `build/ios/archive/Runner.xcarchive` trong **Xcode Organizer**.
+2. Bấm **Validate App** để Xcode chạy bộ kiểm tra tĩnh (thiếu icon bắt buộc, thiếu mô tả quyền trong `Info.plist`, chữ ký không hợp lệ, định dạng SDK lỗi thời). Nếu phát hiện lỗi, bạn sửa và tạo lại build mà chưa tốn lượt tải lên hay tăng `build-number`.
+3. Khi đã đạt kiểm tra, tải bản build lên App Store Connect bằng ứng dụng **Transporter** của Apple, nút **Distribute App** trong Xcode Organizer, hoặc lệnh CLI `xcrun altool --upload-app` (dùng App Store Connect API Key). *Lưu ý: bước tải lên chỉ thực hiện khi nhóm bạn thực sự chốt bản nộp, không chạy trong lúc học hay tự kiểm cục bộ.*
+
+Sau khi App Store Connect xử lý xong bản build, hãy phát hành trước vào nhóm **Internal Testing** của [TestFlight](https://developer.apple.com/testflight/) cho thành viên trong nhóm App Store Connect. Khi mọi luồng chính (bao gồm cả nâng cấp từ bản TestFlight hoặc App Store cũ) đã ổn, bạn mới cân nhắc mở **External Testing** hoặc nộp xét duyệt **App Store Review**.
+
+Một thói quen tốt rất đáng giữ cho cả hai nền tảng: **luôn cài thử kịch bản nâng cấp (upgrade install)** — tức cài bản đang chạy ngoài thị trường trước, tạo dữ liệu thật trong máy (đăng nhập, cache offline, cơ sở dữ liệu cục bộ), rồi mới cài đè bản release mới lên. Rất nhiều lỗi crash ngay lúc khởi động chỉ xảy ra khi di chuyển schema dữ liệu cũ sang bản mới, còn cài mới tinh (fresh install) thì hoàn toàn không thấy.
+
+## Giám sát sau phát hành và giới hạn rollback trên di động
+
+Bấm nút phát hành mới là nửa đầu của công việc. Khác với ứng dụng web nơi bạn kiểm soát hoàn toàn máy chủ và nhìn thấy log tập trung ngay lập tức, ứng dụng di động chạy trên hàng nghìn thiết bị nằm ngoài tầm tay bạn. Nếu không gắn hệ thống báo cáo lỗi và theo dõi tỷ lệ ổn định theo từng nhóm người dùng đầu tiên, bạn sẽ chỉ biết app hỏng khi đánh giá 1 sao bắt đầu tràn vào trang cửa hàng.
+
+### Gắn hook bắt lỗi toàn cục và giải mã stack trace
+
+Theo [tài liệu xử lý lỗi chính thức của Flutter](https://docs.flutter.dev/testing/errors), lỗi chưa được `try/catch` trong ứng dụng Flutter đi qua **hai cửa ngõ riêng biệt**:
+
+- **`FlutterError.onError`**: bắt các lỗi xảy ra trong vòng đời callback của Flutter framework (pha `build`, `layout`, `paint`).
+- **`PlatformDispatcher.instance.onError`**: bắt các lỗi bất đồng bộ hoặc lỗi từ plugin/platform channel nằm ngoài call stack của Flutter framework (ví dụ ngoại lệ trong `Future` chạy từ một nút bấm không bọc `try/catch`).
+
+Nếu bạn chỉ gắn `FlutterError.onError` mà bỏ qua `PlatformDispatcher.instance.onError`, toàn bộ crash từ gọi mạng bất đồng bộ hoặc plugin native sẽ lọt qua không báo cáo về hệ thống giám sát. Đoạn mã nhỏ dưới đây gom cả hai cửa ngõ vào một điểm cài đặt duy nhất, chỉ gửi báo cáo khi chạy ở `kReleaseMode` (hoặc khi test chủ động bật cờ `reportInDebug`), nên bạn có thể cắm trực tiếp vào Firebase Crashlytics, Sentry hoặc dịch vụ thu thập lỗi nội bộ của đội mình:
+
+```dart
+// lib/release_error_reporting.dart
+import 'package:flutter/foundation.dart';
+
+typedef ReleaseErrorReporter = void Function(
+  Object error,
+  StackTrace? stack, {
+  required bool fatal,
+  required String source,
+});
+
+void installReleaseErrorHandlers({
+  required ReleaseErrorReporter report,
+  bool reportInDebug = false,
+}) {
+  final shouldReport = kReleaseMode || reportInDebug;
+
+  FlutterError.onError = (FlutterErrorDetails details) {
+    FlutterError.presentError(details);
+    if (shouldReport) {
+      report(
+        details.exception,
+        details.stack,
+        fatal: true,
+        source: 'flutter_framework',
+      );
+    }
+  };
+
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    if (shouldReport) {
+      report(
+        error,
+        stack,
+        fatal: true,
+        source: 'platform_dispatcher',
+      );
+    }
+    return true;
+  };
+}
+```
+
+Khi ứng dụng được build với `--obfuscate --split-debug-info=...`, stack trace gửi về từ thiết bị sẽ chứa tên ký hiệu đã bị rút gọn. Để dịch ngược về tên hàm và số dòng Dart ban đầu, bạn dùng chính bộ file `.symbols` đã lưu trữ cho bản build đó (khớp đúng kiến trúc CPU, ví dụ `app.android-arm64.symbols` cho thiết bị Android 64-bit) cùng lệnh `flutter symbolize`:
+
+```bash
+# Dịch ngược một file stack trace bị obfuscate bằng bộ symbols khớp phiên bản và kiến trúc
+flutter symbolize \
+  -i crash_stack_trace.txt \
+  -d build/symbols/android-1.2.0-42/app.android-arm64.symbols
+```
+
+Ngoài công cụ crash reporting bên thứ ba (Firebase Crashlytics, Sentry), hãy luôn theo dõi hai bảng chỉ số gốc do chính kho ứng dụng thu thập từ thiết bị thật:
+
+- **Google Play Console -> Android Vitals**: theo dõi tỷ lệ crash do người dùng nhận thấy (*user-perceived crash rate*), tỷ lệ treo ứng dụng **ANR** (*Application Not Responding*) và lỗi khởi động chậm theo từng phiên bản `versionCode` và dòng máy.
+- **App Store Connect Analytics & Xcode Organizer**: theo dõi báo cáo crash, hang và năng lượng tiêu thụ theo từng cặp `CFBundleShortVersionString` / `CFBundleVersion` (yêu cầu tải đủ dSYM tương ứng).
+
+### Vì sao không thể rollback ứng dụng di động như triển khai web?
+
+Trên ứng dụng web hoặc dịch vụ backend, nếu bản `v1.2.0` vừa triển khai gặp lỗi nghiêm trọng, bạn chỉ cần trỏ lưu lượng về lại `v1.1.9` là vài phút sau toàn bộ người dùng trở về trạng thái an toàn. Trên Android và iOS, **cơ chế đó không tồn tại**.
+
+Một khi thiết bị người dùng đã tải và cài đặt `1.2.0+42`, cả Google Play lẫn App Store **đều không cho phép hạ cấp tự động** xuống `1.1.9+41` trên máy đó. Quyền "dừng phát hành" trên hai kho thực chất chỉ ngăn chặn phạm vi lan rộng thêm, như sơ đồ dưới đây thể hiện rõ:
+
+```d2 title="Khác biệt giữa dừng rollout trên kho ứng dụng và phát hành bản vá"
+direction: right
+
+incident: "Phát hiện crash nghiêm trọng\ntrên bản 1.2.0+42"
+
+branch_halt: "Hành động tức thời: Dừng rollout" {
+  play_halt: "Google Play: Halt rollout\n(chặn người chưa cập nhật\ntải bản 1.2.0+42)"
+  ios_pause: "App Store: Pause Phased Release\n(dừng cập nhật tự động;\nngười dùng vẫn tự bấm tải được)"
+}
+
+stuck: "Thiết bị ĐÃ cài 1.2.0+42\nKHÔNG bị hạ cấp tự động\nvề 1.1.9+41" {
+  style.stroke-dash: 4
+}
+
+mitigate: "Hai cách cứu thiết bị đã cập nhật" {
+  flag: "1. Tắt tính năng lỗi từ xa\n(Remote Feature Flag / Kill Switch)"
+  hotfix: "2. Build bản vá mới 1.2.1+43\n(build number cao hơn)\nvà nộp lên kho ứng dụng"
+}
+
+incident -> branch_halt.play_halt: "Android"
+incident -> branch_halt.ios_pause: "iOS"
+incident -> stuck: "giới hạn cứng của mobile"
+stuck -> mitigate.flag: "giảm tác động trong vài phút\n(nếu đã thiết kế sẵn)"
+stuck -> mitigate.hotfix: "khắc phục triệt để mã nguồn"
+```
+
+Cụ thể hơn, hai kho ứng dụng xử lý việc dừng rollout khác nhau ở những điểm bạn bắt buộc phải nắm trước khi ra mắt:
+
+| Khía cạnh | Google Play (Staged Rollout & Halt) | App Store (Phased Release & Pause) |
+| --- | --- | --- |
+| **Cách mở rộng từng bước** | [Staged rollout](https://support.google.com/googleplay/android-developer/answer/6346149?hl=en) cho phép chọn tỷ lệ phần trăm người dùng (ví dụ `5% -> 20% -> 50% -> 100%`) cho các bản cập nhật sau lần phát hành đầu tiên. | [Phased Release for Automatic Updates](https://developer.apple.com/help/app-store-connect/update-your-app/release-a-version-update-in-phases) tự động phân bổ bản cập nhật theo lộ trình nhiều ngày; người dùng chủ động vào App Store vẫn có thể bấm cập nhật thủ công bất cứ lúc nào. |
+| **Khi bấm dừng / tạm ngưng** | Bấm **Halt rollout** (kể cả khi đã [rollout 100%](https://support.google.com/googleplay/android-developer/answer/16285429?hl=en)) sẽ ngăn người dùng mới và người chưa cập nhật nhận bản lỗi; họ sẽ tiếp tục thấy bản ổn định trước đó trên Play Store. | Bấm **Pause Phased Release** tạm dừng phân phối **cập nhật tự động** (tối đa tổng cộng 30 ngày theo tài liệu hiện hành của Apple), nhưng không chặn người dùng tự vào trang App Store bấm cập nhật thủ công. |
+| **Thiết bị đã cài bản lỗi** | **Không tự hạ cấp.** Phải phát hành bản mới với `versionCode` lớn hơn (dù mã nguồn bên trong là bản quay lại từ `1.1.9`). | **Không tự hạ cấp.** Phải nộp bản build mới với `CFBundleVersion` lớn hơn (có thể xin xét duyệt khẩn nếu đáp ứng tiêu chí sự cố nghiêm trọng của Apple). |
+
+Chốt lại cho chiến lược phát hành thực tế: **đừng bao giờ kỳ vọng "có lỗi thì rollback" trên di động.** Thay vào đó, hãy luôn kết hợp ba lớp phòng thủ: (1) mở rộng dần bằng **Staged Rollout / Phased Release** thay vì đẩy thẳng `100%` ngay ngày đầu, (2) bọc các tính năng mới có rủi ro cao sau **remote feature flag** (cờ cấu hình đọc từ máy chủ) để tắt nhanh trong vài phút mà không cần chờ duyệt kho, và (3) giữ sẵn quy trình CI sạch để có thể đóng gói nhanh một bản hotfix tăng `build-number` ngay khi cần.
+
+## Lỗi dễ gặp khi phát hành Android và iOS
+
+1. **Quên đổi `signingConfig` của `release` trong `android/app/build.gradle.kts`.**
+   Template mặc định gán `signingConfig = signingConfigs.getByName("debug")` để bạn chạy thử `flutter run --release` dễ dàng. Nếu quên đổi sang cấu hình `release` đọc từ `key.properties`, file `.aab` vẫn build xong nhưng Google Play sẽ từ chối ngay khi tải lên vì được ký bằng chứng chỉ debug. Hãy dùng `keytool -printcert -jarfile` kiểm tra trường `Owner` trước mỗi lần nộp.
+2. **Đưa nhầm `key.properties`, file `.jks`, `.p12` hoặc `.p8` vào lịch sử Git.**
+   Chỉ cần một commit lỡ đẩy khóa lên kho chia sẻ (kể cả sau đó bạn tạo commit xóa file), khóa đó phải được coi là đã lộ và cần thu hồi/xoay vòng ngay. Hãy kiểm tra `git status --ignored` trước khi commit và trên CI chỉ nạp secret qua biến môi trường hoặc secret store (như hướng dẫn ở bài [Flavors và CI](/docs/kiem-thu-va-phat-hanh/flavors-va-ci/)).
+3. **Bật `--obfuscate` nhưng quên lưu thư mục `--split-debug-info` hoặc dùng code phụ thuộc tên lớp.**
+   Không có bộ file `.symbols` khớp đúng bản build và kiến trúc CPU, lệnh `flutter symbolize` sẽ vô tác dụng trước các báo cáo crash gửi về. Ngoài ra, bất kỳ đoạn mã nào so sánh `obj.runtimeType.toString() == 'User'` đều sẽ gãy khi bật `--obfuscate`; hãy dùng kiểm tra kiểu `obj is User` hoặc trường định danh tường minh.
+4. **App chạy mạng bình thường lúc debug nhưng mất kết nối hoàn toàn ở bản Android release.**
+   Nguyên nhân phổ biến nhất là thiếu `<uses-permission android:name="android.permission.INTERNET"/>` trong `android/app/src/main/AndroidManifest.xml`. Một nguyên nhân khác là ứng dụng gọi endpoint HTTP chưa mã hóa (`http://...`) bị Android chặn cleartext traffic theo mặc định ở bản release — luôn dùng `https://` cho môi trường production.
+5. **Tải bản iOS lên App Store Connect bị từ chối vì mở nhầm `.xcodeproj`, sai Bundle ID hoặc thiếu mô tả quyền trong `Info.plist`.**
+   Luôn mở `ios/Runner.xcworkspace`, kiểm tra đúng cặp Bundle ID và Team trên target `Runner`, chạy **Validate App** trong Xcode Organizer trước khi tải lên, và đảm bảo mọi plugin đụng tới phần cứng (camera, ảnh, vị trí, micro) đều có chuỗi giải thích rõ ràng bằng ngôn ngữ người dùng hiểu được trong `Info.plist`.
+6. **Bị kẹt `versionCode` không tăng được hoặc trùng lặp khi chuyển giữa APK tách ABI và AAB.**
+   Như đã phân tích ở mục versioning, `flutter build apk --split-per-abi` tự nhân cộng `ABI_VERSION * 1000` vào `versionCode`. Luôn theo dõi `versionCode` cao nhất đã từng nộp trên Play Console (tính cả các kênh testing) và giữ quy ước tăng số build thống nhất trong CI.
+
+## Bước tự kiểm
+
+Để chắc chắn quy trình trong bài hoạt động đúng trên máy bạn mà không đụng tới kho ứng dụng thật hay repo sản phẩm, hãy làm lần lượt bốn bước sau trong một thư mục tạm tách biệt (ví dụ `mktemp -d` trên macOS/Linux).
+
+<Steps>
+<Step>
+
+### Tự dựng và xác minh chữ ký bản Android App Bundle
+
+Tạo một dự án mẫu bằng `flutter create --org com.example.taskboard taskboard_release`, sinh một keystore thử nghiệm nằm ngoài thư mục dự án bằng `keytool -genkeypair`, tạo `android/key.properties` và áp dụng thay đổi `android/app/build.gradle.kts` như phần diff ở trên. Sau đó chạy:
+
+```bash
+flutter build appbundle --release \
+  --build-name=1.2.0 \
+  --build-number=42 \
+  --obfuscate \
+  --split-debug-info=build/symbols/android-1.2.0-42
+
+ls -lh build/app/outputs/bundle/release/ build/symbols/android-1.2.0-42/
+keytool -printcert -jarfile build/app/outputs/bundle/release/app-release.aab
+```
+
+Kết quả đạt yêu cầu: thấy file `app-release.aab`, thấy đủ ba file `.symbols` (`arm`, `arm64`, `x64`), và mục `Owner:` trong kết quả `keytool -printcert` khớp đúng chứng chỉ bạn vừa tạo (không phải `CN=Android Debug`).
+
+</Step>
+<Step>
+
+### Xác minh cấu hình chặn rò rỉ secret và build release khi thiếu key.properties
+
+Trong dự án mẫu vừa tạo, chạy `git init` và kiểm tra `git status --short` — bạn **không** được thấy `android/key.properties` xuất hiện trong danh sách tệp chưa theo dõi. Tiếp theo, tạm đổi tên `android/key.properties` thành `android/key.properties.bak` rồi chạy thử hai lệnh:
+
+```bash
+flutter build apk --debug
+flutter build appbundle --release
+```
+
+Kết quả đạt yêu cầu: lệnh `--debug` vẫn build thành công, còn lệnh `appbundle --release` dừng lại ở tác vụ `:app:validateSigningRelease` với thông báo thiếu keystore thay vì âm thầm ký bằng debug key. Sau bước này, xóa thư mục tạm (bao gồm keystore thử nghiệm) khi không cần nữa.
+
+</Step>
+<Step>
+
+### Kiểm tra hook bắt lỗi release bằng flutter analyze và flutter test
+
+Thêm file `lib/release_error_reporting.dart` ở mục [Gắn hook bắt lỗi toàn cục và giải mã stack trace](#gắn-hook-bắt-lỗi-toàn-cục-và-giải-mã-stack-trace) cùng bài unit test sau vào `test/release_error_reporting_test.dart`:
+
+```dart
+// test/release_error_reporting_test.dart
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:taskboard_release/release_error_reporting.dart';
+
+void main() {
+  test('chuyển tiếp cả lỗi framework lẫn lỗi bất đồng bộ ngoài widget', () {
+    final originalFlutterOnError = FlutterError.onError;
+    final originalPlatformOnError = PlatformDispatcher.instance.onError;
+    addTearDown(() {
+      FlutterError.onError = originalFlutterOnError;
+      PlatformDispatcher.instance.onError = originalPlatformOnError;
+    });
+
+    final captured = <String>[];
+    installReleaseErrorHandlers(
+      reportInDebug: true,
+      report: (error, stack, {required fatal, required source}) {
+        captured.add('$source:$fatal:$error');
+      },
+    );
+
+    FlutterError.onError!(
+      FlutterErrorDetails(exception: StateError('layout boom')),
+    );
+    final handled = PlatformDispatcher.instance.onError!(
+      ArgumentError('async boom'),
+      StackTrace.current,
+    );
+
+    expect(handled, isTrue);
+    expect(captured, hasLength(2));
+    expect(captured[0], startsWith('flutter_framework:true:'));
+    expect(captured[1], startsWith('platform_dispatcher:true:'));
+  });
+}
+```
+
+Chạy `flutter analyze` (phải báo `No issues found!`) và `flutter test test/release_error_reporting_test.dart` (phải báo `All tests passed!`).
+
+</Step>
+<Step>
+
+### Rà soát nhánh iOS trên máy macOS khi sẵn sàng
+
+Nếu máy bạn là macOS có cài Xcode và tài khoản Apple Developer, mở `ios/Runner.xcworkspace`, xác nhận **Bundle Identifier**, **Signing & Capabilities** và chạy:
+
+```bash
+flutter build ipa --release \
+  --build-name=1.2.0 \
+  --build-number=42 \
+  --obfuscate \
+  --split-debug-info=build/symbols/ios-1.2.0-42
+```
+
+Kiểm tra thư mục `build/ios/archive/Runner.xcarchive` và `build/ios/ipa/` đã sinh đủ tệp, sau đó mở `.xcarchive` trong **Xcode Organizer** và chạy **Validate App** (dừng trước bước Distribute nếu đây chỉ là bài thực hành cục bộ).
+
+</Step>
+</Steps>
+
+## Tài liệu tham khảo và bài tiếp theo
+
+Các nguồn chính thức để đối chiếu lệnh mới nhất và kiểm tra quy định hiện hành của từng kho ứng dụng trước khi nộp bản:
+
+- [Build and release an Android app (docs.flutter.dev)](https://docs.flutter.dev/deployment/android) — Hướng dẫn chính thức về Play App Signing, `key.properties`, `build.gradle.kts`, R8 và App Bundle.
+- [Build and release an iOS app (docs.flutter.dev)](https://docs.flutter.dev/deployment/ios) — Quy trình cấu hình Xcode, `flutter build ipa`, Validate App, TestFlight và CI với Codemagic CLI Tools.
+- [Obfuscate Dart code (docs.flutter.dev)](https://docs.flutter.dev/deployment/obfuscate) — Cờ `--obfuscate`, `--split-debug-info` và cách giải mã bằng `flutter symbolize`.
+- [Handling errors in Flutter (docs.flutter.dev)](https://docs.flutter.dev/testing/errors) — Cơ chế `FlutterError.onError`, `PlatformDispatcher.instance.onError` và tùy biến `ErrorWidget.builder`.
+- [Release app updates with staged rollouts](https://support.google.com/googleplay/android-developer/answer/6346149?hl=en) và [Halting a fully rolled-out release (Google Play Console Help)](https://support.google.com/googleplay/android-developer/answer/16285429?hl=en) — Cơ chế mở rộng theo phần trăm và giới hạn dừng rollout trên Google Play.
+- [Release a version update in phases (Apple Developer Help)](https://developer.apple.com/help/app-store-connect/update-your-app/release-a-version-update-in-phases) và [TestFlight (Apple Developer)](https://developer.apple.com/testflight/) — Quy định cập nhật theo giai đoạn, tạm dừng Phased Release và kênh thử nghiệm iOS.
+
+<Cards>
+  <Card
+    title="Flavors và CI"
+    href="/docs/kiem-thu-va-phat-hanh/flavors-va-ci/"
+    description="Tách cấu hình môi trường, chạy kiểm thử tự động và bảo vệ bí mật ký bản build trong pipeline CI."
+  />
+  <Card
+    title="Triển khai web và đóng gói desktop"
+    href="/docs/kiem-thu-va-phat-hanh/deploy-web-va-desktop/"
+    description="Chuẩn bị artifact tĩnh cho web và gói cài đặt theo hệ điều hành desktop sau khi đã hoàn thiện nhánh mobile."
+  />
+  <Card
+    title="Lỗi SDK và build"
+    href="/docs/xu-ly-su-co/loi-sdk-va-build/"
+    description="Khoanh vùng lỗi Gradle, CocoaPods, Xcode và phiên bản SDK khi bản build release gặp trục trặc."
+  />
+</Cards>

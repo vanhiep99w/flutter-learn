@@ -3,8 +3,1011 @@ title: "Quyền và vòng đời ứng dụng"
 description: "Xử lý cấp quyền, foreground/background và trường hợp người dùng từ chối."
 ---
 
-Xử lý cấp quyền, foreground/background và trường hợp người dùng từ chối.
+Hình dung bạn đang làm màn hình check-in sự kiện bằng mã QR. Người dùng bấm bật camera, lỡ tay chọn **Từ chối**, sau đó mới đổi ý sang phần **Cài đặt** của điện thoại bật quyền camera rồi quay lại ứng dụng. Nếu màn hình không lắng nghe vòng đời ứng dụng, nó vẫn đứng im ở thông báo "Không có quyền camera" cho tới khi người dùng tự tắt mở lại app. Tệ hơn, nếu bạn vội vàng gọi `Permission.camera.request()` ngay trong callback `onResume`, chính hộp thoại xin quyền của hệ điều hành sẽ làm ứng dụng mất focus (`inactive`) rồi lấy lại focus (`resumed`), tạo thành vòng lặp bật hộp thoại vô tận.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Bài này dùng đúng kịch bản quyền camera bị từ chối và quay lại từ Settings để giải quyết trọn vẹn bốn việc bạn sẽ gặp trên mọi ứng dụng di động: tách bạch khai báo quyền tĩnh với xin quyền lúc chạy, thiết kế đường lui êm ái (*graceful degradation*) để người dùng vẫn hoàn thành việc khi không có camera, chọn đúng giữa `AppLifecycleListener` và `WidgetsBindingObserver` theo từng nền tảng, và giữ an toàn dữ liệu mà không trông chờ callback nào kịp chạy trước khi hệ điều hành kill tiến trình.
+
+<Callout type="info" title="Phạm vi bài này">
+  Các ví dụ Dart, bài widget test và độ phân giải gói trong bài được kiểm chứng cục bộ trên **Flutter 3.50.1**, **Dart 3.14.0** và **`permission_handler` 13.0.2** (`flutter analyze` không có cảnh báo, 4/4 widget test đều pass trong dự án mẫu tách biệt). Toàn bộ cấu hình native và mã mẫu chỉ khai báo duy nhất **quyền camera**, không kéo thêm quyền không liên quan. Từ Flutter 3.47 trở đi, template `flutter create` import `package:material_ui/material_ui.dart`; nếu bạn đang dùng bản Flutter cũ hơn, chỉ cần đổi dòng đó thành `package:flutter/material.dart`. Bạn nên đọc trước [StatefulWidget và vòng đời](/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/) và [Packages và plugins](/docs/da-nen-tang/packages-va-plugins/).
 </Callout>
+
+## Mục lục
+
+- [Kịch bản xuyên suốt: từ chối quyền camera và quay lại từ Settings](#kịch-bản-xuyên-suốt-từ-chối-quyền-camera-và-quay-lại-từ-settings)
+- [Khai báo tĩnh và xin quyền lúc chạy (runtime)](#khai-báo-tĩnh-và-xin-quyền-lúc-chạy-runtime)
+  - [Cấu hình tối thiểu cho riêng quyền camera theo nền tảng](#cấu-hình-tối-thiểu-cho-riêng-quyền-camera-theo-nền-tảng)
+  - [Khác biệt khi người dùng từ chối giữa Android và iOS](#khác-biệt-khi-người-dùng-từ-chối-giữa-android-và-ios)
+- [Graceful degradation: ứng dụng vẫn chạy tốt khi không có camera](#graceful-degradation-ứng-dụng-vẫn-chạy-tốt-khi-không-có-camera)
+  - [Bọc plugin sau một lớp gateway gọn gàng](#bọc-plugin-sau-một-lớp-gateway-gọn-gàng)
+- [Vòng đời ứng dụng khác nhau thế nào theo nền tảng](#vòng-đời-ứng-dụng-khác-nhau-thế-nào-theo-nền-tảng)
+  - [Bảng đối chiếu AppLifecycleState giữa Android, iOS, Desktop và Web](#bảng-đối-chiếu-applifecyclestate-giữa-android-ios-desktop-và-web)
+- [AppLifecycleListener hay WidgetsBindingObserver?](#applifecyclelistener-hay-widgetsbindingobserver)
+  - [Cài đặt hoàn chỉnh: tự đồng bộ quyền camera khi quay về từ Settings](#cài-đặt-hoàn-chỉnh-tự-đồng-bộ-quyền-camera-khi-quay-về-từ-settings)
+  - [Tránh vòng lặp vô tận khi gọi request() trong onResume](#tránh-vòng-lặp-vô-tận-khi-gọi-request-trong-onresume)
+- [Đừng trông chờ callback trước khi bị hệ điều hành kill](#đừng-trông-chờ-callback-trước-khi-bị-hệ-điều-hành-kill)
+- [Lỗi dễ gặp khi làm việc với quyền và vòng đời ứng dụng](#lỗi-dễ-gặp-khi-làm-việc-với-quyền-và-vòng-đời-ứng-dụng)
+- [Tự kiểm: xác minh luồng quyền và vòng đời trên máy của bạn](#tự-kiểm-xác-minh-luồng-quyền-và-vòng-đời-trên-máy-của-bạn)
+  - [Kiểm tra lại phần khai báo tĩnh chỉ chứa quyền camera](#kiểm-tra-lại-phần-khai-báo-tĩnh-chỉ-chứa-quyền-camera)
+  - [Chạy 4 widget test mô phỏng đủ luồng từ chối và quay lại từ Settings](#chạy-4-widget-test-mô-phỏng-đủ-luồng-từ-chối-và-quay-lại-từ-settings)
+  - [Thử trên thiết bị thật Android hoặc iOS](#thử-trên-thiết-bị-thật-android-hoặc-ios)
+  - [Thử kịch bản tiến trình bị kill khi người dùng đổi quyền](#thử-kịch-bản-tiến-trình-bị-kill-khi-người-dùng-đổi-quyền)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Kịch bản xuyên suốt: từ chối quyền camera và quay lại từ Settings
+
+Trong toàn bài, ta bám vào một màn hình duy nhất: **`QrCheckInPage`** — màn hình check-in sự kiện. Mục tiêu của người dùng là xác nhận mã vé; camera chỉ là phương tiện tăng tốc để quét mã QR, còn ô nhập mã vé thủ công luôn nằm sẵn ngay bên dưới để không ai bị kẹt ở cửa soát vé.
+
+Trên thực tế, khi người dùng chạm vào nút bật camera, luồng xử lý không chỉ đi theo đường màu hồng ("đồng ý ngay"). Nó rẽ thành ba kịch bản phổ biến mà sơ đồ dưới đây mô tả trên cùng một cấu trúc màn hình — hãy chuyển giữa ba kịch bản để xem đường đi khác nhau thế nào:
+
+```d2 mode=flow layout=dagre title="Ba kịch bản xử lý quyền camera trên QrCheckInPage"
+# @flow
+# scenarios:
+#   - id: retry-granted
+#     label: Từ chối lần đầu rồi cấp lại
+#     steps:
+#       - edge: "(screen -> gateway)[0]"
+#         description: Người dùng bấm Bật camera quét QR; màn hình gọi gateway.request().
+#       - edge: "(gateway -> os_dialog)[0]"
+#         description: Hệ điều hành hiện hộp thoại xin quyền camera.
+#       - edge: "(os_dialog -> gateway)[0]"
+#         description: Người dùng bấm Từ chối lần đầu; gateway nhận trạng thái denied.
+#       - edge: "(gateway -> screen)[0]"
+#         description: Màn hình hiện lời giải thích ngắn gọn (chỉ quét QR, không lưu ảnh) kèm nút Thử xin quyền lại.
+#       - edge: "(screen -> gateway)[0]"
+#         description: Người dùng bấm Thử xin quyền lại (chỉ có tác dụng mở lại dialog khi chưa bị từ chối vĩnh viễn).
+#       - edge: "(gateway -> os_dialog)[0]"
+#         description: Hệ điều hành hiện lại hộp thoại xin quyền camera.
+#       - edge: "(os_dialog -> gateway)[0]"
+#         description: Người dùng chọn Cho phép; gateway nhận granted.
+#       - edge: "(gateway -> screen)[0]"
+#         description: Màn hình chuyển sang khung quét camera.
+#       - edge: "(screen -> scanner)[0]"
+#         description: Khởi động phiên quét QR bằng camera.
+#   - id: settings-return
+#     label: Từ chối vĩnh viễn -> Settings -> quay lại
+#     steps:
+#       - edge: "(screen -> gateway)[0]"
+#         description: Người dùng bấm xin quyền camera sau khi đã từ chối trước đó.
+#       - edge: "(gateway -> os_dialog)[0]"
+#         description: Hệ điều hành từ chối ngay mà không hiện hộp thoại nữa (permanentlyDenied).
+#       - edge: "(os_dialog -> gateway)[0]"
+#         description: Gateway báo về trạng thái permanentlyDenied.
+#       - edge: "(gateway -> screen)[0]"
+#         description: Màn hình hiện nút Mở Cài đặt thiết bị song song với ô nhập mã thủ công.
+#       - edge: "(screen -> settings)[0]"
+#         description: Người dùng bấm Mở Cài đặt thiết bị; màn hình lưu nháp và đánh dấu đang chờ quay lại.
+#       - edge: "(settings -> lifecycle)[0]"
+#         description: Người dùng bật quyền Camera trong Settings rồi quay lại ứng dụng; Flutter gọi onResume.
+#       - edge: "(lifecycle -> gateway)[0]"
+#         description: Handler onResume chỉ gọi checkStatus() (tuyệt đối không gọi request()) để đọc trạng thái mới.
+#       - edge: "(gateway -> screen)[0]"
+#         description: Trạng thái mới là granted; màn hình tự cập nhật không cần khởi động lại app.
+#       - edge: "(screen -> scanner)[0]"
+#         description: Khung quét QR sẵn sàng hoạt động ngay lập tức.
+#   - id: graceful-fallback
+#     label: Từ chối hẳn -> nhập mã thủ công
+#     steps:
+#       - edge: "(screen -> gateway)[0]"
+#         description: Màn hình kiểm tra hoặc xin quyền camera.
+#       - edge: "(gateway -> os_dialog)[0]"
+#         description: Hệ điều hành báo từ chối vĩnh viễn hoặc thiết bị hạn chế camera (restricted).
+#       - edge: "(os_dialog -> gateway)[0]"
+#         description: Gateway trả về permanentlyDenied hoặc restricted.
+#       - edge: "(gateway -> screen)[0]"
+#         description: Màn hình không khóa người dùng bằng popup bắt buộc mà giữ nguyên khu vực nhập mã vé.
+#       - edge: "(screen -> manual)[0]"
+#         description: Người dùng gõ mã vé thủ công và hoàn tất check-in mà không cần camera.
+# @endflow
+direction: right
+
+screen: "QrCheckInPage\n(UI & State)"
+gateway: "CameraPermissionGateway\n(permission_handler)"
+os_dialog: "OS Permission\nDialog"
+settings: "OS App Settings\n(Android / iOS)"
+lifecycle: "AppLifecycleListener\n(onHide / onResume)"
+scanner: "Khung quét QR\n(Camera)"
+manual: "Nhập mã vé thủ công\n(Graceful fallback)"
+
+screen -> gateway: "checkStatus() / request()"
+gateway -> os_dialog: "Yêu cầu OS"
+os_dialog -> gateway: "Kết quả quyền"
+gateway -> screen: "CameraAccess"
+screen -> settings: "openSettings()\n+ đặt cờ chờ quay lại"
+settings -> lifecycle: "Quay lại app\n(onResume)"
+lifecycle -> gateway: "checkStatus()\n(không gọi request)"
+screen -> scanner: "Nếu granted"
+screen -> manual: "Luôn sẵn sàng\nkhi thiếu camera"
+```
+
+Ba kịch bản này cho thấy một nguyên tắc quan trọng: **xin quyền và lắng nghe vòng đời ứng dụng luôn đi thành một cặp**. Nếu thiếu vế vòng đời, kịch bản quay lại từ Settings bị đứt gãy; nếu thiếu đường lui thủ công, kịch bản thứ ba biến thành ngõ cụt.
+
+## Khai báo tĩnh và xin quyền lúc chạy (runtime)
+
+Một nhầm lẫn khá phổ biến với người mới làm mobile là tưởng rằng ghi dòng quyền vào `AndroidManifest.xml` hay `Info.plist` xong thì ứng dụng đã có quyền dùng camera. Thực tế không phải vậy. Hệ điều hành chia việc cấp quyền làm hai lớp tách biệt:
+
+1. **Khai báo tĩnh (static declaration):** Là bản cam kết lúc đóng gói để Android, iOS và các kho ứng dụng (Google Play, App Store) biết ứng dụng *có thể* đụng tới camera. Khai báo tĩnh **không tự cấp quyền** cho ứng dụng.
+2. **Xin quyền lúc chạy (runtime permission):** Là lúc ứng dụng đang mở và hỏi trực tiếp người dùng ngay khi họ cần dùng camera. Người dùng có toàn quyền bấm từ chối lúc đó, hoặc tắt lại bất cứ lúc nào trong phần Cài đặt của máy.
+
+Nếu bạn quên lớp khai báo tĩnh mà vẫn gọi API xin quyền lúc chạy, hậu quả ở hai nền tảng rất khác nhau: Android thường trả về từ chối ngầm và không hiện hộp thoại, còn iOS sẽ **kill ứng dụng ngay lập tức** ở cấp hệ thống (vi phạm *TCC — Transparency, Consent, and Control*, cơ chế bảo vệ quyền riêng tư của Apple) ngay khi mã native chạm vào quyền camera mà thiếu khóa mô tả trong `Info.plist`.
+
+### Cấu hình tối thiểu cho riêng quyền camera theo nền tảng
+
+Nguyên tắc vàng khi cấu hình native là **quyền tối thiểu (least privilege)**: bài toán chỉ cần camera thì chỉ khai báo đúng camera. Đừng sao chép cả khối mẫu gồm microphone, vị trí, danh bạ hay thư viện ảnh từ README của plugin vào dự án của bạn — điều đó vừa làm tăng bề mặt kiểm duyệt trên App Store và Google Play, vừa có thể khiến bản build iOS bị từ chối tự động vì khai báo thiếu mô tả lý do (`ITMS-90683`).
+
+Dưới đây là phần cấu hình chính xác cho riêng quyền camera khi dùng [`permission_handler`](https://pub.dev/packages/permission_handler) (đã kiểm chứng trên bản `13.0.2`):
+
+<Tabs items={['Android', 'iOS (SwiftPM & CocoaPods)', 'Web & Desktop']}>
+  <Tab value="Android">
+    Mở `android/app/src/main/AndroidManifest.xml` và thêm đúng hai thẻ sau làm con trực tiếp của thẻ gốc `<manifest>` (nằm ngoài thẻ `<application>`):
+
+    ```xml
+    <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+        <uses-permission android:name="android.permission.CAMERA" />
+        <uses-feature
+            android:name="android.hardware.camera"
+            android:required="false" />
+
+        <application ...>
+            ...
+        </application>
+    </manifest>
+    ```
+
+    Thẻ `<uses-feature ... android:required="false" />` rất đáng chú ý: vì màn hình check-in của chúng ta có phương án nhập mã vé thủ công, việc đặt `required="false"` báo cho Google Play biết ứng dụng **vẫn cài được** trên các thiết bị không có camera (như một số máy tính bảng hoặc Chromebook). Ngoài ra, theo tài liệu chính thức của `permission_handler`, hãy kiểm tra `compileSdk` trong `android/app/build.gradle.kts` đáp ứng yêu cầu tối thiểu của phiên bản plugin bạn cài (hiện khuyến nghị từ SDK 35 trở lên).
+  </Tab>
+  <Tab value="iOS (SwiftPM & CocoaPods)">
+    Bước 1 (bắt buộc với mọi cách build iOS): mở `ios/Runner/Info.plist` và thêm duy nhất khóa `NSCameraUsageDescription` với câu giải thích rõ ràng, cụ thể cho người dùng biết camera được dùng để làm gì (xem [tài liệu `NSCameraUsageDescription` của Apple](https://developer.apple.com/documentation/bundleresources/information-property-list/nscamerausagedescription)):
+
+    ```xml
+    <key>NSCameraUsageDescription</key>
+    <string>Ứng dụng dùng camera để quét mã QR trên vé sự kiện và không lưu ảnh.</string>
+    ```
+
+    Bước 2 phụ thuộc vào trình quản lý gói iOS mà dự án của bạn đang dùng với `permission_handler`:
+
+    - **Nếu dùng Swift Package Manager (mặc định trên dự án mới với Flutter 3.24+ và Xcode 15+):** `permission_handler_apple` tự đọc `Info.plist` lúc build và chỉ biên dịch mã xử lý quyền camera khi thấy `NSCameraUsageDescription`. Với ứng dụng một flavor chuẩn, bạn không cần chỉnh thêm macro nào.
+    - **Nếu vẫn dùng CocoaPods:** `permission_handler` mặc định loại bỏ toàn bộ mã xin quyền khỏi bản build để tránh lỗi kiểm duyệt App Store. Bạn phải mở `ios/Podfile` và bật **duy nhất** macro `'PERMISSION_CAMERA=1'` trong khối `post_install`:
+
+    ```ruby
+    post_install do |installer|
+      installer.pods_project.targets.each do |target|
+        flutter_additional_ios_build_settings(target)
+        target.build_configurations.each do |config|
+          config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] ||= [
+            '$(inherited)',
+            'PERMISSION_CAMERA=1',
+          ]
+        end
+      end
+    end
+    ```
+
+    Sau khi sửa `Info.plist` hoặc `Podfile`, hãy dừng hẳn app và build lại bản native (`flutter run`), không dùng Hot Reload.
+  </Tab>
+  <Tab value="Web & Desktop">
+    - **Web:** Không cần tệp manifest native; trình duyệt tự hiện hộp thoại hỏi quyền camera, nhưng chỉ hoạt động trên nguồn an toàn (*secure context*: `https://` hoặc `localhost`). Ngoài ra, web không có màn hình "Cài đặt hệ thống của ứng dụng" để `openAppSettings()` nhảy sang như trên Android/iOS, nên người dùng phải tự bấm biểu tượng khóa/quyền trên thanh địa chỉ trình duyệt.
+    - **Desktop:** Khi chạy `flutter pub add --dry-run permission_handler` trên Flutter 3.50.1, bộ federated plugin `permission_handler 13.0.2` kéo về `permission_handler_android`, `permission_handler_apple` (iOS), `permission_handler_html` (Web) và `permission_handler_windows` — **không bao gồm macOS và Linux**. Vì vậy, nếu ứng dụng của bạn build cho macOS hoặc Linux, lớp wrapper ở phần sau phải tự chặn và trả về `CameraAccess.unsupported` thay vì gọi plugin rồi văng `MissingPluginException`.
+  </Tab>
+</Tabs>
+
+### Khác biệt khi người dùng từ chối giữa Android và iOS
+
+Đây là chỗ nhiều lập trình viên viết code chạy ngon trên một máy rồi lên máy kia mới vỡ trận. Android và iOS xử lý hành động "Từ chối" theo hai quy tắc rất khác nhau:
+
+| Tình huống | Android (API 30 / Android 11+) | iOS |
+| --- | --- | --- |
+| **Chưa hỏi bao giờ** | `Permission.camera.status` trả `denied`. Gọi `request()` sẽ hiện hộp thoại hệ thống. | `Permission.camera.status` trả `denied`. Gọi `request()` sẽ hiện hộp thoại hệ thống kèm chuỗi `NSCameraUsageDescription`. |
+| **Người dùng bấm Từ chối lần 1** | `request()` trả `denied`. Hệ điều hành cho phép hỏi lại thêm **một lần nữa**; lúc này `Permission.camera.shouldShowRequestRationale` trả `true` để bạn giải thích lý do trước khi hỏi lại. | `request()` trả `permanentlyDenied`. iOS **chỉ hiện hộp thoại hệ thống đúng một lần duy nhất** cho mỗi lần cài đặt ứng dụng. |
+| **Người dùng bấm Từ chối lần 2** | Từ [Android 11 trở đi](https://developer.android.com/about/versions/11/privacy/permissions), hai lần từ chối đồng nghĩa "không hỏi lại nữa": các lần gọi `request()` sau sẽ không hiện hộp thoại mà trả ngay `permanentlyDenied`. | Không có lần 2 từ hộp thoại hệ thống; người dùng buộc phải vào **Cài đặt** của máy để bật lại. |
+| **Đọc `Permission.camera.status` khi đã từ chối vĩnh viễn** | **Bẫy lớn:** Từ `permission_handler_android` 14.1 trở đi, `status` vẫn trả **`denied`** (không phải `permanentlyDenied`), vì Android OS không cung cấp API nào phân biệt "chưa hỏi bao giờ", "đặt lại Ask every time" và "đã từ chối vĩnh viễn" nếu không gọi `request()`. | `status` trả thẳng `permanentlyDenied` (hoặc `restricted` nếu bị chặn bởi Screen Time / chính sách thiết bị). |
+
+Chi tiết ở dòng cuối bảng rất dễ gây lỗi nếu bạn quen đọc bài hướng dẫn cũ: trên Android hiện đại, đừng viết kiểu `if (await Permission.camera.status.isPermanentlyDenied)` để quyết định có hiện nút mở Settings hay không, vì nhánh đó sẽ **không bao giờ chạy** từ một lần gọi `status` thuần túy. Theo [hướng dẫn chính thức của `permission_handler`](https://pub.dev/packages/permission_handler), cách làm đúng là **xin quyền theo hành động chủ động của người dùng (request-driven)**: hiển thị nút "Bật camera quét QR", khi người dùng bấm thì gọi `Permission.camera.request()`. Nếu quyền đã bị từ chối vĩnh viễn, Android giải quyết cuộc gọi đó ngay lập tức mà không bật hộp thoại và trả về `PermissionStatus.permanentlyDenied` — lúc đó bạn mới chuyển sang hiển thị nút mở Cài đặt.
+
+Còn một thói quen nữa mình khuyên bạn bỏ hẳn: **đừng bật hộp thoại xin quyền camera ngay lúc ứng dụng vừa mở màn hình đầu tiên**. Người dùng vừa vào app chưa hiểu mình cần camera làm gì sẽ bấm Từ chối theo phản xạ — trên iOS, một cú bấm phản xạ đó đốt mất cơ hội duy nhất để hiện hộp thoại hệ thống. Hãy đợi đúng lúc họ mở màn hình quét hoặc bấm nút "Bật camera quét QR".
+
+## Graceful degradation: ứng dụng vẫn chạy tốt khi không có camera
+
+*Graceful degradation* (giảm tính năng êm ái) nghĩa là khi một phần cứng hoặc quyền hệ thống không sẵn sàng, ứng dụng không sập, không khóa cứng màn hình bằng hộp thoại ép bật quyền, mà tự hạ xuống phương án thay thế hợp lý để người dùng vẫn làm xong việc chính.
+
+Với màn hình check-in sự kiện, "việc chính" là xác nhận mã vé, không phải mở camera bằng mọi giá. Mọi trạng thái không có quyền camera đều cần một thông điệp rõ ràng, một hành động đúng với những gì hệ điều hành cho phép, và giữ nguyên ô nhập mã vé thủ công ngay bên dưới:
+
+| Trạng thái `CameraAccess` | Ý nghĩa thực tế | Giao diện nên làm gì? |
+| --- | --- | --- |
+| `checking` | Đang hỏi trạng thái quyền từ OS lúc mở màn hình hoặc vừa quay lại từ Settings | Hiện chỉ báo tải gọn trong khu vực camera; không chặn ô nhập mã thủ công |
+| `granted` | Đã có quyền camera | Hiển thị khung quét QR |
+| `denied` | Chưa hỏi hoặc mới bị từ chối tạm thời (còn hỏi lại được) | Giải thích ngắn vì sao cần camera (chỉ quét QR, không lưu ảnh) + nút **Bật camera quét QR** / **Thử xin quyền lại** |
+| `permanentlyDenied` | OS đã chặn hộp thoại xin quyền (Android từ chối 2 lần, hoặc iOS từ chối 1 lần) | Nói rõ cần bật trong Cài đặt + nút **Mở Cài đặt thiết bị** + giữ sẵn ô nhập mã thủ công |
+| `restricted` | Hệ thống hạn chế camera (Screen Time, quản lý thiết bị doanh nghiệp MDM) — chính người dùng cũng không tự bật được | Thông báo rõ lý do, **không** hiện nút thử lại hay mở Settings vô ích, dẫn thẳng sang nhập mã thủ công |
+| `unsupported` | Nền tảng hiện tại không có bản cài đặt plugin camera (ví dụ macOS/Linux với `permission_handler 13.0.2`) | Ẩn nút xin quyền, dẫn thẳng sang nhập mã thủ công |
+
+### Bọc plugin sau một lớp gateway gọn gàng
+
+Giống khuyến nghị ở bài [Packages và plugins](/docs/da-nen-tang/packages-va-plugins/), đừng gọi trực tiếp `Permission.camera` rải rác trong `build()` hay trong các nút bấm. Bọc nó sau một interface nhỏ `CameraPermissionGateway` mang lại hai lợi ích thực tế ngay lập tức: bạn tự chặn được các nền tảng plugin không hỗ trợ trước khi văng `MissingPluginException`, và bạn viết được widget test mô phỏng đủ mọi kịch bản từ chối – mở Settings – quay lại trong chưa đầy một giây mà không cần cầm điện thoại thật.
+
+```dart
+// lib/camera_permission_gateway.dart
+import 'package:flutter/foundation.dart';
+import 'package:permission_handler/permission_handler.dart';
+
+enum CameraAccess {
+  checking,
+  granted,
+  denied,
+  permanentlyDenied,
+  restricted,
+  unsupported,
+}
+
+abstract interface class CameraPermissionGateway {
+  Future<CameraAccess> checkStatus();
+  Future<CameraAccess> request();
+  Future<bool> openSettings();
+}
+
+class PermissionHandlerCameraGateway implements CameraPermissionGateway {
+  bool get _isSupportedPlatform =>
+      kIsWeb ||
+      switch (defaultTargetPlatform) {
+        TargetPlatform.android ||
+        TargetPlatform.iOS ||
+        TargetPlatform.windows => true,
+        _ => false,
+      };
+
+  @override
+  Future<CameraAccess> checkStatus() async {
+    if (!_isSupportedPlatform) {
+      return CameraAccess.unsupported;
+    }
+    return _mapStatus(await Permission.camera.status);
+  }
+
+  @override
+  Future<CameraAccess> request() async {
+    if (!_isSupportedPlatform) {
+      return CameraAccess.unsupported;
+    }
+    return _mapStatus(await Permission.camera.request());
+  }
+
+  @override
+  Future<bool> openSettings() async {
+    if (!_isSupportedPlatform) {
+      return false;
+    }
+    return openAppSettings();
+  }
+
+  CameraAccess _mapStatus(PermissionStatus status) {
+    return switch (status) {
+      PermissionStatus.granted ||
+      PermissionStatus.limited ||
+      PermissionStatus.provisional => CameraAccess.granted,
+      PermissionStatus.permanentlyDenied => CameraAccess.permanentlyDenied,
+      PermissionStatus.restricted => CameraAccess.restricted,
+      PermissionStatus.denied => CameraAccess.denied,
+    };
+  }
+}
+```
+
+Đoạn mã trên cố ý không khai báo hay động vào bất kỳ quyền nào khác ngoài `Permission.camera`. Nếu sau này dự án của bạn đổi plugin khác hoặc bổ sung xử lý riêng cho macOS qua [Platform channels](/docs/da-nen-tang/platform-channels/), phần UI `QrCheckInPage` bên trên không phải sửa một dòng nào.
+
+## Vòng đời ứng dụng khác nhau thế nào theo nền tảng
+
+Ở bài [StatefulWidget và vòng đời](/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/), bạn đã làm việc với vòng đời của một widget (`initState`, `didUpdateWidget`, `dispose`). Vòng đời ứng dụng (*app lifecycle*) nằm ở tầng rộng hơn hẳn: nó mô tả trạng thái hiển thị và quyền nhận tương tác của **toàn bộ ứng dụng Flutter** trước hệ điều hành — khi người dùng chuyển sang ứng dụng Cài đặt, kéo thanh thông báo, thu nhỏ cửa sổ trên desktop, hay đổi sang tab trình duyệt khác.
+
+Flutter chuẩn hóa toàn bộ các trạng thái đó vào enum [`AppLifecycleState`](https://api.flutter.dev/flutter/dart-ui/AppLifecycleState.html) gồm năm giá trị: `detached`, `resumed`, `inactive`, `hidden` và `paused`. Sơ đồ dưới đây thể hiện đúng máy trạng thái trong mã nguồn Flutter SDK (`dart:ui` và `AppLifecycleListener`), phân tách rõ nhánh dùng chung cho mọi nền tảng với nhánh chỉ có trên di động:
+
+```d2 title="Máy trạng thái AppLifecycleState và callback của AppLifecycleListener"
+direction: down
+
+detached_start: "detached (khởi tạo)\nEngine chưa gắn vào view nào"
+
+cross_platform: "Dùng chung: Android, iOS, Desktop và Web" {
+  resumed: "resumed\nĐang hiển thị và nhận input focus"
+  inactive: "inactive\nVẫn thấy view nhưng mất input focus\n(dialog OS, cuộc gọi, cửa sổ không active)"
+  hidden: "hidden\nToàn bộ view đã bị che khuất / thu nhỏ\n(Flutter tổng hợp bước này trên mobile)"
+
+  resumed -> inactive: "onInactive"
+  inactive -> resumed: "onResume"
+  inactive -> hidden: "onHide"
+  hidden -> inactive: "onShow"
+}
+
+mobile_only: "Chỉ xảy ra trên Android và iOS" {
+  paused: "paused\nKhông còn hiển thị,\nengine dừng vẽ frame"
+  detached_exit: "detached (thoát view)\nView đã tách khỏi engine\n(không đảm bảo chạy khi bị kill)"
+
+  paused -> detached_exit: "onDetach"
+}
+
+detached_start -> cross_platform.resumed: "onResume\n(lần gắn view đầu tiên)"
+cross_platform.hidden -> mobile_only.paused: "onPause (chỉ mobile)"
+mobile_only.paused -> cross_platform.hidden: "onRestart (chỉ mobile)"
+```
+
+Nhìn sơ đồ này, có ba điểm rất đáng nhớ giúp bạn tránh đoán mò:
+
+1. **Một số trạng thái có hai chiều đi vào khác nhau:** Ví dụ khi vào `inactive` từ `resumed`, `AppLifecycleListener` gọi `onInactive`; nhưng khi vào `inactive` từ `hidden` (lúc app chuẩn bị quay lại màn hình), nó gọi `onShow`. Tương tự, vào `hidden` từ `inactive` gọi `onHide`, còn từ `paused` quay lên gọi `onRestart`.
+2. **`hidden` được Flutter tự tổng hợp (*synthesized*) trên mobile:** Android và iOS không có sự kiện gốc tên là "hidden", nhưng Flutter chủ động chèn một bước chuyển qua `hidden` ngay trước `paused` (lúc ẩn đi) và ngay trước `inactive` (lúc quay lại). Nhờ vậy, nếu bạn muốn dừng bộ đếm hay lưu bản nháp ngay khi người dùng không còn thấy giao diện nữa trên **cả mobile, desktop lẫn web**, bạn chỉ cần viết đúng một handler cho `onHide`.
+3. **`paused` không tồn tại trên Desktop và Web:** Trên macOS, Windows, Linux và trình duyệt, khi người dùng thu nhỏ cửa sổ hoặc chuyển tab, ứng dụng chỉ đi đến `hidden` rồi dừng lại ở đó. Mã nào chỉ lắng nghe `onPause` sẽ im bặt hoàn toàn trên desktop và web.
+
+### Bảng đối chiếu AppLifecycleState giữa Android, iOS, Desktop và Web
+
+Vì lịch sử đặt tên khác nhau giữa các hệ điều hành, tên trạng thái trong Flutter **không khớp 1-1** với tên hàm native. Đặc biệt trên Android, rất nhiều người bị nhầm giữa `Activity.onPause` với `AppLifecycleState.paused`:
+
+| `AppLifecycleState` | Android | iOS | Desktop (macOS / Windows / Linux) | Web |
+| --- | --- | --- | --- | --- |
+| **`resumed`** | `Activity` đang `onResume` **và** có window focus (`onWindowFocusChanged(true)`). | Ứng dụng ở foreground active. | Ít nhất một cửa sổ hiển thị và đang có input focus. | Tab/cửa sổ trình duyệt đang mở và có input focus. |
+| **`inactive`** | `Activity.onPause()` được gọi, **hoặc** vẫn ở `onResume` nhưng mất window focus (ví dụ đang mở hộp thoại xin quyền, kéo thanh thông báo, chia đôi màn hình, cuộc gọi đến). | Foreground inactive (hộp thoại quyền, Face ID/Touch ID, Control Center, trình chuyển đổi ứng dụng). | Mọi cửa sổ của app đều mất focus nhưng ít nhất một cửa sổ vẫn còn nhìn thấy được. | Cửa sổ hoặc tab mất focus (nhưng vẫn hiển thị). |
+| **`hidden`** | Được Flutter tổng hợp khi đi qua giữa `inactive` và `paused`. | Được Flutter tổng hợp khi đi qua giữa `inactive` và `paused`. | Toàn bộ cửa sổ đã bị thu nhỏ (minimize) hoặc nằm trên workspace không hiển thị. | Tab/cửa sổ trình duyệt bị ẩn (chuyển sang tab khác hoặc thu nhỏ trình duyệt). |
+| **`paused`** | Tương ứng `Activity.onStop()` — app không còn hiển thị, engine ngừng gọi `onBeginFrame`/`onDrawFrame`. | App đã đi vào nền (background), không còn hiển thị và không nhận input. | **Không bao giờ xảy ra.** | **Không bao giờ xảy ra.** |
+| **`detached`** | Trạng thái ban đầu trước khi gắn view, hoặc sau khi toàn bộ host view đã tách khỏi engine. | Giống Android. | Chỉ là trạng thái mặc định ban đầu; khi thoát có thể nhận `onExitRequested` (macOS/Linux; một số luồng thoát có thể hủy được). | Trạng thái ban đầu hoặc khi view tách khỏi engine. |
+
+Nói ngắn gọn để dễ áp dụng ngay:
+
+- Muốn phản ứng khi người dùng **vừa rời giao diện** trên mọi nền tảng (lưu nháp, tạm dừng xem trước camera): dùng **`onHide`** (hoặc `onInactive` nếu cần giải phóng cảm biến camera ngay khi một hộp thoại hệ thống đè lên).
+- Muốn phản ứng khi người dùng **quay lại tương tác** (kiểm tra lại quyền camera sau khi sang Settings): dùng **`onResume`**.
+- Muốn hỏi xác nhận "Bạn có chắc muốn thoát khi chưa lưu?" trên desktop: dùng **`onExitRequested`** (trả về `AppExitResponse.cancel` hoặc `AppExitResponse.exit`), và hiểu rằng nó chỉ áp dụng cho các yêu cầu thoát có thể hủy.
+
+## AppLifecycleListener hay WidgetsBindingObserver?
+
+Flutter cung cấp hai API để lắng nghe vòng đời ứng dụng: [`AppLifecycleListener`](https://api.flutter.dev/flutter/widgets/AppLifecycleListener-class.html) (có từ Flutter 3.13) và mixin [`WidgetsBindingObserver`](https://api.flutter.dev/flutter/widgets/WidgetsBindingObserver-class.html). Thực ra bên dưới mã nguồn Flutter SDK, `AppLifecycleListener` chính là một lớp bọc dùng `with WidgetsBindingObserver`, tự gọi `binding.addObserver(this)` lúc khởi tạo và `binding.removeObserver(this)` khi bạn gọi `dispose()`.
+
+Lập trường của mình rất rõ ràng:
+
+- **Mặc định hãy chọn `AppLifecycleListener`** nếu bạn chỉ cần lắng nghe vòng đời ứng dụng (foreground/background, quay lại từ Settings, hoặc xác nhận thoát app trên desktop). API này tách rạch ròi các chiều chuyển trạng thái (`onHide` khác `onRestart`, `onInactive` khác `onShow`), không cần gắn mixin vào lớp `State`, và không phải viết một khối `switch (state)` dài để tự suy đoán trạng thái trước đó là gì.
+- **Chỉ dùng `WidgetsBindingObserver`** khi màn hình của bạn cần thêm các thông báo hệ thống ngoài vòng đời app mà `AppLifecycleListener` không bọc tới — ví dụ cảnh báo thiếu RAM (`didHaveMemoryPressure`), đổi chế độ sáng/tối hệ thống (`didChangePlatformBrightness`), thay đổi kích thước bàn phím/cửa sổ (`didChangeMetrics`), đổi ngôn ngữ (`didChangeLocales`), hay chặn điều hướng hệ thống (`didPopRoute`).
+
+Ví dụ dưới đây minh họa đúng trường hợp nên giữ `WidgetsBindingObserver` — khi bạn cần dọn bộ nhớ đệm ảnh khi hệ điều hành phát tín hiệu thiếu RAM (`didHaveMemoryPressure`), điều mà `AppLifecycleListener` không có callback tương ứng:
+
+```dart
+// lib/memory_and_lifecycle_observer.dart
+import 'package:material_ui/material_ui.dart';
+
+class ScannerSystemObserver extends StatefulWidget {
+  const ScannerSystemObserver({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<ScannerSystemObserver> createState() => _ScannerSystemObserverState();
+}
+
+class _ScannerSystemObserverState extends State<ScannerSystemObserver>
+    with WidgetsBindingObserver {
+  int _memoryWarnings = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    // Ví dụ: giải phóng cache khung hình quét QR hoặc ảnh tạm
+    setState(() => _memoryWarnings++);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: 'Memory warnings: $_memoryWarnings',
+      child: widget.child,
+    );
+  }
+}
+```
+
+### Cài đặt hoàn chỉnh: tự đồng bộ quyền camera khi quay về từ Settings
+
+Quay lại bài toán chính `QrCheckInPage`, vì ta chỉ cần lắng nghe thời điểm rời màn hình (`onHide`) và thời điểm quay lại từ Cài đặt (`onResume`), `AppLifecycleListener` gọn và an toàn hơn hẳn.
+
+Hãy đi qua từng đoạn quan trọng của `QrCheckInPage` (đã được kiểm chứng bằng `flutter analyze` và 4 widget test) để thấy cách các biến cờ `_awaitingSettingsReturn`, `_isSyncingPermission` và `mounted` khóa chặt mọi tình huống bất đồng bộ:
+
+```code-walkthrough
+title: QrCheckInPage kết hợp quyền camera, AppLifecycleListener và nhập mã dự phòng
+language: dart
+snapshots:
+  - id: qr-checkin
+    title: lib/qr_check_in_page.dart
+    code: |-
+      import 'dart:async';
+
+      import 'package:material_ui/material_ui.dart';
+
+      import 'camera_permission_gateway.dart';
+
+      class QrCheckInPage extends StatefulWidget {
+        const QrCheckInPage({
+          super.key,
+          required this.gateway,
+          this.onSaveDraft,
+          this.onTicketSubmitted,
+        });
+
+        final CameraPermissionGateway gateway;
+        final ValueChanged<String>? onSaveDraft;
+        final ValueChanged<String>? onTicketSubmitted;
+
+        @override
+        State<QrCheckInPage> createState() => _QrCheckInPageState();
+      }
+
+      class _QrCheckInPageState extends State<QrCheckInPage> {
+        late final AppLifecycleListener _lifecycleListener;
+        final TextEditingController _codeController = TextEditingController();
+
+        CameraAccess _access = CameraAccess.checking;
+        bool _awaitingSettingsReturn = false;
+        bool _isSyncingPermission = false;
+        bool _hasRequestedOnce = false;
+        String? _submittedCode;
+
+        @override
+        void initState() {
+          super.initState();
+          _lifecycleListener = AppLifecycleListener(
+            onHide: _persistDraftIfNeeded,
+            onResume: _handleAppResumed,
+          );
+          unawaited(_refreshPermissionStatus());
+        }
+
+        @override
+        void dispose() {
+          _lifecycleListener.dispose();
+          _codeController.dispose();
+          super.dispose();
+        }
+
+        void _persistDraftIfNeeded() {
+          final draft = _codeController.text.trim();
+          if (draft.isNotEmpty) {
+            widget.onSaveDraft?.call(draft);
+          }
+        }
+
+        void _handleAppResumed() {
+          if (!_awaitingSettingsReturn) {
+            return;
+          }
+          _awaitingSettingsReturn = false;
+          unawaited(_refreshPermissionStatus());
+        }
+
+        Future<void> _refreshPermissionStatus() async {
+          if (_isSyncingPermission) {
+            return;
+          }
+          _isSyncingPermission = true;
+          try {
+            final next = await widget.gateway.checkStatus();
+            if (!mounted) {
+              return;
+            }
+            setState(() => _access = next);
+          } finally {
+            _isSyncingPermission = false;
+          }
+        }
+
+        Future<void> _requestCameraAccess() async {
+          if (_isSyncingPermission) {
+            return;
+          }
+          _isSyncingPermission = true;
+          try {
+            final next = await widget.gateway.request();
+            if (!mounted) {
+              return;
+            }
+            setState(() {
+              _hasRequestedOnce = true;
+              _access = next;
+            });
+          } finally {
+            _isSyncingPermission = false;
+          }
+        }
+
+        Future<void> _openDeviceSettings() async {
+          _persistDraftIfNeeded();
+          _awaitingSettingsReturn = true;
+          final opened = await widget.gateway.openSettings();
+          if (!opened && mounted) {
+            _awaitingSettingsReturn = false;
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Không mở được Cài đặt. Bạn có thể nhập mã vé thủ công.'),
+              ),
+            );
+          }
+        }
+
+        void _submitManualCode() {
+          final code = _codeController.text.trim();
+          if (code.isEmpty) {
+            return;
+          }
+          widget.onTicketSubmitted?.call(code);
+          setState(() => _submittedCode = code);
+        }
+
+        @override
+        Widget build(BuildContext context) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Check-in sự kiện')),
+            body: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                _buildCameraSection(),
+                const SizedBox(height: 24),
+                const Divider(),
+                const SizedBox(height: 16),
+                const Text('Hoặc nhập mã vé thủ công (không cần camera):'),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _codeController,
+                  decoration: const InputDecoration(
+                    labelText: 'Mã vé (vd: EVT-4821)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                FilledButton(
+                  onPressed: _submitManualCode,
+                  child: const Text('Xác nhận mã vé'),
+                ),
+                if (_submittedCode != null) ...[
+                  const SizedBox(height: 12),
+                  Text('Đã check-in mã: $_submittedCode'),
+                ],
+              ],
+            ),
+          );
+        }
+
+        Widget _buildCameraSection() {
+          return switch (_access) {
+            CameraAccess.checking => const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+            CameraAccess.granted => const Card(
+              child: Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('Camera sẵn sàng — đưa mã QR vào khung quét.'),
+              ),
+            ),
+            CameraAccess.denied => Card(
+              child: Padding(
+                padding: EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _hasRequestedOnce
+                          ? 'Bạn chưa cấp quyền camera. Ứng dụng chỉ dùng camera để quét mã QR, không lưu ảnh.'
+                          : 'Cấp quyền camera để quét mã QR nhanh hơn.',
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: _requestCameraAccess,
+                      child: Text(
+                        _hasRequestedOnce ? 'Thử xin quyền lại' : 'Bật camera quét QR',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            CameraAccess.permanentlyDenied => Card(
+              child: Padding(
+                padding: EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Quyền camera đang bị tắt ở mức hệ thống. Hãy bật lại trong Cài đặt thiết bị, hoặc nhập mã vé bên dưới.',
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: _openDeviceSettings,
+                      child: const Text('Mở Cài đặt thiết bị'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            CameraAccess.restricted => const Card(
+              child: Padding(
+                padding: EdgeInsets.all(16),
+                child: Text(
+                  'Thiết bị đang hạn chế camera theo chính sách hệ thống. Vui lòng nhập mã vé thủ công.',
+                ),
+              ),
+            ),
+            CameraAccess.unsupported => const Card(
+              child: Padding(
+                padding: EdgeInsets.all(16),
+                child: Text(
+                  'Nền tảng này không hỗ trợ quét camera trực tiếp. Vui lòng nhập mã vé thủ công.',
+                ),
+              ),
+            ),
+          };
+        }
+      }
+steps:
+  - id: init-listener
+    snapshot: qr-checkin
+    title: Đăng ký AppLifecycleListener và kiểm tra quyền ban đầu
+    description: Khởi tạo AppLifecycleListener trong initState với hai callback có chủ đích — onHide lưu bản nháp sớm khi giao diện bị ẩn, onResume kiểm tra lại quyền nếu vừa đi Settings về. Đồng thời gọi _refreshPermissionStatus() ngay lúc mở màn hình để xử lý luôn trường hợp cold start.
+    ranges: [[33, 41]]
+  - id: dispose-listener
+    snapshot: qr-checkin
+    title: Hủy listener để tránh rò rỉ bộ nhớ
+    description: AppLifecycleListener tự đăng ký vào WidgetsBinding lúc tạo, nên bắt buộc phải gọi _lifecycleListener.dispose() trong dispose() để gỡ observer khỏi binding toàn cục.
+    ranges: [[43, 48]]
+  - id: resume-guard
+    snapshot: qr-checkin
+    title: Chỉ kiểm tra lại khi thật sự vừa đi Settings về
+    description: "Biến _awaitingSettingsReturn ngăn việc gọi checkStatus() lặp đi lặp lại mỗi khi người dùng kéo thanh thông báo hay nhận cuộc gọi. Quan trọng nhất: onResume chỉ gọi checkStatus(), tuyệt đối không gọi request()."
+    ranges: [[57, 63]]
+  - id: async-guards
+    snapshot: qr-checkin
+    title: Chặn gọi chồng chéo và kiểm tra mounted sau await
+    description: Cờ _isSyncingPermission tránh hai lời gọi bất đồng bộ đè lên nhau (ví dụ người dùng bấm nút liên tiếp), còn if (!mounted) return ngăn lỗi setState() sau khi rời màn hình.
+    ranges: [[65, 98]]
+  - id: open-settings
+    snapshot: qr-checkin
+    title: Lưu nháp trước khi chuyển sang Settings và xử lý trường hợp mở thất bại
+    description: Trước khi mở Cài đặt thiết bị, lưu ngay mã vé người dùng đang gõ dở phòng khi hệ điều hành kill tiến trình trong nền. Nếu openSettings() trả false (ví dụ trên web/nền tảng không hỗ trợ), hạ cờ chờ và báo hướng nhập tay.
+    ranges: [[100, 112]]
+  - id: graceful-ui
+    snapshot: qr-checkin
+    title: Đường lui thủ công luôn hiển thị cạnh mọi trạng thái camera
+    description: Dù _access đang là checking, denied, permanentlyDenied, restricted hay unsupported, khối TextField nhập mã vé thủ công bên dưới luôn hoạt động độc lập, không chặn người dùng check-in.
+    ranges: [[123, 155], [157, 226]]
+```
+
+### Tránh vòng lặp vô tận khi gọi request() trong onResume
+
+Một trong những lỗi khó chịu nhất trên thực tế là gọi nhầm `request()` bên trong `onResume` với suy nghĩ "quay lại app thì xin quyền lại cho chắc". Hãy xem chuyện gì xảy ra từng bước:
+
+1. Bạn gọi `Permission.camera.request()`.
+2. Hệ điều hành bật hộp thoại xin quyền đè lên màn hình Flutter -> app mất window focus -> chuyển sang `inactive`.
+3. Người dùng bấm **Từ chối** -> hộp thoại đóng lại -> app lấy lại window focus -> chuyển từ `inactive` sang `resumed` -> **`onResume` chạy**.
+4. Nếu `onResume` lại gọi `request()`, hộp thoại lại bật lên (trên Android lần đầu, hoặc một số luồng tùy biến), quay lại bước 2 thành vòng lặp không dứt.
+
+Đoạn so sánh dưới đây chỉ rõ sự khác biệt giữa cách viết gây vòng lặp và cách viết an toàn dùng cờ `_awaitingSettingsReturn` kèm `checkStatus()`:
+
+```code-diff
+title: Không gọi request() vô điều kiện trong onResume — chỉ gọi checkStatus() sau khi rời sang Settings
+language: dart
+view: split
+before:
+  label: Dễ gây vòng lặp hộp thoại
+  code: |-
+    void _handleAppResumed() {
+      // LỖI: đóng hộp thoại xin quyền cũng kích hoạt onResume,
+      // gọi lại request() sẽ mở hộp thoại hoặc spam OS liên tục.
+      unawaited(_requestCameraAccess());
+    }
+after:
+  label: An toàn khi quay lại từ Settings
+  code: |-
+    void _handleAppResumed() {
+      if (!_awaitingSettingsReturn) {
+        return;
+      }
+      _awaitingSettingsReturn = false;
+      // Chỉ đọc status mới từ OS, không bật thêm hộp thoại xin quyền.
+      unawaited(_refreshPermissionStatus());
+    }
+```
+
+Lưu ý một trường hợp biên nhỏ: nếu người dùng tự bấm phím Home, tự mở ứng dụng Cài đặt của máy mà không đi qua nút "Mở Cài đặt thiết bị" trong app, rồi bật quyền camera và quay lại, cờ `_awaitingSettingsReturn` lúc đó là `false`. Nếu màn hình của bạn đang ở trạng thái `permanentlyDenied` hoặc `denied`, bạn có thể nới nhẹ điều kiện thành `if (_awaitingSettingsReturn || _access == CameraAccess.permanentlyDenied)` — nhưng **vẫn chỉ gọi `checkStatus()`**, tuyệt đối không gọi `request()`.
+
+## Đừng trông chờ callback trước khi bị hệ điều hành kill
+
+Nhiều lập trình viên đặt logic quan trọng như lưu form đang nhập dở, đẩy hàng đợi đồng bộ hoặc ghi log kết thúc phiên vào `onDetach`, `onPause`, `onExitRequested` hay `State.dispose()`. Tài liệu nguồn ngay trong Flutter SDK (`AppLifecycleState` và `ServicesBinding.requestAppExit`) cảnh báo rất thẳng: **đừng trông chờ ứng dụng luôn nhận được callback trước khi tắt**.
+
+Có ít nhất bốn tình huống đời thường khiến tiến trình Flutter dừng ngay lập tức mà không gọi bất kỳ dòng Dart nào:
+
+- **Hệ điều hành thu hồi RAM trong nền:** Khi người dùng rời app sang Settings hoặc mở thêm vài ứng dụng nặng (như trình duyệt hay camera hệ thống), Android (*Low Memory Killer*) hoặc iOS (*Jetsam*) có thể chấm dứt tiến trình đang ở trạng thái `paused` bất cứ lúc nào mà không thông báo trước.
+- **Thu hồi quyền riêng tư trong Cài đặt:** Khi ứng dụng đang có quyền camera mà người dùng sang Settings gạt **tắt** quyền đó, cả Android lẫn iOS thường chấm dứt tiến trình đang chạy trong nền để lần mở tiếp theo khởi động sạch dưới trạng thái quyền mới. Lúc quay lại, ứng dụng không đi qua `onResume` của tiến trình cũ mà **khởi động lại từ đầu (cold start)**.
+- **Người dùng vuốt tắt ứng dụng (swipe away) hoặc Force Stop:** Hệ điều hành gửi tín hiệu dừng trực tiếp tiến trình; `onDetach` và `dispose()` không có gì đảm bảo sẽ chạy xong.
+- **Sập nguồn, crash native hoặc hệ điều hành khởi động lại.**
+
+Riêng với `AppLifecycleListener.onExitRequested`, hãy nhớ nó chỉ phục vụ yêu cầu thoát **có thể hủy** (*cancelable exit*, chủ yếu trên desktop như macOS/Linux khi người dùng bấm đóng cửa sổ hoặc gọi `ServicesBinding.exitApplication(AppExitType.cancelable)`). Nó không chặn được việc bị kill bằng Task Manager, `kill -9`, hay bị thu hồi RAM trên điện thoại.
+
+<Callout type="warn" title="Ba quy tắc thực chiến khi hệ điều hành có thể kill app bất cứ lúc nào">
+  1. **Lưu nháp sớm theo điểm dừng (checkpoint):** Lưu trạng thái quan trọng ngay khi người dùng nhập xong (hoặc trễ nhất là trong `onHide` — và ngay trước khi gọi `openSettings()`), thay vì đợi `onPause`, `onDetach` hay `dispose()`.
+  2. **Kiểm tra quyền ở cả `initState()` lẫn `onResume()`:** `onResume()` lo trường hợp tiến trình còn sống sau khi đi Settings về, còn `initState()` lo trường hợp tiến trình bị OS kill và khởi động lại. Hai nhánh cộng lại phủ kín 100% đường quay về.
+  3. **Giải phóng phần cứng camera sớm:** Nếu bạn tích hợp `CameraController` thật (ví dụ gói `camera` hoặc `mobile_scanner`), hãy dừng luồng camera ngay khi vào `onInactive` / `onHide` và khởi tạo lại khi về `onResume` — đừng giữ cảm biến camera mở khi app đã đi xuống nền.
+</Callout>
+
+## Lỗi dễ gặp khi làm việc với quyền và vòng đời ứng dụng
+
+Bảng dưới đây gom bảy lỗi hay gặp nhất khi kết hợp xin quyền camera với vòng đời ứng dụng Flutter:
+
+| Triệu chứng / Thông báo lỗi | Nguyên nhân phổ biến | Cách xử lý |
+| --- | --- | --- |
+| App trên iOS văng (crash) ngay khi kiểm tra hoặc xin quyền camera | Thiếu khóa `NSCameraUsageDescription` trong `ios/Runner/Info.plist` (iOS TCC tự chấm dứt app) | Thêm `NSCameraUsageDescription` kèm mô tả mục đích rõ ràng vào `ios/Runner/Info.plist`, rồi dừng hẳn app và build lại |
+| Trên iOS (dùng CocoaPods), `Permission.camera.request()` luôn trả `denied` và không hiện hộp thoại | Chưa bật macro `'PERMISSION_CAMERA=1'` trong `ios/Podfile`, nên `permission_handler` biên dịch loại bỏ phần quyền camera | Thêm `'PERMISSION_CAMERA=1'` vào `GCC_PREPROCESSOR_DEFINITIONS` trong `ios/Podfile`, chạy `pod install` và build lại sạch |
+| Hộp thoại xin quyền bật lặp vô tận hoặc nháy màn hình liên tục | Gọi `Permission.camera.request()` trực tiếp bên trong `onResume` / `didChangeAppLifecycleState(resumed)` | Chỉ gọi `Permission.camera.status` trong `onResume`, kèm cờ kiểm soát như `_awaitingSettingsReturn`; chỉ gọi `request()` khi người dùng bấm nút |
+| Trên Android, `Permission.camera.status` vẫn trả `denied` dù người dùng đã từ chối 2 lần | Từ `permission_handler_android` 14.1+, `status` phản ánh đúng giới hạn của Android OS là không phân biệt được chưa hỏi với từ chối vĩnh viễn | Dùng luồng request-driven: khi người dùng bấm nút bật camera, gọi `Permission.camera.request()` và rẽ nhánh mở Settings khi kết quả là `permanentlyDenied` |
+| Callback vòng đời chạy nhiều lần hoặc gây `setState() called after dispose()` sau khi rời màn hình | Quên gọi `_lifecycleListener.dispose()` (hoặc `WidgetsBinding.instance.removeObserver(this)`) trong `State.dispose()`, hoặc quên `if (!mounted) return;` sau `await` | Luôn hủy listener trong `dispose()` và kiểm tra `mounted` trước mọi `setState()` sau tác vụ bất đồng bộ |
+| `onPause` không bao giờ chạy trên macOS, Windows, Linux hoặc Web | `AppLifecycleState.paused` chỉ tồn tại trên Android và iOS | Chuyển logic lưu nháp/tạm dừng đa nền tảng sang `onHide` |
+| Mã vé đang gõ dở bị mất sạch sau khi sang Settings rồi quay lại | Chỉ lưu dữ liệu trong `onDetach`/`dispose()`, nhưng OS đã kill tiến trình khi app ở nền hoặc khi thu hồi quyền | Lưu nháp ngay trong `onHide` và trước khi gọi `openSettings()`, rồi khôi phục lại trong `initState()` |
+
+## Tự kiểm: xác minh luồng quyền và vòng đời trên máy của bạn
+
+Đừng đợi đến lúc khách hàng báo "bật quyền rồi vẫn không quét được" mới đi dò lỗi. Bạn có thể tự kiểm tra toàn bộ cơ chế của bài này qua bốn bước gọn gàng dưới đây.
+
+<Steps>
+<Step>
+
+### Kiểm tra lại phần khai báo tĩnh chỉ chứa quyền camera
+
+Mở nhanh `android/app/src/main/AndroidManifest.xml` và `ios/Runner/Info.plist` trong dự án của bạn. Xác nhận rằng chỉ có đúng quyền camera (`android.permission.CAMERA` và `NSCameraUsageDescription`) được thêm cho tính năng quét QR, không có quyền microphone, vị trí hay ảnh thừa nào vô tình dán kèm từ ví dụ mẫu.
+
+</Step>
+<Step>
+
+### Chạy 4 widget test mô phỏng đủ luồng từ chối và quay lại từ Settings
+
+Nhờ tách `CameraPermissionGateway`, bạn có thể chạy trọn bộ 4 kịch bản cốt lõi ngay trên máy bằng `TestWidgetsFlutterBinding.handleAppLifecycleStateChanged` mà không cần mở máy ảo:
+
+```dart
+// test/qr_check_in_page_test.dart
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'package:camera_demo/camera_permission_gateway.dart';
+import 'package:camera_demo/qr_check_in_page.dart';
+
+class FakeCameraPermissionGateway implements CameraPermissionGateway {
+  CameraAccess status;
+  final List<CameraAccess> requestResults;
+  bool openSettingsResult = true;
+
+  int checkCalls = 0;
+  int requestCalls = 0;
+  int openSettingsCalls = 0;
+
+  FakeCameraPermissionGateway({
+    this.status = CameraAccess.denied,
+    List<CameraAccess>? requestResults,
+  }) : requestResults = List<CameraAccess>.from(requestResults ?? const []);
+
+  @override
+  Future<CameraAccess> checkStatus() async {
+    checkCalls++;
+    return status;
+  }
+
+  @override
+  Future<CameraAccess> request() async {
+    requestCalls++;
+    if (requestResults.isNotEmpty) {
+      status = requestResults.removeAt(0);
+    }
+    return status;
+  }
+
+  @override
+  Future<bool> openSettings() async {
+    openSettingsCalls++;
+    return openSettingsResult;
+  }
+}
+
+void main() {
+  testWidgets('tu choi -> tu choi vinh vien -> mo Settings -> quay lai onResume', (
+    tester,
+  ) async {
+    final gateway = FakeCameraPermissionGateway(
+      status: CameraAccess.denied,
+      requestResults: [
+        CameraAccess.denied,
+        CameraAccess.permanentlyDenied,
+      ],
+    );
+    final savedDrafts = <String>[];
+
+    // App đang ở foreground (resumed) trước khi người dùng tương tác
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: QrCheckInPage(
+          gateway: gateway,
+          onSaveDraft: savedDrafts.add,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(gateway.checkCalls, 1);
+    expect(find.text('Bật camera quét QR'), findsOneWidget);
+
+    // Lần 1: từ chối tạm thời -> giữ giải thích và cho thử lại
+    await tester.tap(find.text('Bật camera quét QR'));
+    await tester.pumpAndSettle();
+    expect(gateway.requestCalls, 1);
+    expect(find.text('Thử xin quyền lại'), findsOneWidget);
+
+    // Lần 2: từ chối vĩnh viễn -> hiện nút mở Cài đặt
+    await tester.tap(find.text('Thử xin quyền lại'));
+    await tester.pumpAndSettle();
+    expect(gateway.requestCalls, 2);
+    expect(find.text('Mở Cài đặt thiết bị'), findsOneWidget);
+
+    // Người dùng gõ nháp mã vé trước khi chuyển sang Cài đặt
+    await tester.enterText(find.byType(TextField), 'EVT-4821');
+    await tester.tap(find.text('Mở Cài đặt thiết bị'));
+    await tester.pumpAndSettle();
+    expect(gateway.openSettingsCalls, 1);
+
+    // Giả lập app rời foreground sang Settings trên mobile:
+    // resumed -> inactive -> hidden -> paused
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    expect(savedDrafts, contains('EVT-4821'));
+
+    // Người dùng bật quyền camera trong Settings rồi quay lại app:
+    // paused -> hidden -> inactive -> resumed
+    gateway.status = CameraAccess.granted;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+
+    expect(gateway.checkCalls, 2);
+    expect(gateway.requestCalls, 2); // Không gọi lại request() trong onResume!
+    expect(find.text('Camera sẵn sàng — đưa mã QR vào khung quét.'), findsOneWidget);
+  });
+
+  testWidgets('khong spam checkStatus khi chi mat focus tam thoi roi resume', (
+    tester,
+  ) async {
+    final gateway = FakeCameraPermissionGateway(status: CameraAccess.denied);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+
+    await tester.pumpWidget(MaterialApp(home: QrCheckInPage(gateway: gateway)));
+    await tester.pumpAndSettle();
+    expect(gateway.checkCalls, 1);
+
+    // Kéo thanh thông báo hoặc đóng dialog hệ thống: resumed -> inactive -> resumed
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+
+    expect(gateway.checkCalls, 1);
+    expect(gateway.requestCalls, 0);
+  });
+
+  testWidgets('graceful degradation: nhap ma ve thu cong khi camera bi han che', (
+    tester,
+  ) async {
+    final gateway = FakeCameraPermissionGateway(status: CameraAccess.restricted);
+    String? submitted;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: QrCheckInPage(
+          gateway: gateway,
+          onTicketSubmitted: (code) => submitted = code,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('hạn chế camera'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'EVT-9002');
+    await tester.tap(find.text('Xác nhận mã vé'));
+    await tester.pumpAndSettle();
+
+    expect(submitted, 'EVT-9002');
+    expect(find.text('Đã check-in mã: EVT-9002'), findsOneWidget);
+  });
+
+  testWidgets('kiem chung thu tu callback cua AppLifecycleListener tren mobile', (
+    tester,
+  ) async {
+    final events = <String>[];
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+
+    final listener = AppLifecycleListener(
+      onResume: () => events.add('onResume'),
+      onInactive: () => events.add('onInactive'),
+      onHide: () => events.add('onHide'),
+      onPause: () => events.add('onPause'),
+      onRestart: () => events.add('onRestart'),
+      onShow: () => events.add('onShow'),
+      onDetach: () => events.add('onDetach'),
+    );
+    addTearDown(listener.dispose);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+
+    expect(events, [
+      'onInactive',
+      'onHide',
+      'onPause',
+      'onRestart',
+      'onShow',
+      'onResume',
+    ]);
+  });
+}
+```
+
+Chạy kiểm tra tĩnh và bộ test:
+
+```bash
+flutter analyze && flutter test -r expanded
+```
+
+Kết quả đạt chuẩn là `No issues found!` và toàn bộ 4 bài test xanh, đặc biệt xác nhận `gateway.requestCalls` giữ nguyên ở `2` sau khi quay lại từ Settings (không gọi lại `request()` trong `onResume`).
+
+</Step>
+<Step>
+
+### Thử trên thiết bị thật Android hoặc iOS
+
+Widget test xác minh logic Dart, nhưng không thay thế được phần cấu hình native `AndroidManifest.xml`, `Info.plist` hay `Podfile`. Trên thiết bị thật, hãy gỡ cài đặt bản cũ, cài mới rồi đi đủ 4 thao tác: bấm **Bật camera quét QR** -> chọn **Từ chối** (2 lần trên Android, 1 lần trên iOS) -> bấm **Mở Cài đặt thiết bị** -> gạt bật quyền Camera rồi chuyển lại app. Màn hình phải tự đổi sang trạng thái sẵn sàng mà không cần mở lại ứng dụng.
+
+</Step>
+<Step>
+
+### Thử kịch bản tiến trình bị kill khi người dùng đổi quyền
+
+Đang ở trạng thái đã cấp quyền camera, hãy gõ dở một mã vé vào ô nhập tay, sang phần Cài đặt của máy rồi **tắt** quyền camera (hoặc bật tùy chọn **Don't keep activities** trong Developer Options của Android) rồi quay lại app. Kiểm tra xem ứng dụng có khởi động lại sạch sẽ về trạng thái thiếu quyền camera mà không văng ngoại lệ, đồng thời dữ liệu nháp (khi bạn nối `onSaveDraft` vào lưu trữ cục bộ) vẫn còn nguyên vẹn hay không.
+
+</Step>
+</Steps>
+
+## Bước tiếp theo
+
+Khi luồng quyền và vòng đời trên mobile đã chắc chắn, bạn có thể mở rộng sang cách kết nối mã native tùy chỉnh hoặc xử lý các đặc thù của bàn phím, chuột và đa cửa sổ trên Web/Desktop:
+
+<Cards>
+  <Card
+    title="StatefulWidget và vòng đời"
+    href="/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/"
+    description="Phân biệt vòng đời widget State (initState, dispose, mounted) với vòng đời toàn ứng dụng."
+  />
+  <Card
+    title="Packages và plugins"
+    href="/docs/da-nen-tang/packages-va-plugins/"
+    description="Đánh giá phạm vi nền tảng, cấu hình native và cách bọc plugin an toàn."
+  />
+  <Card
+    title="Platform channels"
+    href="/docs/da-nen-tang/platform-channels/"
+    description="Trao đổi dữ liệu trực tiếp với mã native khi plugin có sẵn chưa phủ đủ nền tảng."
+  />
+  <Card
+    title="Flutter trên web và desktop"
+    href="/docs/da-nen-tang/web-va-desktop/"
+    description="Xử lý khác biệt về cửa sổ, focus, phím tắt và giới hạn plugin ngoài mobile."
+  />
+</Cards>

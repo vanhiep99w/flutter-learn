@@ -3,8 +3,863 @@ title: "Flavors và CI"
 description: "Tách cấu hình môi trường, chạy kiểm thử tự động và bảo vệ bí mật ký bản build."
 ---
 
-Tách cấu hình môi trường, chạy kiểm thử tự động và bảo vệ bí mật ký bản build.
+Hình dung nhóm bạn sắp gửi ứng dụng quản lý nhiệm vụ **TaskBoard** cho đội QA thử nghiệm song song với bản phát hành cho người dùng thật. Chưa kịp mở rộng tính năng thì một chuỗi sự cố quen thuộc ập đến: một lập trình viên chạy bản local nhưng quên đổi URL nên xóa nhầm dữ liệu trên máy chủ thật; QA muốn cài cả bản `staging` lẫn bản `prod` trên cùng một chiếc điện thoại nhưng hệ điều hành cứ báo trùng ứng dụng và ghi đè nhau; một Pull Request lỗi lint và gãy test vẫn được merge vì không ai chạy kiểm tra tự động; rồi đến lúc chuẩn bị ký bản release trên CI thì có người hỏi có nên đẩy file `upload-keystore.jks` lên Git hoặc nhét API secret vào `--dart-define` cho gọn hay không.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Bài này giải quyết trọn bốn nút thắt đó theo đúng thứ tự bạn cần quyết định trong dự án thật: chốt số lượng môi trường `dev` / `staging` / `prod`, phân biệt rõ phần việc của Android flavors, iOS schemes và `--dart-define`, thiết kế CI jobs có pin (khóa cứng) phiên bản Flutter và toolchain để chạy `analyze` / `test` / `build` ổn định, và giữ bí mật ký bản build an toàn trên runner tạm thời.
+
+<Callout type="info" title="Phạm vi, giả định và mức độ kiểm chứng">
+  Bài này tiếp nối ứng dụng **TaskBoard** từ bài [Unit, widget và integration test](/docs/kiem-thu-va-phat-hanh/unit-widget-integration-test/) và chuẩn bị đầu vào cho bài [Phát hành Android và iOS](/docs/kiem-thu-va-phat-hanh/release-mobile/). Phần mã Dart `AppConfig`, tệp `config/*.json`, 4 bài unit test, `dart format`, `flutter analyze`, `flutter test --dart-define-from-file` và hành vi khác nhau giữa JIT và AOT của `String.fromEnvironment` đã được chạy kiểm chứng cục bộ trên **Flutter 3.50.1** và **Dart 3.14.0** trong một dự án tạm riêng ngoài repo. Riêng cấu hình Xcode (cần macOS), quy trình GitHub Actions YAML và các bước giải mã keystore/keychain là **mẫu hướng dẫn có nêu rõ giả định** — bài viết không kết nối hay triển khai lên CI hoặc kho ứng dụng thật.
 </Callout>
+
+## Mục lục
+
+- [Quyết định kiến trúc môi trường dev, staging và prod](#quyết-định-kiến-trúc-môi-trường-dev-staging-và-prod)
+  - [Bảng phân tách trách nhiệm giữa ba môi trường](#bảng-phân-tách-trách-nhiệm-giữa-ba-môi-trường)
+  - [Khi nào không cần tách đủ ba flavor đầy đủ](#khi-nào-không-cần-tách-đủ-ba-flavor-đầy-đủ)
+- [Phân biệt Android flavors, iOS schemes và dart-define](#phân-biệt-android-flavors-ios-schemes-và-dart-define)
+  - [Ba lớp cấu hình và ranh giới mỗi lớp sở hữu](#ba-lớp-cấu-hình-và-ranh-giới-mỗi-lớp-sở-hữu)
+  - [Đọc cấu hình compile-time bằng AppConfig và appFlavor](#đọc-cấu-hình-compile-time-bằng-appconfig-và-appflavor)
+  - [Vì sao không bao giờ đưa bí mật vào dart-define](#vì-sao-không-bao-giờ-đưa-bí-mật-vào-dart-define)
+- [Thiết lập Android flavors, iOS schemes và pubspec cho TaskBoard](#thiết-lập-android-flavors-ios-schemes-và-pubspec-cho-taskboard)
+  - [Cấu hình theo từng nền tảng](#cấu-hình-theo-từng-nền-tảng)
+  - [So sánh build.gradle.kts mặc định và bản đã tách flavors](#so-sánh-buildgradlekts-mặc-định-và-bản-đã-tách-flavors)
+- [Thiết kế CI pipeline: pin toolchain, analyze, test và build](#thiết-kế-ci-pipeline-pin-toolchain-analyze-test-và-build)
+  - [Tách ranh giới giữa PR gate và release pipeline](#tách-ranh-giới-giữa-pr-gate-và-release-pipeline)
+  - [Pin phiên bản Flutter, Dart, JDK và công cụ nền tảng](#pin-phiên-bản-flutter-dart-jdk-và-công-cụ-nền-tảng)
+  - [Mẫu workflow GitHub Actions cho analyze, test và build](#mẫu-workflow-github-actions-cho-analyze-test-và-build)
+- [Bảo vệ bí mật ký bản build trên CI](#bảo-vệ-bí-mật-ký-bản-build-trên-ci)
+  - [Phân loại biến cấu hình công khai và bí mật ký](#phân-loại-biến-cấu-hình-công-khai-và-bí-mật-ký)
+  - [Ký Android và iOS an toàn trên runner tạm thời](#ký-android-và-ios-an-toàn-trên-runner-tạm-thời)
+  - [Kiểm soát quyền truy cập secret cho Pull Request và Environment](#kiểm-soát-quyền-truy-cập-secret-cho-pull-request-và-environment)
+- [Những lỗi dễ gặp với flavors và CI](#những-lỗi-dễ-gặp-với-flavors-và-ci)
+- [Bước tự kiểm](#bước-tự-kiểm)
+  - [Chạy chuỗi kiểm tra cục bộ tương đương CI gate](#chạy-chuỗi-kiểm-tra-cục-bộ-tương-đương-ci-gate)
+  - [Danh sách rà soát trước khi mở PR cấu hình CI](#danh-sách-rà-soát-trước-khi-mở-pr-cấu-hình-ci)
+- [Tài liệu tham khảo và bước tiếp theo](#tài-liệu-tham-khảo-và-bước-tiếp-theo)
+
+## Quyết định kiến trúc môi trường dev, staging và prod
+
+Sai lầm phổ biến nhất khi tách môi trường là tạo hàng loạt biến thể (`local`, `dev`, `qa`, `uat`, `preprod`, `prod`) ngay từ tuần đầu tiên. Mỗi flavor bổ sung không chỉ thêm vài dòng cấu hình mà kéo theo một bộ App ID trên Apple Developer, một dự án Firebase/Push riêng, một bộ provisioning profile (hồ sơ cấp phép ký ứng dụng iOS) và thêm một đường đi phải duy trì trên CI.
+
+Thay vì đếm số môi trường theo thói quen, bạn nên chốt theo rủi ro cụ thể: ai dùng bản build đó, dữ liệu nào được chạm tới, và có cần cài song song nhiều bản trên cùng một điện thoại hay không.
+
+### Bảng phân tách trách nhiệm giữa ba môi trường
+
+Với một ứng dụng có backend riêng và có bước kiểm thử trước khi lên kho như **TaskBoard**, ba môi trường `dev`, `staging` và `prod` là điểm cân bằng hợp lý nhất.
+
+| Thuộc tính | `dev` | `staging` | `prod` |
+| --- | --- | --- | --- |
+| Đối tượng dùng chính | Lập trình viên chạy hàng ngày | QA, PM, đội kiểm thử nội bộ | Người dùng cuối trên Store |
+| API backend minh họa | `https://dev.tasks.example.invalid/api/v1` | `https://staging.tasks.example.invalid/api/v1` | `https://api.tasks.example.invalid/api/v1` |
+| Android `applicationId` | `com.example.taskboard.dev` | `com.example.taskboard.staging` | `com.example.taskboard` |
+| iOS Bundle Identifier | `com.example.taskboard.dev` | `com.example.taskboard.staging` | `com.example.taskboard` |
+| Tên hiển thị & icon | `TaskBoard Dev` + badge DEV | `TaskBoard Staging` + badge STG | `TaskBoard` + icon chính thức |
+| Signing & phân phối | Debug key chạy cục bộ | Upload key / Ad-hoc / TestFlight nội bộ | Release signing được bảo vệ nghiêm ngặt |
+| Mức log & cờ chẩn đoán | Bật log chi tiết, hiện banner `DEV` | Bật log có kiểm soát, hiện banner `STG` | Tắt log nhạy cảm, không hiện banner |
+
+Giữ cho `prod` không gắn hậu tố (`.prod`) ở `applicationId` và Bundle ID là một chi tiết nhỏ nhưng rất đáng làm ngay từ đầu. Tên gói của bản chính thức gắn chặt với định danh trên Google Play và App Store — một khi đã phát hành bạn không thể đổi được — trong khi các bản thử nghiệm mang hậu tố `.dev` và `.staging` để cài cạnh nhau trên cùng một thiết bị mà không ghi đè dữ liệu cục bộ của nhau.
+
+### Khi nào không cần tách đủ ba flavor đầy đủ
+
+Mặc định mình chọn đủ ba môi trường `dev`, `staging`, `prod` khi ứng dụng có đội QA riêng hoặc có backend staging độc lập. Tuy nhiên, nếu bạn đang làm một ứng dụng nhỏ một người phát triển, chưa có máy chủ `staging` riêng, hoặc ứng dụng chỉ chạy offline/Web mà không cần cài song song hai phiên bản trên điện thoại, đừng vội cấu hình đủ bộ Android `productFlavors` và Xcode Schemes.
+
+Trong trường hợp nhỏ đó, chỉ dùng `--dart-define-from-file` để đổi URL API và cờ tính năng là đủ gọn, hoặc chỉ tách hai flavor `staging` và `prod` rồi cho dev chạy `staging` ở chế độ debug. Nói ngắn gọn: chỉ tạo thêm một flavor native khi bạn thực sự cần định danh gói, icon, hoặc cấu hình dịch vụ native (như `google-services.json`, deep link domain) khác nhau ở tầng hệ điều hành.
+
+## Phân biệt Android flavors, iOS schemes và dart-define
+
+Nhiều dự án Flutter bị rối cấu hình vì nhầm hai lớp hoàn toàn khác nhau: **cấu hình tầng Dart** (dùng `--dart-define` / `--dart-define-from-file`) và **cấu hình tầng nền tảng native** (Android `productFlavors` trong Gradle và Xcode Schemes/Build Configurations trên iOS).
+
+### Ba lớp cấu hình và ranh giới mỗi lớp sở hữu
+
+Cách dễ nhớ nhất là nhìn theo **thời điểm hệ điều hành đọc giá trị**. Trước khi một dòng mã Dart nào kịp chạy, Android và iOS đã cần biết tên gói ứng dụng, tên hiển thị dưới icon màn hình chính, biểu tượng app, chứng chỉ ký và tệp cấu hình dịch vụ native như Firebase hoặc push notification. Những thứ đó thuộc quyền sở hữu của Gradle và Xcode. Ngược lại, địa chỉ API, cờ bật/tắt tính năng hoặc mức ghi log chỉ cần khi mã Dart khởi chạy nên thuộc tầng `--dart-define`.
+
+Sơ đồ dưới đây cho thấy cách cùng một mã nguồn **TaskBoard** kết hợp cả ba lớp này để tạo ra ba bản cài đặt tách biệt mà không phải nhân bản nhánh Git.
+
+```d2 title="Ranh giới cấu hình giữa --dart-define, Android flavors và iOS schemes"
+direction: right
+
+repo: "Mã nguồn TaskBoard (1 codebase)" {
+  dart_code: "Dart code + AppConfig\nđọc String.fromEnvironment\nvà appFlavor"
+  dart_cfg: "config/{dev,staging,prod}.json\n(--dart-define-from-file)"
+  android_cfg: "android/app/build.gradle.kts\nproductFlavors + src/<flavor>/"
+  ios_cfg: "ios/Runner.xcodeproj + Podfile\nSchemes + Debug/Profile/Release-<flavor>"
+}
+
+cli: "Flutter CLI\n--flavor <env>\n--dart-define-from-file=config/<env>.json"
+
+builds: "Ba bản cài đặt độc lập trên cùng thiết bị" {
+  dev_app: "TaskBoard Dev\ncom.example.taskboard.dev"
+  stg_app: "TaskBoard Staging\ncom.example.taskboard.staging"
+  prod_app: "TaskBoard\ncom.example.taskboard"
+}
+
+backends: "Backend tách biệt" {
+  dev_api: "dev.tasks.example.invalid" {shape: cylinder}
+  stg_api: "staging.tasks.example.invalid" {shape: cylinder}
+  prod_api: "api.tasks.example.invalid" {shape: cylinder}
+}
+
+repo.dart_code -> cli
+repo.dart_cfg -> cli: "Biến compile-time cho Dart"
+repo.android_cfg -> cli: "Variant Android (Gradle)"
+repo.ios_cfg -> cli: "Scheme & Config iOS (Xcode)"
+
+cli -> builds.dev_app
+cli -> builds.stg_app
+cli -> builds.prod_app
+
+builds.dev_app -> backends.dev_api
+builds.stg_app -> backends.stg_api
+builds.prod_app -> backends.prod_api
+```
+
+Nhìn vào ranh giới ở sơ đồ, bạn có thể trả lời nhanh câu hỏi "thứ này đặt ở đâu?" qua bảng đối chiếu sau:
+
+| Cơ chế | Tầng xử lý | Sở hữu những gì | Điểm giới hạn cần nhớ |
+| --- | --- | --- | --- |
+| `--dart-define` / `--dart-define-from-file` | Trình biên dịch Dart | Hằng số compile-time (`API_BASE_URL`, `APP_ENV`, feature flags) | Không tự đổi `applicationId`, Bundle ID, icon hay file cấu hình native; giá trị nằm công khai trong binary |
+| Android `productFlavors` | Gradle (`android/app/build.gradle.kts`) | `applicationIdSuffix`, tên app, icon, `src/<flavor>/`, `google-services.json`, `signingConfig` | Tạo tích Đề-các `productFlavors × buildTypes` (ví dụ `stagingDebug`, `stagingRelease`); chỉ áp dụng cho Android |
+| iOS Schemes + Build Configurations | Xcode (`Runner.xcodeproj`, `.xcconfig`, `Podfile`) | `PRODUCT_BUNDLE_IDENTIFIER`, Display Name, `AppIcon-<flavor>`, `GoogleService-Info.plist`, signing/provisioning | Tên configuration phải theo mẫu `Debug-<flavor>`, `Profile-<flavor>`, `Release-<flavor>` (chữ thường); scheme phải bật **Shared** để CI nhìn thấy |
+| `appFlavor` (`package:flutter/services.dart`) | Cầu nối Flutter CLI -> Dart | Chuỗi tên flavor truyền qua `--flavor` (hoặc `default-flavor` trong `pubspec.yaml`), trả `null` nếu không dùng | Chỉ mang đúng một chuỗi tên flavor; không thay thế cấu hình chi tiết theo môi trường như URL API |
+
+Còn Flutter Web thì sao? Web không dùng `--flavor` kiểu Android/iOS vì trình duyệt không có `applicationId` hay Xcode scheme. Nếu **TaskBoard** chạy cả Web lẫn Mobile, bạn vẫn dùng chung `config/<env>.json` qua `--dart-define-from-file` cho mọi nền tảng, và chỉ thêm cờ `--flavor` khi chạy hoặc build trên nền tảng hỗ trợ flavor (Android, iOS, macOS, Windows, Linux). Riêng các giá trị cần chèn vào `web/index.html` hoặc `web/flutter_bootstrap.js` lúc build Web, Flutter CLI có cờ riêng `--web-define`.
+
+### Đọc cấu hình compile-time bằng AppConfig và appFlavor
+
+Một cái bẫy rất dễ dính khi mới dùng `String.fromEnvironment` là gọi trực tiếp nó rải rác khắp các màn hình và viết `defaultValue` trỏ thẳng về URL production cho "tiện chạy thử". Làm vậy cực kỳ nguy hiểm: chỉ cần một lần chạy thiếu cờ hoặc gõ sai tên khóa, ứng dụng sẽ lặng lẽ nói chuyện với máy chủ thật mà bạn không hề hay biết.
+
+Cách an toàn hơn là gom toàn bộ biến compile-time vào một lớp `AppConfig` duy nhất, đọc bằng `const`, rồi kiểm chứng chặt (fail-fast) ngay trong `main()` trước khi gọi `runApp()`. Bản dưới đây còn đối chiếu `APP_ENV` với hằng số [`appFlavor`](https://api.flutter.dev/flutter/services/appFlavor-constant.html) có sẵn trong `package:flutter/services.dart` để chặn tình huống truyền nhầm cặp `--flavor staging` nhưng lại nạp `config/prod.json`.
+
+```code-walkthrough
+title: Đọc và kiểm chứng cấu hình môi trường fail-fast trong AppConfig
+language: dart
+snapshots:
+  - id: json-config
+    title: config/staging.json
+    language: json
+    code: |-
+      {
+        "APP_ENV": "staging",
+        "API_BASE_URL": "https://staging.tasks.example.invalid/api/v1",
+        "ENABLE_VERBOSE_LOGS": true
+      }
+  - id: app-config
+    title: lib/config/app_config.dart
+    language: dart
+    code: |-
+      import 'package:flutter/services.dart';
+
+      enum AppEnvironment { dev, staging, prod }
+
+      final class AppConfig {
+        const AppConfig({
+          required this.environment,
+          required this.apiBaseUrl,
+          required this.enableVerboseLogs,
+          this.flavorName,
+        });
+
+        final AppEnvironment environment;
+        final Uri apiBaseUrl;
+        final bool enableVerboseLogs;
+        final String? flavorName;
+
+        bool get isProduction => environment == AppEnvironment.prod;
+
+        static AppConfig fromCompileTimeEnvironment({
+          String? rawEnvOverride,
+          String? rawApiBaseUrlOverride,
+          bool? enableVerboseLogsOverride,
+          String? flavorOverride,
+        }) {
+          const rawEnv = String.fromEnvironment('APP_ENV');
+          const rawApiBaseUrl = String.fromEnvironment('API_BASE_URL');
+          const verboseLogs = bool.fromEnvironment(
+            'ENABLE_VERBOSE_LOGS',
+            defaultValue: false,
+          );
+
+          final resolvedEnv = rawEnvOverride ?? rawEnv;
+          final resolvedUrl = rawApiBaseUrlOverride ?? rawApiBaseUrl;
+          final resolvedLogs = enableVerboseLogsOverride ?? verboseLogs;
+          final resolvedFlavor = flavorOverride ?? appFlavor;
+
+          final environment = switch (resolvedEnv) {
+            'dev' => AppEnvironment.dev,
+            'staging' => AppEnvironment.staging,
+            'prod' => AppEnvironment.prod,
+            '' => throw StateError(
+              'Thiếu APP_ENV. Hãy truyền --dart-define-from-file=config/<env>.json.',
+            ),
+            _ => throw ArgumentError.value(
+              resolvedEnv,
+              'APP_ENV',
+              'Giá trị không hợp lệ; chỉ chấp nhận dev, staging hoặc prod.',
+            ),
+          };
+
+          final uri = Uri.tryParse(resolvedUrl);
+          if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
+            throw ArgumentError.value(
+              resolvedUrl,
+              'API_BASE_URL',
+              'Phải là URL tuyệt đối có scheme và host (ví dụ https://staging.tasks.example.invalid/api/v1).',
+            );
+          }
+
+          if (environment == AppEnvironment.prod && uri.scheme != 'https') {
+            throw StateError('Môi trường prod bắt buộc dùng HTTPS cho API_BASE_URL.');
+          }
+
+          if (resolvedFlavor != null && resolvedFlavor != environment.name) {
+            throw StateError(
+              'Lệch cấu hình: --flavor=$resolvedFlavor nhưng APP_ENV=${environment.name}.',
+            );
+          }
+
+          return AppConfig(
+            environment: environment,
+            apiBaseUrl: uri,
+            enableVerboseLogs: resolvedLogs,
+            flavorName: resolvedFlavor,
+          );
+        }
+      }
+steps:
+  - id: define-file
+    snapshot: json-config
+    title: Tệp cấu hình theo từng môi trường
+    description: Đặt cấu hình không nhạy cảm trong tệp JSON riêng (dev.json, staging.json, prod.json) thay vì nối hàng chục cờ --dart-define trên dòng lệnh. Khóa boolean trong JSON dùng thẳng được với bool.fromEnvironment.
+    ranges: [[1, 5]]
+  - id: const-read
+    snapshot: app-config
+    title: Bắt buộc dùng const với fromEnvironment
+    description: Các constructor String.fromEnvironment và bool.fromEnvironment chỉ thay thế giá trị đáng tin cậy ở bản biên dịch AOT (release) khi được gọi dưới dạng hằng số const với tên khóa là chuỗi hằng.
+    ranges: [[26, 31]]
+  - id: test-hooks
+    snapshot: app-config
+    title: Chừa tham số override để viết unit test nhanh
+    description: Vì biến compile-time cố định trong một lần chạy flutter test, việc nhận các tham số override tùy chọn cho phép kiểm thử mọi nhánh lỗi (thiếu biến, HTTP trên prod, lệch flavor) trong cùng một file test.
+    ranges: [[20, 25], [33, 36]]
+  - id: fail-fast-env
+    snapshot: app-config
+    title: Dừng ngay khi thiếu hoặc sai APP_ENV
+    description: Thay vì âm thầm rơi về prod hay dev khi quên truyền cờ, hàm ném StateError hoặc ArgumentError với thông báo chỉ rõ lệnh cần chạy.
+    ranges: [[38, 50]]
+  - id: guard-prod-and-flavor
+    snapshot: app-config
+    title: Chặn URL HTTP trên prod và lệch cặp flavor
+    description: Kiểm tra bắt buộc HTTPS ở môi trường prod, đồng thời đối chiếu appFlavor (từ --flavor) với APP_ENV để ngăn build vỏ staging mà ruột lại trỏ về prod.
+    ranges: [[61, 69]]
+```
+
+Tại sao ở bước 2 lại nhấn mạnh từ khóa `const`? Theo tài liệu [`String.fromEnvironment`](https://api.dart.dev/dart-core/String/String.fromEnvironment.html) của Dart và thực nghiệm trực tiếp trên **Dart 3.14.0**, chế độ JIT (`dart run`, `flutter run` debug, `flutter test`) vẫn đọc được giá trị kể cả khi bạn quên `const`. Nhưng khi biên dịch AOT (`dart compile exe` hoặc bản `--release` trên Android/iOS), cả `String.fromEnvironment('APP_ENV')` thiếu `const` lẫn việc truyền tên khóa qua biến động đều **trả về chuỗi rỗng `""`** mà không báo lỗi biên dịch. Luôn khai báo `const` ngay từ dòng đầu tiên giúp bạn tránh lỗi chỉ phát sinh trên bản release.
+
+### Vì sao không bao giờ đưa bí mật vào dart-define
+
+Có một hiểu lầm khá phổ biến: vì `--dart-define` không nằm trong mã nguồn Git (hoặc được truyền từ CI secret), nên nhiều người nghĩ giá trị đó "an toàn" và truyền luôn khóa bí mật thanh toán, client secret OAuth hoặc token quản trị của dịch vụ bên thứ ba vào `--dart-define`.
+
+<Callout type="error" title="Mọi giá trị trong --dart-define đều công khai với người dùng cuối">
+  Trình biên dịch Dart nhúng thẳng các giá trị `--dart-define` và `--dart-define-from-file` vào trong binary AOT (`.so` trong APK/AAB, Mach-O trong IPA) hoặc gói JavaScript/Wasm trên Web. Bất kỳ ai tải ứng dụng về đều có thể giải nén gói cài đặt, chạy `strings` hoặc kiểm tra gói mạng/JS để đọc nguyên văn giá trị đó — kể cả khi bạn đã bật `--obfuscate`, vì obfuscation chỉ đổi tên định danh hàm/lớp chứ không mã hóa chuỗi dữ liệu.
+</Callout>
+
+Quy tắc thực hành rất rõ ràng:
+
+- **Đưa vào `--dart-define-from-file`**: URL backend, tên môi trường, cờ bật/tắt tính năng UI, khóa client vốn thiết kế để công khai có kèm ràng buộc phía dịch vụ (ví dụ Maps key bị khóa theo package name + SHA-1 hoặc Sentry DSN chỉ có quyền gửi sự kiện).
+- **Giữ trên backend proxy**: API secret của nhà cung cấp AI/thanh toán/SMS, khóa ký JWT, chuỗi kết nối cơ sở dữ liệu. Ứng dụng Flutter chỉ gọi API của bạn bằng phiên đăng nhập người dùng, còn backend giữ secret và gọi dịch vụ bên thứ ba.
+- **Giữ trong CI secrets (không truyền vào Dart)**: Keystore ký Android, mật khẩu keystore, Play Store service account JSON, Apple Distribution `.p12`, Provisioning Profile và App Store Connect API Key.
+
+## Thiết lập Android flavors, iOS schemes và pubspec cho TaskBoard
+
+Khi đã tách rõ ranh giới ở phần trên, việc cấu hình cho **TaskBoard** chia thành ba mảnh gọn gàng: Gradle phía Android, Xcode phía iOS và một vài dòng hỗ trợ trong `pubspec.yaml`.
+
+### Cấu hình theo từng nền tảng
+
+Chọn từng tab dưới đây để xem cấu hình tương ứng. Phần Android dùng Kotlin DSL (`build.gradle.kts`) — định dạng mặc định của template `flutter create` hiện nay (đã kiểm chứng trên Flutter 3.50.1) và tài liệu [Set up Flutter flavors for Android](https://docs.flutter.dev/deployment/flavors). Phần iOS bám theo [Set up Flutter flavors for iOS and macOS](https://docs.flutter.dev/deployment/flavors-ios).
+
+<Tabs items={['Android (Gradle Kotlin DSL)', 'iOS (Xcode Schemes & Podfile)', 'pubspec.yaml & lệnh chạy']}>
+  <Tab value="Android (Gradle Kotlin DSL)">
+    Trên Android, một **build variant** là tổ hợp của `productFlavors` (`dev`, `staging`, `prod`) với `buildTypes` (`debug`, `profile`, `release`), tạo ra các biến thể như `stagingDebug` hay `prodRelease`.
+
+    1. Khai báo `flavorDimensions` và `productFlavors` trong `android/app/build.gradle.kts` (xem chi tiết phần diff ở mục tiếp theo). Với `dev` và `staging`, bạn gắn `applicationIdSuffix` là `".dev"` và `".staging"`, còn `prod` giữ nguyên `applicationId` gốc `com.example.taskboard`.
+    2. Đặt tên hiển thị khác nhau cho mỗi môi trường bằng `resValue("string", "app_name", "TaskBoard Staging")` ngay trong từng khối flavor (hoặc tạo tệp `android/app/src/<flavor>/res/values/strings.xml`), rồi trỏ `android:label="@string/app_name"` trong `android/app/src/main/AndroidManifest.xml`:
+
+    ```xml
+    <!-- android/app/src/main/AndroidManifest.xml -->
+    <application
+        android:label="@string/app_name"
+        android:name="${applicationName}"
+        android:icon="@mipmap/ic_launcher">
+    ```
+
+    3. Khi cần icon riêng hoặc tệp `google-services.json` riêng cho từng môi trường, đặt chúng vào đúng thư mục source set của flavor — Gradle sẽ tự ưu tiên tệp theo flavor khi build:
+       - `android/app/src/dev/res/mipmap-*/ic_launcher.png` và `android/app/src/dev/google-services.json`
+       - `android/app/src/staging/res/mipmap-*/ic_launcher.png` và `android/app/src/staging/google-services.json`
+       - `android/app/src/prod/res/mipmap-*/ic_launcher.png` và `android/app/src/prod/google-services.json`
+
+    Lưu ý theo tài liệu chính thức của Flutter: không nên đặt `abiFilters` bên trong từng `productFlavor`; hãy cấu hình ở `defaultConfig` nếu cần lọc ABI.
+  </Tab>
+
+  <Tab value="iOS (Xcode Schemes & Podfile)">
+    Xcode không có khái niệm "flavor". Để `flutter run --flavor staging` hoạt động trên iOS, bạn cần thực hiện trực tiếp trong Xcode trên máy macOS (mở `ios/Runner.xcworkspace`, không mở `.xcodeproj` nếu dự án có CocoaPods):
+
+    1. **Tạo Schemes**: Vào **Product → Scheme → New Scheme**, chọn target `Runner`, lần lượt tạo ba scheme `dev`, `staging`, `prod`. Sau đó mở **Product → Scheme → Manage Schemes** và **tích chọn Shared** cho cả ba scheme để Xcode lưu tệp `ios/Runner.xcodeproj/xcshareddata/xcschemes/*.xcscheme` vào Git — thiếu bước này thì runner CI sẽ không thấy scheme nào để build.
+    2. **Nhân bản Build Configurations (chữ thường)**: Chọn project **Runner → Info → Configurations**, nhân bản `Debug`, `Profile`, `Release` cho từng flavor và đặt đúng quy ước chữ thường:
+       - `Debug-dev`, `Profile-dev`, `Release-dev`
+       - `Debug-staging`, `Profile-staging`, `Release-staging`
+       - `Debug-prod`, `Profile-prod`, `Release-prod`
+       Kiểm tra các bản `Debug-*` dựa trên `Debug.xcconfig`, còn `Profile-*` và `Release-*` dựa trên `Release.xcconfig`.
+    3. **Gắn Configuration vào từng Scheme**: Trong **Manage Schemes → Edit** của scheme `staging`, đặt **Run/Test/Analyze** dùng `Debug-staging`, **Profile** dùng `Profile-staging`, và **Archive** dùng `Release-staging`. Lặp lại tương tự cho `dev` và `prod`.
+    4. **Tách Bundle ID, Display Name và Icon**: Ở target **Runner → Build Settings**, mở rộng `PRODUCT_BUNDLE_IDENTIFIER` và gán `.dev` / `.staging` cho các configuration tương ứng (lưu ý phải đăng ký các App ID này trong Apple Developer). Tạo thêm asset icon `AppIcon-dev`, `AppIcon-staging` rồi gán ở mục **App Icon** theo từng configuration; dùng biến build setting (như `APP_DISPLAY_NAME`) trong `Info.plist` để đổi tên dưới icon.
+    5. **Cập nhật `ios/Podfile`** (bắt buộc nếu dự án dùng CocoaPods): ánh xạ đầy đủ các configuration mới để CocoaPods sinh cấu hình plugin khớp với từng flavor:
+
+    ```ruby
+    # ios/Podfile
+    project 'Runner', {
+      'Debug' => :debug,
+      'Debug-dev' => :debug,
+      'Debug-staging' => :debug,
+      'Debug-prod' => :debug,
+      'Profile' => :release,
+      'Profile-dev' => :release,
+      'Profile-staging' => :release,
+      'Profile-prod' => :release,
+      'Release' => :release,
+      'Release-dev' => :release,
+      'Release-staging' => :release,
+      'Release-prod' => :release,
+    }
+    ```
+
+    *Giả định*: Cấu hình iOS ở trên phản ánh quy trình chuẩn từ [docs.flutter.dev/deployment/flavors-ios](https://docs.flutter.dev/deployment/flavors-ios) và chưa được build trực tiếp bằng Xcode trong môi trường Linux của bài viết.
+  </Tab>
+
+  <Tab value="pubspec.yaml & lệnh chạy">
+    Từ các bản Flutter mới (đã kiểm chứng cờ hỗ trợ trên Flutter 3.50.1), `pubspec.yaml` hỗ trợ hai cấu hình hữu ích cho flavor (xem [Flutter pubspec options](https://docs.flutter.dev/tools/pubspec)):
+
+    ```yaml
+    flutter:
+      uses-material-design: true
+      default-flavor: dev
+      assets:
+        - assets/common/
+        - path: assets/dev_fixtures/
+          flavors:
+            - dev
+    ```
+
+    - `default-flavor: dev`: giúp lập trình viên chạy `flutter run` nhanh mà không bị lỗi thiếu `--flavor`, trong khi lệnh truyền tường minh `--flavor staging` hay `--flavor prod` vẫn ghi đè giá trị mặc định này.
+    - `assets[].flavors`: chỉ đóng gói dữ liệu mẫu `assets/dev_fixtures/` vào bản `dev`, tránh làm phình dung lượng gói `prod`.
+
+    Khi chạy hoặc đóng gói từng môi trường, luôn đi theo cặp khớp nhau giữa `--flavor` và `--dart-define-from-file`:
+
+    ```bash
+    # Chạy debug bản dev
+    flutter run --flavor dev --dart-define-from-file=config/dev.json
+
+    # Build APK staging gửi QA kiểm thử
+    flutter build apk --release --flavor staging --dart-define-from-file=config/staging.json
+
+    # Build App Bundle prod kèm tách debug symbols (cần ký release hợp lệ)
+    flutter build appbundle --release \
+      --flavor prod \
+      --dart-define-from-file=config/prod.json \
+      --obfuscate \
+      --split-debug-info=build/symbols/prod
+    ```
+  </Tab>
+</Tabs>
+
+### So sánh build.gradle.kts mặc định và bản đã tách flavors
+
+Khi mới tạo dự án bằng `flutter create`, `android/app/build.gradle.kts` chỉ có một ứng dụng duy nhất và còn ký tạm bản `release` bằng debug key để `flutter run --release` chạy được trên máy cá nhân. Để đưa lên thực tế cho **TaskBoard**, bạn cần bổ sung hai thứ cùng lúc: định nghĩa ba `productFlavors` và nạp thông tin ký release từ tệp `android/key.properties` (bị ignore khỏi Git) hoặc biến môi trường CI, **chỉ ký release khi có đủ khóa** thay vì lỡ tay phát hành bản ký bằng debug key.
+
+```code-diff
+title: Nâng cấp android/app/build.gradle.kts từ template mặc định sang 3 flavors và đọc signing config an toàn
+language: kotlin
+view: split
+before:
+  label: Template flutter create mặc định
+  code: |-
+    plugins {
+        id("com.android.application")
+        // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+        id("dev.flutter.flutter-gradle-plugin")
+    }
+
+    android {
+        namespace = "com.example.taskboard"
+        compileSdk = flutter.compileSdkVersion
+        ndkVersion = flutter.ndkVersion
+
+        defaultConfig {
+            applicationId = "com.example.taskboard"
+            minSdk = flutter.minSdkVersion
+            targetSdk = flutter.targetSdkVersion
+            versionCode = flutter.versionCode
+            versionName = flutter.versionName
+        }
+
+        buildTypes {
+            release {
+                // Signing with the debug keys for now, so `flutter run --release` works.
+                signingConfig = signingConfigs.getByName("debug")
+            }
+        }
+    }
+after:
+  label: Đã tách flavors + nạp signing ngoài Git
+  code: |-
+    import java.io.FileInputStream
+    import java.util.Properties
+
+    plugins {
+        id("com.android.application")
+        // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+        id("dev.flutter.flutter-gradle-plugin")
+    }
+
+    val keystoreProperties = Properties()
+    val keystorePropertiesFile = rootProject.file("key.properties")
+    if (keystorePropertiesFile.exists()) {
+        keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+    }
+
+    android {
+        namespace = "com.example.taskboard"
+        compileSdk = flutter.compileSdkVersion
+        ndkVersion = flutter.ndkVersion
+
+        defaultConfig {
+            applicationId = "com.example.taskboard"
+            minSdk = flutter.minSdkVersion
+            targetSdk = flutter.targetSdkVersion
+            versionCode = flutter.versionCode
+            versionName = flutter.versionName
+        }
+
+        flavorDimensions += "env"
+        productFlavors {
+            create("dev") {
+                dimension = "env"
+                applicationIdSuffix = ".dev"
+                resValue("string", "app_name", "TaskBoard Dev")
+            }
+            create("staging") {
+                dimension = "env"
+                applicationIdSuffix = ".staging"
+                resValue("string", "app_name", "TaskBoard Staging")
+            }
+            create("prod") {
+                dimension = "env"
+                resValue("string", "app_name", "TaskBoard")
+            }
+        }
+
+        signingConfigs {
+            create("release") {
+                val storeFilePath = keystoreProperties.getProperty("storeFile")
+                    ?: System.getenv("ANDROID_KEYSTORE_PATH")
+                if (!storeFilePath.isNullOrBlank()) {
+                    storeFile = file(storeFilePath)
+                    storePassword = keystoreProperties.getProperty("storePassword")
+                        ?: System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                    keyAlias = keystoreProperties.getProperty("keyAlias")
+                        ?: System.getenv("ANDROID_KEY_ALIAS")
+                    keyPassword = keystoreProperties.getProperty("keyPassword")
+                        ?: System.getenv("ANDROID_KEY_PASSWORD")
+                }
+            }
+        }
+
+        buildTypes {
+            release {
+                signingConfig = if (signingConfigs.getByName("release").storeFile != null) {
+                    signingConfigs.getByName("release")
+                } else {
+                    signingConfigs.getByName("debug")
+                }
+            }
+        }
+    }
+```
+
+Cần nhìn kỹ nhánh `else` ở cuối `buildTypes.release`: cho phép fallback về debug key khi **chưa có** keystore chỉ nên dùng để job PR kiểm tra biên dịch không cần secret. Với nhánh build phát hành thật trên CI (đặc biệt flavor `prod`), bạn nên thêm một bước kiểm tra trước khi build — hoặc bỏ hẳn fallback cho `prodRelease` và ném `GradleException` nếu thiếu `ANDROID_KEYSTORE_PATH` — để không bao giờ xuất nhầm một bản `.aab` ký bằng debug key. Chi tiết quy trình tạo upload keystore và ký phát hành lên Google Play được trình bày tiếp ở bài [Phát hành Android và iOS](/docs/kiem-thu-va-phat-hanh/release-mobile/).
+
+## Thiết kế CI pipeline: pin toolchain, analyze, test và build
+
+Khi đã tách flavors gọn gàng trên máy cá nhân, bước tiếp theo là biến chuỗi kiểm tra thành luật bắt buộc trên CI. Nếu CI chạy chậm hàng chục phút cho mỗi commit hoặc tự nhiên đỏ vào sáng thứ Hai dù không ai sửa code, cả đội sẽ sớm tìm cách bỏ qua nó. Hai nguyên tắc giúp CI Flutter vừa nhanh vừa đáng tin là **tách rõ ranh giới PR với Release** và **pin cứng toàn bộ toolchain**.
+
+### Tách ranh giới giữa PR gate và release pipeline
+
+Một Pull Request và một bản phát hành phục vụ hai mục đích hoàn toàn khác nhau, đồng thời có **mức độ tin cậy khác nhau**: mã trên PR chưa được review (thậm chí có thể đến từ fork ngoài), còn tag phát hành chỉ do người có quyền tạo ra sau khi đã review. Vì vậy, đừng gom tất cả vào một workflow dùng chung secret.
+
+```d2 title="Tách ranh giới tin cậy giữa PR gate (không secret) và Release pipeline (có signing secrets)"
+direction: down
+
+pr_lane: "Luồng 1 · PR Check (mã chưa tin cậy · KHÔNG gắn signing secrets)" {
+  direction: right
+  pr_trigger: "Sự kiện pull_request\npermissions: contents: read"
+  pr_setup: "Ubuntu runner\nPin Flutter + Java 17\npub get --enforce-lockfile"
+  pr_quality: "Cổng chất lượng nhanh\ndart format\nflutter analyze\nflutter test"
+  pr_smoke: "Build kiểm tra không ký\nAndroid APK staging\n(hoặc iOS --no-codesign)"
+
+  pr_trigger -> pr_setup -> pr_quality -> pr_smoke
+}
+
+rel_lane: "Luồng 2 · Release Build (nhánh/tag bảo vệ · GitHub Environment)" {
+  direction: right
+  rel_trigger: "Tag v*.*.* / workflow_dispatch\nRequired reviewers phê duyệt"
+  rel_secrets: "Nạp secrets tạm thời\nKeystore base64 / .p12 + profile\nKhông echo ra log"
+  rel_android: "Linux runner\nflutter build appbundle --release\n--flavor prod + split-debug-info"
+  rel_ios: "macOS runner (Xcode đã pin)\nKeychain tạm -> flutter build ipa\n--flavor prod"
+  rel_clean: "if: always()\nXóa keystore & keychain tạm\nLưu artifact + debug symbols"
+
+  rel_trigger -> rel_secrets
+  rel_secrets -> rel_android -> rel_clean
+  rel_secrets -> rel_ios -> rel_clean
+}
+```
+
+Tách hai luồng như sơ đồ mang lại ba lợi ích tức thì: PR phản hồi nhanh trên runner Linux rẻ và sẵn có; PR không bao giờ chạm tới keystore hay chứng chỉ Apple nên giảm hẳn bề mặt rò rỉ bí mật; và khi tạo tag phát hành, bạn chỉ chạy runner macOS đắt tiền lúc thực sự cần đóng gói iOS.
+
+### Pin phiên bản Flutter, Dart, JDK và công cụ nền tảng
+
+Câu nói "trên máy mình chạy bình thường mà lên CI lại đỏ" gần như lúc nào cũng bắt nguồn từ việc CI đang kéo phiên bản `stable` mới nhất của ngày hôm nay, còn máy dev vẫn ở bản của hai tháng trước. Trong hệ sinh thái Flutter, không chỉ SDK Flutter mà cả chuỗi công cụ native đi kèm đều có thể làm gãy build nếu trôi phiên bản.
+
+Dưới đây là 5 lớp phiên bản bạn nên khóa cứng trong kho mã nguồn của **TaskBoard**:
+
+1. **Flutter & Dart SDK**: Pin đúng số phiên bản cụ thể (ví dụ `3.50.1`), không để thả nổi `channel: stable`. Nếu cả nhóm muốn máy cá nhân và CI đọc chung một nguồn sự thật, lưu phiên bản vào tệp `.fvmrc` (nếu dùng FVM) hoặc một tệp phiên bản trong repo rồi để CI đọc từ đó.
+2. **Lockfile phụ thuộc (`pubspec.lock`)**: Với **ứng dụng** Flutter (khác với thư viện đăng pub.dev), hãy commit `pubspec.lock` vào Git và chạy `flutter pub get --enforce-lockfile` trên CI. Cờ `--enforce-lockfile` (đã kiểm chứng trên Flutter 3.50.1) sẽ làm job thất bại ngay nếu ai đó sửa `pubspec.yaml` mà quên cập nhật `pubspec.lock`, đảm bảo CI không tự ý kéo bản vá phụ thuộc ngoài dự kiến.
+3. **Java / Gradle (Android)**: Khóa đúng phiên bản JDK khớp với `sourceCompatibility` và `jvmTarget` trong `android/app/build.gradle.kts` (template hiện đại dùng **Java 17**), và commit `android/gradle/wrapper/gradle-wrapper.properties` để Gradle Wrapper tự tải đúng bản Gradle đã kiểm chứng.
+4. **Runner macOS, Xcode & CocoaPods (iOS)**: Chỉ định hình ảnh runner cụ thể (ví dụ `macos-15` thay vì `macos-latest`), chọn đúng bản Xcode bằng `sudo xcode-select -s /Applications/Xcode_<version>.app` nếu runner cài sẵn nhiều bản, và commit `ios/Podfile.lock` cùng `Gemfile.lock` (nếu dùng Fastlane/Bundler) như hướng dẫn ở [Continuous delivery with Flutter](https://docs.flutter.dev/deployment/cd).
+5. **Phiên bản GitHub Actions**: Trong workflow mẫu bên dưới mình ghi rõ tag major kèm chú thích, nhưng với repo sản xuất bạn nên pin action bên thứ ba bằng **full commit SHA** (ví dụ `uses: subosito/flutter-action@<40-char-sha> # v2.x.y`) để tránh rủi ro một tag cũ bị ghi đè.
+
+### Mẫu workflow GitHub Actions cho analyze, test và build
+
+Workflow dưới đây là **mẫu hướng dẫn cho bài PR gate và build không ký** của **TaskBoard**, giúp bạn thấy toàn bộ cấu trúc từ pin toolchain đến cổng chất lượng.
+
+*Giả định của mẫu*: dự án dùng GitHub Actions, Flutter `3.50.1`, Java `17`, tệp cấu hình không nhạy cảm `config/staging.json` nằm trong repo, và bạn tự thay các tag action bằng commit SHA đã rà soát trong repo thật của mình.
+
+```yaml
+# .github/workflows/ci.yml (mẫu minh họa — không chạy thực trên repo tài liệu này)
+name: TaskBoard CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze-and-test:
+    name: Format, Analyze & Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout mã nguồn
+        uses: actions/checkout@v4 # Khuyến nghị pin theo commit SHA trong repo thật
+
+      - name: Cài đặt và pin Flutter 3.50.1
+        uses: subosito/flutter-action@v2 # Khuyến nghị pin theo commit SHA trong repo thật
+        with:
+          flutter-version: '3.50.1'
+          channel: 'stable'
+          cache: true
+
+      - name: Kiểm tra phiên bản toolchain
+        run: flutter --version
+
+      - name: Cài phụ thuộc khớp chặt pubspec.lock
+        run: flutter pub get --enforce-lockfile
+
+      - name: Kiểm tra định dạng mã nguồn
+        run: dart format --output=none --set-exit-if-changed lib test
+
+      - name: Phân tích tĩnh (coi info và warning là lỗi)
+        run: flutter analyze --fatal-infos --fatal-warnings
+
+      - name: Chạy unit và widget test với cấu hình staging
+        run: >-
+          flutter test
+          --dart-define-from-file=config/staging.json
+          --reporter github
+          --coverage
+
+  build-android-staging-smoke:
+    name: Smoke Build Android Staging (Unsigned)
+    needs: analyze-and-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout mã nguồn
+        uses: actions/checkout@v4
+
+      - name: Pin Java 17 khớp build.gradle.kts
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Cài đặt và pin Flutter 3.50.1
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: 'stable'
+          cache: true
+
+      - name: Cài phụ thuộc khớp pubspec.lock
+        run: flutter pub get --enforce-lockfile
+
+      - name: Build kiểm tra APK staging (không dùng release secrets)
+        run: >-
+          flutter build apk --debug
+          --flavor staging
+          --dart-define-from-file=config/staging.json
+```
+
+Có bốn chi tiết thiết kế đáng chú ý trong mẫu trên:
+
+- **`permissions: contents: read`**: thu hẹp quyền `GITHUB_TOKEN` về chỉ đọc mã nguồn, ngăn một bước bị lỗi hoặc phụ thuộc lạ đẩy ngược commit hay sửa release.
+- **`concurrency` với `cancel-in-progress: true`**: nếu bạn đẩy liên tiếp ba commit vào cùng một PR, CI tự hủy hai lần chạy cũ thay vì xếp hàng tốn thời gian runner. (Chú ý: **không** bật `cancel-in-progress: true` cho workflow deploy/release để tránh cắt ngang một đợt upload đang dở!)
+- **`needs: analyze-and-test`**: chỉ chạy bước build Gradle nặng hơn sau khi `dart format`, `flutter analyze` và `flutter test` đã xanh — sai cú pháp hay lỗi test sẽ phản hồi trong vài chục giây thay vì chờ tải Android SDK và Gradle.
+- **Tách riêng job build kiểm tra iOS khi cần**: nếu bạn muốn kiểm tra Xcode scheme và CocoaPods trên PR mà không chạm vào Apple signing certificate, chạy thêm một job trên `macos-15` (chỉ bật khi thay đổi thư mục `ios/` hoặc `pubspec.lock` để tiết kiệm phút macOS) với lệnh `flutter build ios --release --no-codesign --flavor staging --dart-define-from-file=config/staging.json`.
+
+## Bảo vệ bí mật ký bản build trên CI
+
+Một ứng dụng di động chỉ có thể cập nhật lên kho ứng dụng nếu được ký bằng đúng khóa mật mã của nhà phát triển. Nếu để lộ Android upload keystore hoặc Apple distribution certificate, kẻ xấu có thể giả mạo bản cập nhật hoặc buộc bạn phải xoay khóa phức tạp trên Play Console / App Store Connect. Vì vậy, quản lý signing secrets là phần không được phép làm qua loa.
+
+### Phân loại biến cấu hình công khai và bí mật ký
+
+Trước khi tạo bất kỳ biến nào trên CI, hãy phân biệt rạch ròi hai nhóm dữ liệu sau:
+
+| Nhóm dữ liệu | Ví dụ cụ thể | Có vào Git? | Có truyền qua `--dart-define`? | Nơi lưu phù hợp |
+| --- | --- | --- | --- | --- |
+| Cấu hình môi trường công khai | `APP_ENV`, `API_BASE_URL`, `ENABLE_VERBOSE_LOGS` | Có (`config/dev.json`, `staging.json`, `prod.json`) | Có (`--dart-define-from-file`) | Repo Git hoặc CI Variables |
+| Bí mật ký Android | `upload-keystore.jks` (Base64), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, Play Service Account JSON | **Không** | **Không** | CI Encrypted Secrets (gắn Environment `production` / `staging`) |
+| Bí mật ký iOS | Distribution `.p12` (Base64), mật khẩu `.p12`, `.mobileprovision` (Base64), App Store Connect API Key `.p8` | **Không** | **Không** | CI Encrypted Secrets (hoặc repo riêng mã hóa qua `fastlane match`) |
+
+Đừng quên kiểm tra tệp `.gitignore` của dự án ngay trước khi tạo keystore đầu tiên:
+
+```text
+# Android signing
+android/key.properties
+**/*.jks
+**/*.keystore
+
+# iOS signing & export credentials
+**/*.p12
+**/*.mobileprovision
+**/*.cer
+**/*.p8
+```
+
+### Ký Android và iOS an toàn trên runner tạm thời
+
+Cloud CI runner là máy ảo tạm thời (ephemeral): máy được cấp mới cho từng job và hủy sau khi chạy xong, nên bạn không cài sẵn khóa cố định trên server. Nguyên tắc chung trên cả hai nền tảng là **giải mã bí mật vào thư mục tạm `$RUNNER_TEMP`, dùng xong dọn sạch trong bước `if: always()`, và tuyệt đối không in biến secret ra stdout**.
+
+<Tabs items={['Android (Base64 Keystore)', 'iOS (Temporary Keychain & Fastlane)']}>
+  <Tab value="Android (Base64 Keystore)">
+    Trên máy cá nhân đã tạo `upload-keystore.jks` (xem cách tạo ở bài [Phát hành Android và iOS](/docs/kiem-thu-va-phat-hanh/release-mobile/)), bạn chuyển tệp nhị phân sang chuỗi Base64 một dòng rồi dán vào secret `ANDROID_KEYSTORE_BASE64` của Environment `production`:
+
+    ```bash
+    # Linux (GNU base64)
+    base64 -w 0 upload-keystore.jks
+
+    # macOS (BSD base64)
+    base64 -i upload-keystore.jks | tr -d '\n'
+    ```
+
+    Trong job phát hành (chỉ chạy trên tag đã bảo vệ và Environment `production`), giải mã keystore vào `$RUNNER_TEMP`, chạy `flutter build appbundle`, rồi xóa tệp tạm kể cả khi build lỗi (mẫu minh họa tham khảo hướng dẫn [Continuous delivery with Flutter](https://docs.flutter.dev/deployment/cd)):
+
+    ```yaml
+    # Trích đoạn job release-android (mẫu hướng dẫn có giả định)
+    release-android:
+      runs-on: ubuntu-24.04
+      environment: production
+      steps:
+        - uses: actions/checkout@v4
+        # ... pin Java 17, Flutter 3.50.1, chạy flutter pub get --enforce-lockfile ...
+
+        - name: Giải mã upload keystore vào thư mục tạm
+          env:
+            ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          run: |
+            test -n "$ANDROID_KEYSTORE_BASE64"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/upload-keystore.jks"
+            chmod 600 "$RUNNER_TEMP/upload-keystore.jks"
+
+        - name: Build Android App Bundle bản prod đã ký
+          env:
+            ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/upload-keystore.jks
+            ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+            ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+            ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          run: >-
+            flutter build appbundle --release
+            --flavor prod
+            --dart-define-from-file=config/prod.json
+            --obfuscate
+            --split-debug-info=build/symbols/prod
+
+        - name: Dọn tệp keystore tạm
+          if: always()
+          run: rm -f "$RUNNER_TEMP/upload-keystore.jks"
+    ```
+
+    Đặt tệp giải mã trong `$RUNNER_TEMP` thay vì trong thư mục repo giúp tránh mọi nguy cơ bước upload artifact hay lệnh nén thư mục vô tình đóng gói luôn tệp `.jks` mang ra ngoài.
+  </Tab>
+
+  <Tab value="iOS (Temporary Keychain & Fastlane)">
+    Ký iOS trên runner macOS phức tạp hơn Android vì Xcode cần cả **Distribution Certificate (`.p12`)** nạp vào Keychain lẫn **Provisioning Profile (`.mobileprovision`)** khớp chính xác với Bundle ID của flavor (`com.example.taskboard` cho `prod` hoặc `com.example.taskboard.staging` cho `staging`).
+
+    Bạn có hai hướng tiếp cận chính:
+
+    1. **Cài certificate vào Keychain tạm trực tiếp trong GitHub Actions**: Làm theo hướng dẫn chính thức [Installing an Apple certificate on macOS runners for Xcode development](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications). Quy trình gồm: giải mã `.p12` và `.mobileprovision` từ secrets vào `$RUNNER_TEMP`, tạo keychain tạm riêng bằng `security create-keychain`, import `.p12` và cấp quyền truy cập `codesign` bằng `security set-key-partition-list`, chép `.mobileprovision` vào `~/Library/MobileDevice/Provisioning Profiles/`, build bằng `flutter build ipa --release --flavor prod --dart-define-from-file=config/prod.json --export-options-plist=...`, và xóa keychain + profile tạm trong bước `if: always()`.
+    2. **Dùng `fastlane match` cùng App Store Connect API Key (`.p8`)**: Đây là lựa chọn mình khuyên dùng khi nhóm có từ 2 lập trình viên iOS trở lên hoặc có nhiều flavor (`staging`, `prod`). `fastlane match` lưu chứng chỉ và profile đã mã hóa trong một kho riêng (Git private hoặc cloud storage), tự đồng bộ trên CI mà không phải tự xuất/tải lại Base64 mỗi lần hết hạn profile. Xem cấu hình chuẩn tại [Continuous delivery with Flutter](https://docs.flutter.dev/deployment/cd) và [Build and release an iOS app](https://docs.flutter.dev/deployment/ios).
+
+    Lưu ý an toàn trên macOS runner: luôn dùng một mật khẩu ngẫu nhiên cho keychain tạm, **không** bật `set -x` trong shell script đang đọc biến mật khẩu, và luôn đặt bước dọn keychain trong `if: always()` (đặc biệt quan trọng nếu nhóm bạn dùng self-hosted macOS runner vì máy không tự hủy sau khi hết job).
+  </Tab>
+</Tabs>
+
+### Kiểm soát quyền truy cập secret cho Pull Request và Environment
+
+Bảo vệ bí mật không chỉ nằm ở chuyện mã hóa Base64 — mà quan trọng hơn là **ai được phép kích hoạt job có gắn secret đó**.
+
+<Callout type="warn" title="Cảnh giác với pull_request_target và secret trên nhánh không bảo vệ">
+  Với sự kiện `pull_request` tiêu chuẩn, GitHub Actions mặc định không truyền secrets vào PR đến từ fork ngoài. Nhưng nếu bạn dùng `pull_request_target` rồi lại checkout mã nguồn của PR và chạy `flutter test` hay Gradle script trên mã đó, người mở PR có thể sửa một dòng trong `build.gradle.kts` hoặc bài test để đọc và gửi toàn bộ secrets ra ngoài. Không bao giờ chạy mã chưa được review trong ngữ cảnh có signing secrets.
+</Callout>
+
+Ba lớp rào chắn nên bật ngay khi thiết lập CI cho **TaskBoard**:
+
+- **Tách GitHub Environments theo môi trường**: tạo riêng Environment `staging` và `production`. Chỉ gắn keystore/certificate phát hành chính thức vào `production`, đồng thời cấu hình **Deployment branches and tags** (chỉ cho phép tag `v*` hoặc nhánh `release/*`) và **Required reviewers** (bắt buộc một maintainer duyệt tay trước khi job đọc secret).
+- **Không lưu ngược secret vào artifact hay log**: không in biến môi trường (`env`, `printenv`), không đặt `key.properties` vào thư mục upload artifact, và không ghi nội dung giải mã ra stdout.
+- **Lưu `build/symbols/<flavor>` có kiểm soát**: khi bật `--obfuscate --split-debug-info=build/symbols/prod`, hãy tải thư mục symbol map đó lên bộ lưu trữ artifact nội bộ hoặc hệ thống crash reporting (như Crashlytics / Sentry) gắn đúng theo mã phiên bản `versionName+versionCode`, để sau này giải mã được stack trace production bằng `flutter symbolize`.
+
+## Những lỗi dễ gặp với flavors và CI
+
+Dưới đây là bảy lỗi xuất hiện liên tục nhất khi đội Flutter lần đầu kết hợp flavors với CI — biết trước giúp bạn tiết kiệm hàng giờ đọc log Gradle và Xcode.
+
+1. **Quên `const` khi gọi `String.fromEnvironment`**: Chạy `flutter run` (debug) và `flutter test` (JIT) đều xanh, nhưng sang bản `--release` (AOT) thì `String.fromEnvironment('API_BASE_URL')` lặng lẽ trả về chuỗi rỗng `""`. Khắc phục: luôn khai báo `const` với khóa là chuỗi hằng và gọi hàm kiểm chứng fail-fast như `AppConfig.fromCompileTimeEnvironment()`.
+2. **Đưa bí mật vào `--dart-define` vì tưởng "không nằm trong Git là an toàn"**: Mọi `--dart-define` đều được đóng gói nguyên văn vào binary ứng dụng. Khắc phục: chuyển toàn bộ secret dịch vụ sang backend proxy, còn signing secrets chỉ nạp ở tầng CI/Gradle/Xcode.
+3. **Sai quy ước tên giữa Android flavor, Xcode scheme và Xcode configuration**: Ví dụ đặt Android flavor là `staging` nhưng Xcode lại tạo configuration tên `Release-Staging` (viết hoa chữ S) hoặc quên tích **Shared** cho scheme `staging`. Khắc phục: thống nhất một danh sách tên flavor chữ thường duy nhất (`dev`, `staging`, `prod`) trên cả Android, iOS, `config/*.json` và `APP_ENV`.
+4. **Quên cập nhật `ios/Podfile` sau khi nhân bản Build Configurations**: Build Android xanh nhưng build iOS báo thiếu module hoặc header của plugin CocoaPods khi chạy `--flavor staging`. Khắc phục: ánh xạ đủ 3 configuration (`Debug-<flavor>`, `Profile-<flavor>`, `Release-<flavor>`) trong `ios/Podfile` rồi chạy lại `pod install`.
+5. **Khai báo `productFlavors` xong nhưng quên `--flavor` (và không có `default-flavor`)**: Lệnh `flutter run` hoặc `flutter build apk` không có cờ `--flavor` sẽ báo lỗi ngay vì Gradle không biết chọn build variant nào. Khắc phục: khai báo `default-flavor: dev` trong `pubspec.yaml` cho luồng dev cục bộ, còn mọi lệnh trên CI luôn truyền tường minh `--flavor <env>`.
+6. **Không chạy `--enforce-lockfile` và không pin phiên bản Flutter trên CI**: Một bản cập nhật nhỏ của Flutter hoặc một package transitive thay đổi lint rule có thể làm toàn bộ PR của cả đội đỏ đồng loạt vào sáng hôm sau. Khắc phục: pin cứng phiên bản Flutter (`3.50.1`), Java (`17`), Xcode và chạy `flutter pub get --enforce-lockfile`.
+7. **Bật `--obfuscate` trên CI nhưng quên lưu thư mục `--split-debug-info`**: Ứng dụng production bị crash nhưng stack trace toàn ký hiệu rút gọn không đọc được vì runner CI đã bị xóa sau khi build xong. Khắc phục: luôn upload `build/symbols/<flavor>` làm artifact gắn với tag phát hành hoặc đẩy thẳng lên dịch vụ theo dõi lỗi.
+
+## Bước tự kiểm
+
+Trước khi đẩy cấu hình flavors và CI lên kho mã nguồn chung, bạn nên chạy qua hai vòng tự kiểm: xác nhận chuỗi lệnh kiểm tra Dart/Flutter ngay trên máy cục bộ, rồi rà soát nhanh những điểm dễ lọt về bảo mật và đồng bộ nền tảng.
+
+### Chạy chuỗi kiểm tra cục bộ tương đương CI gate
+
+Phiên lệnh dưới đây ghi lại đúng chuỗi lệnh đã được chạy kiểm chứng cục bộ trên **Flutter 3.50.1** và **Dart 3.14.0** với lớp `AppConfig`, tệp `config/staging.json` và 4 bài unit test (`test/app_config_test.dart`) trong một dự án mẫu tạm riêng:
+
+```terminal-session
+title: Kiểm chứng cục bộ format, analyze, test theo flavor config và hành vi fail-fast
+description: Output thực tế chạy trên Linux với Flutter 3.50.1 và Dart 3.14.0 trong thư mục dự án tạm taskboard_ci (4 test kiểm chứng AppConfig).
+context:
+  kind: local
+  label: Flutter 3.50.1 / Dart 3.14.0
+  cwd: ~/tmp/taskboard_ci
+steps:
+  - id: format
+    title: Kiểm tra định dạng mã nguồn (không tự ghi đè)
+    command: dart format --output=none --set-exit-if-changed lib test
+    outputs:
+      - stream: stdout
+        text: |-
+          Formatted 3 files (0 changed) in 0.01 seconds.
+    expected: Trả mã thoát 0 và không có tệp nào cần sửa định dạng.
+    exitCode: 0
+  - id: analyze
+    title: Chạy static analysis với mức nghiêm ngặt như CI
+    command: flutter analyze --fatal-infos --fatal-warnings
+    outputs:
+      - stream: stdout
+        text: |-
+          Analyzing taskboard_ci...
+          No issues found! (ran in 0.7s)
+    expected: Không có lỗi, warning hay info lint nào.
+    exitCode: 0
+  - id: test-with-config
+    title: Chạy unit test có nạp --dart-define-from-file
+    command: flutter test --dart-define-from-file=config/staging.json -r expanded
+    outputs:
+      - stream: stdout
+        text: |-
+          00:00 +0: loading test/app_config_test.dart
+          00:00 +0: AppConfig.fromCompileTimeEnvironment đọc đúng cấu hình từ --dart-define-from-file khi chạy test
+          00:00 +1: AppConfig.fromCompileTimeEnvironment ném StateError ngay khi thiếu APP_ENV thay vì rơi về prod
+          00:00 +2: AppConfig.fromCompileTimeEnvironment chặn build prod nếu API_BASE_URL không dùng HTTPS
+          00:00 +3: AppConfig.fromCompileTimeEnvironment chặn lệch cặp giữa --flavor và APP_ENV
+          00:00 +4: All tests passed!
+    expected: Cả 4 test đều xanh khi truyền đúng config/staging.json.
+    exitCode: 0
+  - id: test-fail-fast
+    title: Tự thử quên cờ --dart-define-from-file để chắc chắn AppConfig fail-fast
+    command: flutter test test/app_config_test.dart --plain-name "đọc đúng cấu hình" -r expanded
+    outputs:
+      - stream: stdout
+        text: |-
+          00:00 +0: loading test/app_config_test.dart
+          00:00 +0 -1: AppConfig.fromCompileTimeEnvironment đọc đúng cấu hình từ --dart-define-from-file khi chạy test [E]
+            Bad state: Thiếu APP_ENV. Hãy truyền --dart-define-from-file=config/<env>.json.
+            package:taskboard_ci/config/app_config.dart 42:13  AppConfig.fromCompileTimeEnvironment
+            test/app_config_test.dart 7:32                     main.<fn>.<fn>
+          00:00 +0 -1: Some tests failed.
+    expected: Fail ngay với StateError rõ thông báo thay vì âm thầm dùng giá trị prod.
+    exitCode: 1
+```
+
+Để thử tự kiểm tương tự trên dự án của bạn, tạo 4 bài test kiểm tra: (1) nạp đúng `config/staging.json`, (2) thiếu `APP_ENV` phải ném `StateError`, (3) `prod` dùng `http://` phải bị chặn, và (4) `flavorOverride: 'staging'` đi cùng `rawEnvOverride: 'prod'` phải bị chặn. Nếu bạn có sẵn Android emulator/thiết bị, cài thử cả hai lệnh `flutter run --flavor dev --dart-define-from-file=config/dev.json` và `flutter run --flavor staging --dart-define-from-file=config/staging.json` để xác nhận hai biểu tượng ứng dụng hiển thị cạnh nhau với tên và API tách biệt.
+
+### Danh sách rà soát trước khi mở PR cấu hình CI
+
+- [ ] `git status` và `git ls-files` xác nhận không có tệp `.jks`, `.keystore`, `key.properties`, `.p12`, `.mobileprovision`, `.p8` nào được track trong Git.
+- [ ] Mọi lời gọi `String.fromEnvironment` / `bool.fromEnvironment` trong `lib/` đều có từ khóa `const` và không chứa khóa bí mật.
+- [ ] Tên flavor (`dev`, `staging`, `prod`) khớp chính xác chữ thường giữa `build.gradle.kts`, Xcode schemes/configurations, `ios/Podfile`, `config/*.json` và `AppEnvironment`.
+- [ ] Workflow cho sự kiện `pull_request` dùng `permissions: contents: read`, pin phiên bản Flutter/Java, chạy `flutter pub get --enforce-lockfile`, và không tham chiếu bất kỳ signing secret nào.
+- [ ] Job build bản phát hành gắn với GitHub Environment có bảo vệ nhánh/tag và có bước dọn keystore/keychain ở `if: always()`.
+
+## Tài liệu tham khảo và bước tiếp theo
+
+- [Set up Flutter flavors for Android — docs.flutter.dev](https://docs.flutter.dev/deployment/flavors)
+- [Set up Flutter flavors for iOS and macOS — docs.flutter.dev](https://docs.flutter.dev/deployment/flavors-ios)
+- [Continuous delivery with Flutter — docs.flutter.dev](https://docs.flutter.dev/deployment/cd)
+- [Flutter pubspec options (`default-flavor`, `assets.flavors`) — docs.flutter.dev](https://docs.flutter.dev/tools/pubspec)
+- [`appFlavor` constant — api.flutter.dev](https://api.flutter.dev/flutter/services/appFlavor-constant.html)
+- [`String.fromEnvironment` constructor — api.dart.dev](https://api.dart.dev/dart-core/String/String.fromEnvironment.html)
+- [Installing an Apple certificate on macOS runners for Xcode development — GitHub Docs](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications)
+
+<Cards>
+  <Card
+    title="Unit, widget và integration test"
+    href="/docs/kiem-thu-va-phat-hanh/unit-widget-integration-test/"
+    description="Xây bộ kiểm thử chạy nhanh và đáng tin cậy để đưa vào cổng CI."
+  />
+  <Card
+    title="Phát hành Android và iOS"
+    href="/docs/kiem-thu-va-phat-hanh/release-mobile/"
+    description="Tạo upload keystore, cấu hình versioning, ký bản release và phát hành lên Google Play và App Store."
+  />
+  <Card
+    title="Triển khai web và đóng gói desktop"
+    href="/docs/kiem-thu-va-phat-hanh/deploy-web-va-desktop/"
+    description="Áp dụng --dart-define-from-file cho bản build tĩnh Web và gói cài đặt Desktop."
+  />
+  <Card
+    title="Lỗi SDK và build"
+    href="/docs/xu-ly-su-co/loi-sdk-va-build/"
+    description="Chẩn đoán nhanh lỗi Gradle, CocoaPods, Xcode và sai lệch phiên bản Flutter/JDK."
+  />
+</Cards>

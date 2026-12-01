@@ -3,20 +3,157 @@ title: "Gỡ lỗi và hiệu năng"
 description: "Chẩn đoán các vấn đề thường gặp từ môi trường phát triển đến bản release."
 ---
 
-Đây là trang khung của nhóm **Gỡ lỗi và hiệu năng**.
+Màn hình bỗng hiện dải sọc vàng đen, danh sách cuộn khựng trên điện thoại, hay vừa kéo nhánh mới về thì `flutter run` đổ ra cả trăm dòng đỏ. Phản xạ quen thuộc nhất lúc đó là sửa ngay theo cảm giác: bọc thêm `Expanded`, rải `const`, hoặc gõ `flutter clean` rồi `flutter upgrade` cho hết báo lỗi. Cách làm này thường xóa mất dấu vết ban đầu, kéo thêm biến số mới vào sự cố và khiến một lỗi nhỏ mất hàng giờ khoanh vùng.
+
+Nhóm **Gỡ lỗi và hiệu năng** được tổ chức như một bản đồ điều hướng theo triệu chứng. Thay vì đọc dài từ đầu đến cuối khi đang kẹt lỗi, bạn dừng lại một phút để chốt **mốc quan sát** trước khi sửa, rồi rẽ thẳng vào đúng một trong bốn bài chuyên sâu tùy vấn đề đang nằm ở công cụ quan sát, tốc độ khung hình và bộ nhớ, layout và state, hay môi trường build.
+
+<Callout type="info" title="Cách dùng nhóm bài này">
+  Bạn có thể dùng nhóm này theo hai cách: **tra nhanh theo triệu chứng** khi đang xử lý sự cố thực tế, hoặc **đọc lần lượt từ bài 1 đến bài 4** để xây thói quen chẩn đoán có hệ thống trước khi đưa ứng dụng lên bản release. Nếu muốn đọc cây widget và vòng đời dễ hơn, nên nắm trước phần nền ở [Widget và giao diện](/docs/giao-dien/) và [Trạng thái và điều hướng](/docs/trang-thai-va-dieu-huong/).
+</Callout>
 
 ## Mục lục
 
-- [Phạm vi dự kiến](#phạm-vi-dự-kiến)
+- [Mốc quan sát trước khi thay đổi](#mốc-quan-sát-trước-khi-thay-đổi)
+- [Tuyến chọn nhanh theo triệu chứng](#tuyến-chọn-nhanh-theo-triệu-chứng)
+  - [Sơ đồ phân nhánh từ triệu chứng đến đúng bài](#sơ-đồ-phân-nhánh-từ-triệu-chứng-đến-đúng-bài)
+  - [Bảng tra nhanh theo triệu chứng](#bảng-tra-nhanh-theo-triệu-chứng)
 - [Các bài trong nhóm](#các-bài-trong-nhóm)
+- [Lỗi dễ gặp khi xử lý sự cố](#lỗi-dễ-gặp-khi-xử-lý-sự-cố)
+- [Bước tự kiểm trước và sau khi sửa lỗi](#bước-tự-kiểm-trước-và-sau-khi-sửa-lỗi)
+- [Tài liệu tham khảo và điểm bắt đầu](#tài-liệu-tham-khảo-và-điểm-bắt-đầu)
 
-## Phạm vi dự kiến
+## Mốc quan sát trước khi thay đổi
 
-Chẩn đoán các vấn đề thường gặp từ môi trường phát triển đến bản release.
+Điểm chung của cả bốn bài trong nhóm là **quan sát và giữ nguyên bằng chứng trước khi chạm vào mã nguồn hay công cụ**. Khi có một **baseline** (mốc hiện trạng ghi nhận trước lúc sửa), bạn mới có cơ sở đối chiếu xem thay đổi của mình có thật sự giải quyết nguyên nhân gốc hay chỉ che tạm triệu chứng.
+
+Giả sử bạn mở một màn hình danh sách bằng `flutter run` trên Android Emulator và thấy cuộn bị khựng. Nếu dừng lại kiểm tra mốc quan sát trước, bạn sẽ chuyển sang chạy `flutter run --profile` trên điện thoại thật để đo lại thay vì vội sửa kiến trúc state. Trong nhiều trường hợp, khung hình ở profile mode chạy mượt hoàn toàn, nghĩa là cảm giác giật ban đầu chỉ đến từ chi phí của debug mode và máy ảo.
+
+Trước khi chỉnh bất kỳ tệp nào, hãy đi nhanh qua bốn bước chốt mốc sau:
+
+1. **Chốt kịch bản tái hiện cụ thể:** Ghi lại đúng chuỗi thao tác làm lỗi xuất hiện, thiết bị hoặc trình duyệt đích và **build mode** (chế độ biên dịch `debug`, `profile` hay `release`) đang chạy.
+2. **Lưu bằng chứng thô trước khi dọn hay sửa:** Với lỗi trên console, luôn cuộn lên **khối lỗi đầu tiên** để tránh bị nhiễu bởi **cascade errors** (lỗi dây chuyền phát sinh sau lỗi gốc). Với lỗi build hoặc SDK, lưu lại log thất bại và đầu ra `flutter doctor -v` trước khi nghĩ đến `flutter clean`.
+3. **Chọn đúng build mode cho câu hỏi cần trả lời:** Muốn soi cây widget, đặt breakpoint hay đọc chi tiết ngoại lệ, giữ ở **debug mode**. Muốn đo **jank** (khung hình dựng quá hạn và bị rớt) hay thời gian dựng frame, chuyển sang **profile mode** trên máy thật hoặc desktop; riêng Flutter Web dùng Chrome DevTools.
+4. **Đổi từng biến số một:** Áp dụng đúng một thay đổi theo giả thuyết đã khoanh, rồi chạy lại chính kịch bản tái hiện ban đầu để so sánh trực tiếp với mốc trước khi sửa.
+
+## Tuyến chọn nhanh theo triệu chứng
+
+Sau khi đã có mốc quan sát cơ bản, bạn chỉ cần trả lời tối đa ba câu hỏi loại trừ để biết nên mở bài nào ngay lập tức.
+
+### Sơ đồ phân nhánh từ triệu chứng đến đúng bài
+
+Sơ đồ dưới đây tách sự cố theo đúng thứ tự xảy ra trong vòng đời phát triển: ứng dụng có build và chạy lên được chưa, triệu chứng thuộc nhóm hiệu năng/bộ nhớ hay đúng/sai hành vi, và console đã chỉ rõ lỗi layout/state hay chưa.
+
+```d2 title="Chọn nhanh bài xử lý sự cố theo triệu chứng và mốc quan sát"
+direction: down
+
+baseline: "0. Đặt mốc quan sát trước khi sửa\nChốt cách tái hiện, target, build mode và lưu log gốc"
+
+can_run: "Ứng dụng đã build và\nchạy lên được chưa?" {
+  shape: diamond
+}
+
+b4: "4. Lỗi SDK, Gradle và Xcode\nChụp hiện trạng chỉ đọc, kiểm PATH/doctor,\npub solver và toolchain theo target"
+
+is_perf: "Triệu chứng là chậm, giật khung hình\nhay RAM tăng dần theo thời gian?" {
+  shape: diamond
+}
+
+b2: "2. Jank và bộ nhớ\nĐo bằng --profile trên máy thật,\ntách UI/Raster thread và bắt memory leak"
+
+has_clear_err: "Console đã có khối lỗi layout/state\nrõ ràng (overflow, unbounded, dispose)?" {
+  shape: diamond
+}
+
+b3: "3. Lỗi layout và state thường gặp\nĐọc lỗi gốc đầu tiên trong FlutterErrorDetails,\nkhóa bản sửa bằng widget test"
+
+b1: "1. Debug với Flutter DevTools\nDùng Widget Inspector, Logging, Debugger\nvà điều tra trực tiếp khi chưa rõ vị trí lỗi"
+
+baseline -> can_run
+can_run -> b4: "Chưa (lỗi CLI, thiết bị,\npub get, Gradle/Xcode)"
+can_run -> is_perf: "Đã chạy được"
+is_perf -> b2: "Có (jank / RAM tăng)"
+is_perf -> has_clear_err: "Không (sai UI, state hoặc logic)"
+has_clear_err -> b3: "Có thông báo lỗi cụ thể"
+has_clear_err -> b1: "Chưa rõ chỗ sai hoặc\ncần soi cây widget / log / biến"
+```
+
+Hai ranh giới quan trọng nhất trên sơ đồ nằm ở nhánh đầu và nhánh thứ hai. Nếu ứng dụng chưa chạy lên được, mọi công cụ như DevTools đều chưa gắn vào được — hãy khoanh ở SDK, thiết bị, dependency và toolchain trong bài 4 trước. Khi ứng dụng đã chạy, lỗi đúng/sai giao diện hay logic kiểm nhanh nhất ở debug mode, còn lỗi nhanh/chậm bắt buộc đổi sang profile mode ở bài 2.
+
+Trong thực tế, bài 1 và bài 3 thường bổ trợ qua lại cho nhau. Nếu bạn đọc bản báo lỗi ở bài 3 mà vẫn chưa thấy rõ ràng buộc cha–con hoặc nhánh logic nào đang chạy sai, hãy quay lại bài 1 để mở Widget Inspector và Debugger soi trực tiếp trên phiên chạy.
+
+### Bảng tra nhanh theo triệu chứng
+
+Nếu bạn đang có sẵn dấu hiệu cụ thể trên màn hình hoặc terminal, đối chiếu hàng tương ứng dưới đây để mở thẳng đúng bài và biết cần ghi nhận gì trước khi sửa:
+
+| Triệu chứng bạn đang thấy | Mốc cần quan sát trước khi sửa | Chế độ và công cụ chính | Bài nên mở ngay |
+| --- | --- | --- | --- |
+| Chưa rõ vì sao giao diện lệch, widget vẽ lại thừa, biến mang giá trị lạ hoặc cần theo dõi log và exception trực tiếp | Cấu trúc cây widget, log có cấu trúc (`dart:developer`), call stack tại breakpoint | `debug` mode + Flutter DevTools | [Debug với Flutter DevTools](/docs/xu-ly-su-co/devtools/) |
+| Cuộn danh sách bị khựng, chuyển màn hình rớt frame, hoặc RAM tăng dần sau nhiều lần mở–đóng màn hình | Thời gian dựng frame trên UI thread và Raster thread so với **frame budget** (ngân sách thời gian mỗi khung hình); so sánh heap snapshot trước–sau thao tác | `--profile` trên máy thật hoặc desktop (Web dùng Chrome DevTools) | [Jank và bộ nhớ](/docs/xu-ly-su-co/jank-va-memory/) |
+| Dải sọc vàng-đen `RenderFlex overflowed`, lỗi `Vertical viewport was given unbounded height`, hoặc `setState() called after dispose()` | Khối lỗi đầu tiên trong `FlutterErrorDetails` (gói ngữ cảnh lỗi của Flutter), hai dòng `constraints`/`size`, frame đầu tiên thuộc `package:<app>` | `debug` mode + `flutter test` | [Lỗi layout và state thường gặp](/docs/xu-ly-su-co/loi-layout-va-state/) |
+| Không tìm thấy lệnh `flutter` hoặc thiết bị, `flutter pub get` xung đột phiên bản, build Android (Gradle, JDK, AGP) hay iOS/macOS (Xcode, SwiftPM, CocoaPods) báo đỏ | Log thất bại gốc, đường dẫn binary (`which -a flutter dart`), `flutter doctor -v`, `flutter analyze --suggestions` | Lệnh CLI chỉ đọc (chưa chạy `flutter clean`) | [Lỗi SDK, Gradle và Xcode](/docs/xu-ly-su-co/loi-sdk-va-build/) |
 
 ## Các bài trong nhóm
 
-- [Debug với Flutter DevTools](/docs/xu-ly-su-co/devtools/) — Dùng Inspector, logging và debugger để thu hẹp phạm vi lỗi.
-- [Jank và bộ nhớ](/docs/xu-ly-su-co/jank-va-memory/) — Đo thời gian dựng frame, phát hiện cấp phát bất thường và rò rỉ bộ nhớ.
-- [Lỗi layout và state thường gặp](/docs/xu-ly-su-co/loi-layout-va-state/) — Khoanh vùng overflow, constraints vô hạn và cập nhật state sai vòng đời.
-- [Lỗi SDK, Gradle và Xcode](/docs/xu-ly-su-co/loi-sdk-va-build/) — Đọc log và kiểm tra đồng bộ SDK, toolchain và cấu hình bản build.
+Bốn bài dưới đây giữ nguyên thứ tự học chuẩn của lộ trình, đi từ công cụ quan sát tổng quát tới hiệu năng/bộ nhớ, lỗi runtime phổ biến và sự cố môi trường/build:
+
+1. [Debug với Flutter DevTools](/docs/xu-ly-su-co/devtools/) — Dùng Inspector, logging và debugger để thu hẹp phạm vi lỗi; đồng thời nắm cách mở đúng tab Performance (kèm Chrome DevTools cho Web) và Memory view theo từng triệu chứng.
+2. [Jank và bộ nhớ](/docs/xu-ly-su-co/jank-va-memory/) — Đo thời gian dựng frame trong profile mode theo refresh rate màn hình, tách nghẽn UI thread với Raster thread, phát hiện cấp phát bất thường và phân biệt dao động GC/cache có trần với rò rỉ bộ nhớ thật.
+3. [Lỗi layout và state thường gặp](/docs/xu-ly-su-co/loi-layout-va-state/) — Giải phẫu thông báo lỗi `FlutterErrorDetails` và stack trace để khoanh vùng overflow, constraints vô hạn và cập nhật state sai vòng đời, sau đó khóa bản sửa bằng widget test.
+4. [Lỗi SDK, Gradle và Xcode](/docs/xu-ly-su-co/loi-sdk-va-build/) — Đọc log lỗi gốc, chụp hiện trạng trước khi dọn và kiểm tra đồng bộ SDK, thiết bị, dependency, toolchain cùng cấu hình bản build theo đúng nền tảng đích.
+
+Nếu bạn chưa gặp lỗi gấp mà đang học trọn chương trình, mình khuyên đọc lần lượt theo đúng thứ tự từ 1 đến 4. Nắm vững bộ công cụ DevTools ở bài 1 trước sẽ giúp các bước đọc timeline ở bài 2 và soi ràng buộc layout ở bài 3 trực quan hơn nhiều.
+
+## Lỗi dễ gặp khi xử lý sự cố
+
+<Callout type="warn" title="Sửa theo phản xạ thường tốn thời gian hơn dừng lại quan sát một phút">
+  Phần lớn ca gỡ lỗi kéo dài không phải vì lỗi quá khó, mà vì hành động đầu tiên đã làm mờ bằng chứng: xóa sạch thư mục build trước khi lưu log, đo tốc độ khung hình ở debug mode, hoặc bọc thử widget cho hết chữ đỏ mà chưa biết ràng buộc cha–con thực sự là gì.
+</Callout>
+
+- **Đo jank ở debug mode hoặc trên máy ảo di động:** Debug mode chạy biên dịch JIT kèm nhiều kiểm tra runtime, còn Android Emulator và iOS Simulator không phản ánh hiệu năng CPU/GPU của điện thoại thật. Mọi kết luận về giật khung hình cần đo ở `--profile` trên máy thật (hoặc desktop; riêng Web đo bằng Chrome DevTools).
+- **Chỉ đọc dòng lỗi cuối cùng trong terminal:** Một lỗi ở pha đo kích thước (`performLayout`) thường kéo theo cả chục lỗi dây chuyền ở pha vẽ và semantics. Hãy luôn cuộn lên khối lỗi đầu tiên để tìm nguyên nhân gốc.
+- **Chạy `flutter clean`, xóa cache toàn cục hoặc `flutter upgrade` ngay khi build đỏ:** Các lệnh này dễ cuốn mất log và tệp cấu hình sinh tự động, đồng thời đổi đồng loạt nhiều phiên bản công cụ cùng lúc khiến bạn mất hoàn toàn mốc đối chiếu với đồng đội và CI.
+- **Thấy hết lỗi trên một màn hình cố định là đóng việc:** Bản sửa chỉ chắc chắn khi được kiểm tra lại trên chính mốc ban đầu — thử thêm màn hình hẹp hoặc cỡ chữ lớn cho lỗi layout, chạy lại bài đo `--profile` cho lỗi jank, và viết widget test cho lỗi vòng đời state.
+
+## Bước tự kiểm trước và sau khi sửa lỗi
+
+Mỗi lần gặp sự cố mới, hãy dùng bốn gạch đầu dòng này làm rào chắn trước khi sửa và trước khi kết thúc phiên xử lý:
+
+1. **Có mốc quan sát rõ ràng trước thay đổi:** Bạn đã ghi được bước tái hiện tối thiểu, nền tảng đích, build mode đang chạy và bản log hoặc số đo gốc trước khi sửa bất kỳ tệp nào.
+2. **Đi đúng tuyến theo triệu chứng:** Lỗi không build/chạy được đã khoanh ở môi trường và toolchain (bài 4); lỗi chậm/RAM đã chuyển sang bài đo `--profile` (bài 2); lỗi layout/state có log đã đọc từ khối lỗi đầu tiên (bài 3); lỗi chưa rõ vị trí đã soi bằng DevTools (bài 1).
+3. **Thay đổi tối giản, một giả thuyết mỗi lần:** Bạn chỉ ra được chính xác thay đổi nào xử lý nguyên nhân gốc thay vì gộp nhiều bản vá thử cùng lúc.
+4. **Đối chiếu lại và khóa chống tái phát:** Bạn đã chạy lại đúng kịch bản tái hiện ban đầu để xác nhận lỗi hết hẳn, và với lỗi mã nguồn đã bổ sung widget test hoặc unit test phù hợp.
+
+## Tài liệu tham khảo và điểm bắt đầu
+
+Khi cần đối chiếu nguyên bản từ đội ngũ Flutter cho từng nhánh xử lý sự cố, bạn có thể tra trực tiếp năm trang chính thức tương ứng:
+
+- [Flutter and Dart DevTools — docs.flutter.dev](https://docs.flutter.dev/tools/devtools) — tổng quan công cụ Inspector, Logging, Debugger, Performance và Memory.
+- [Flutter's build modes — docs.flutter.dev](https://docs.flutter.dev/testing/build-modes) — khác biệt giữa `debug`, `profile` và `release` trên mobile, desktop và web.
+- [Flutter performance profiling — docs.flutter.dev](https://docs.flutter.dev/perf/ui-performance) — quy trình đo hiệu năng đúng chế độ và phân tích UI/Raster thread.
+- [Common Flutter errors — docs.flutter.dev](https://docs.flutter.dev/testing/common-errors) — danh mục lỗi layout và state phổ biến cùng hướng xử lý chính thức.
+- [Troubleshooting installation — docs.flutter.dev](https://docs.flutter.dev/install/troubleshoot) — hướng dẫn xử lý `flutter doctor`, SDK và toolchain.
+
+Chọn đúng bài theo triệu chứng bạn đang gặp, hoặc bắt đầu từ bài đầu tiên nếu bạn học tuần tự:
+
+<Cards>
+  <Card
+    title="Debug với Flutter DevTools"
+    href="/docs/xu-ly-su-co/devtools/"
+    description="Dùng Widget Inspector, logging có cấu trúc, debugger, Performance và Memory view theo đúng triệu chứng."
+  />
+  <Card
+    title="Jank và bộ nhớ"
+    href="/docs/xu-ly-su-co/jank-va-memory/"
+    description="Đo frame time ở profile mode trên máy thật, tách nghẽn UI/Raster thread và bắt rò rỉ bộ nhớ."
+  />
+  <Card
+    title="Lỗi layout và state thường gặp"
+    href="/docs/xu-ly-su-co/loi-layout-va-state/"
+    description="Đọc FlutterErrorDetails từ lỗi gốc đầu tiên cho overflow, constraints vô hạn và setState sau dispose."
+  />
+  <Card
+    title="Lỗi SDK, Gradle và Xcode"
+    href="/docs/xu-ly-su-co/loi-sdk-va-build/"
+    description="Chụp hiện trạng trước khi flutter clean, đọc flutter doctor theo target và xử lý lỗi dependency/toolchain."
+  />
+</Cards>

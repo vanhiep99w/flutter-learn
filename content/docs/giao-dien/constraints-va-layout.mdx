@@ -3,8 +3,671 @@ title: "Constraints và bố cục"
 description: "Áp dụng cơ chế constraints với Row, Column, Flex và Stack."
 ---
 
-Áp dụng cơ chế constraints với Row, Column, Flex và Stack.
+Đặt một dòng chữ dài vào `Row` rồi màn hình bật dải sọc vàng đen `RenderFlex overflowed`, hoặc thả `ListView` vào `Column` rồi ứng dụng văng lỗi trắng tinh — hầu như ai mới viết giao diện Flutter cũng đụng ngay hai tình huống này. Phản xạ phổ biến là thử bọc thêm `Expanded`, `SizedBox` hay `SingleChildScrollView` cho đến khi hết lỗi, nhưng sửa kiểu đoán mò rất dễ đẻ ra lỗi mới ở màn hình hẹp hơn.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Bài này giúp bạn nắm quy tắc truyền kích thước của Flutter, tự tái hiện cả hai lỗi kinh điển, đọc được constraint pass thực tế bằng `LayoutBuilder` và chọn đúng giữa `Expanded`, `Flexible`, `Flex`, `Stack` cùng các giới hạn kích thước phù hợp.
+
+## Mục lục
+
+- [Quy tắc bố cục của Flutter](#quy-tắc-bố-cục-của-flutter)
+  - [Ba dạng BoxConstraints cần phân biệt](#ba-dạng-boxconstraints-cần-phân-biệt)
+  - [Vì sao đặt width và height vẫn bị bỏ qua](#vì-sao-đặt-width-và-height-vẫn-bị-bỏ-qua)
+  - [Một lượt constraint pass diễn ra như thế nào](#một-lượt-constraint-pass-diễn-ra-như-thế-nào)
+- [Tái hiện lỗi overflow với Row và chữ dài](#tái-hiện-lỗi-overflow-với-row-và-chữ-dài)
+  - [Tại sao chữ trong Row không tự xuống dòng](#tại-sao-chữ-trong-row-không-tự-xuống-dòng)
+  - [Sửa lỗi bằng Expanded và cắt chữ đúng cách](#sửa-lỗi-bằng-expanded-và-cắt-chữ-đúng-cách)
+- [Xem constraint pass và phân biệt Expanded với Flexible](#xem-constraint-pass-và-phân-biệt-expanded-với-flexible)
+  - [Đo trực tiếp constraints bên trong Row](#đo-trực-tiếp-constraints-bên-trong-row)
+  - [Chọn Expanded hay Flexible khi nội dung ngắn](#chọn-expanded-hay-flexible-khi-nội-dung-ngắn)
+- [Tái hiện lỗi constraints vô hạn và cái bẫy Expanded](#tái-hiện-lỗi-constraints-vô-hạn-và-cái-bẫy-expanded)
+  - [Lỗi 1: đặt ListView trực tiếp trong Column](#lỗi-1-đặt-listview-trực-tiếp-trong-column)
+  - [Lỗi 2: bọc Expanded bên trong trục unbounded](#lỗi-2-bọc-expanded-bên-trong-trục-unbounded)
+  - [Bảng chọn giải pháp theo trục bounded và unbounded](#bảng-chọn-giải-pháp-theo-trục-bounded-và-unbounded)
+- [Chọn giữa Row, Column, Flex và Stack](#chọn-giữa-row-column-flex-và-stack)
+  - [Khi nào dùng Flex thay vì Row hoặc Column](#khi-nào-dùng-flex-thay-vì-row-hoặc-column)
+  - [Cách Stack tính kích thước và các bẫy với Positioned](#cách-stack-tính-kích-thước-và-các-bẫy-với-positioned)
+- [Lỗi dễ gặp khi làm việc với constraints](#lỗi-dễ-gặp-khi-làm-việc-với-constraints)
+- [Tự kiểm bằng widget test](#tự-kiểm-bằng-widget-test)
+  - [Tạo project tạm và thêm file test](#tạo-project-tạm-và-thêm-file-test)
+  - [Chạy flutter test để quan sát lỗi thật và xác nhận bản sửa](#chạy-flutter-test-để-quan-sát-lỗi-thật-và-xác-nhận-bản-sửa)
+  - [Checklist tự kiểm trước khi chuyển bài](#checklist-tự-kiểm-trước-khi-chuyển-bài)
+- [Tài liệu tham khảo và bài tiếp theo](#tài-liệu-tham-khảo-và-bài-tiếp-theo)
+
+## Quy tắc bố cục của Flutter
+
+Toàn bộ cơ chế bố cục hộp (box layout) trong Flutter xoay quanh đúng một câu trong [tài liệu Understanding constraints](https://docs.flutter.dev/ui/layout/constraints):
+
+> **Constraints go down. Sizes go up. Parent sets position.**
+>
+> *(Ràng buộc đi xuống. Kích thước đi lên. Cha đặt vị trí.)*
+
+Nói cụ thể theo từng bước:
+
+1. **Constraints đi xuống:** Widget cha truyền xuống con một đối tượng [`BoxConstraints`](https://api.flutter.dev/flutter/rendering/BoxConstraints-class.html) gồm 4 giá trị: `minWidth`, `maxWidth`, `minHeight`, `maxHeight`. Con **bắt buộc** phải chọn kích thước nằm trong khoảng đó, không thể tự ý đòi to hơn `max` hay nhỏ hơn `min`.
+2. **Sizes đi lên:** Sau khi hỏi xong các con của chính mình (nếu có), widget con tính ra một `Size(width, height)` hợp lệ rồi báo ngược lên cha.
+3. **Cha đặt vị trí:** Con không biết mình nằm ở tọa độ nào trên màn hình. Chính widget cha quyết định đặt con ở góc trên trái, ở giữa hay cách lề bao nhiêu (`offset`).
+
+Nhờ giao thức một lượt duy nhất này (single-pass layout), Flutter tính được bố cục cho cả cây widget rất nhanh. Đổi lại, bạn không thể hỏi "con cao bao nhiêu?" trước khi đưa cho con một bộ ràng buộc rõ ràng.
+
+### Ba dạng BoxConstraints cần phân biệt
+
+Khi xem log hoặc Flutter Inspector, bạn sẽ gặp ba trạng thái của `BoxConstraints`. Nhận diện đúng chúng là nửa chặng đường để gỡ mọi lỗi layout.
+
+| Dạng constraints | Điều kiện | Ví dụ hiển thị trong log | Ý nghĩa với widget con |
+| --- | --- | --- | --- |
+| **Tight** (chặt) | `minWidth == maxWidth` và/hoặc `minHeight == maxHeight` | `BoxConstraints(w=320.0, h=56.0)` | Con không còn quyền chọn ở trục bị ép chặt, buộc phải đúng kích thước đó. |
+| **Loose** (lỏng) | `minWidth == 0.0` và `maxWidth` hữu hạn (tương tự cho height) | `BoxConstraints(0.0<=w<=320.0, 0.0<=h<=200.0)` | Con tự chọn bất kỳ kích thước nào từ `0` đến trần `max`. |
+| **Unbounded** (vô hạn) | `maxWidth == double.infinity` hoặc `maxHeight == double.infinity` | `BoxConstraints(0.0<=w<=800.0, 0.0<=h<=Infinity)` | Trục tương ứng không có trần trên. Các widget muốn "chiếm hết phần còn lại" sẽ lỗi ở đây. |
+
+### Vì sao đặt width và height vẫn bị bỏ qua
+
+Một tình huống rất hay làm người mới bối rối: bạn viết `Container(width: 100, height: 100)` nhưng khi chạy lại thấy hình vuông bị kéo dãn ra `320×200`. Lý do nằm thẳng ở quy tắc đầu tiên: widget cha đã gửi xuống **tight constraints** `w=320.0, h=200.0`, nên mọi số `100` ở con đều bị ghi đè.
+
+```dart
+// Container bị ép thành 320x200 vì SizedBox truyền tight constraints.
+Center(
+  child: SizedBox(
+    width: 320,
+    height: 200,
+    child: Container(
+      width: 100,
+      height: 100,
+      color: Colors.red,
+    ),
+  ),
+)
+```
+
+Muốn `Container` được tự quyết định kích thước `100×100`, bạn cần một widget trung gian chuyển ràng buộc từ tight sang loose — ví dụ `Center` hoặc `Align`:
+
+```dart
+// Center nhận tight 320x200 từ SizedBox, nhưng truyền loose (0<=w<=320, 0<=h<=200) xuống Container.
+Center(
+  child: SizedBox(
+    width: 320,
+    height: 200,
+    child: Center(
+      child: Container(
+        width: 100,
+        height: 100,
+        color: Colors.red,
+      ),
+    ),
+  ),
+)
+```
+
+Ở đoạn sau, `Center` nhận chặt `320×200`, nói với `Container` rằng "bạn được chọn bất kỳ kích thước nào từ `0` đến `320×200`", nhận lại `Size(100, 100)` từ `Container`, rồi tự đặt `Container` vào chính giữa khung `320×200`.
+
+### Một lượt constraint pass diễn ra như thế nào
+
+Để thấy rõ sự khác biệt giữa một `Row` bị tràn lề và một `Row` được giới hạn đúng, bạn hãy chọn hai kịch bản trong sơ đồ dưới đây. Mỗi mũi tên biểu diễn một bước truyền ràng buộc xuống hoặc trả kích thước lên trong cùng một lượt layout (đây là sơ đồ trình chiếu logic, không phải thời gian đo thực tế).
+
+```d2 mode=flow layout=dagre interval=1500 title="Constraint pass trong Row: tràn lề so với bọc Expanded"
+# @flow
+# scenarios:
+#   - id: overflow
+#     label: Thiếu giới hạn (overflow)
+#     steps:
+#       - edge: "(parent -> row)[0]"
+#         description: SizedBox truyền ràng buộc chặt w=320, h=56 xuống Row.
+#       - edge: "(row -> plain)[0]"
+#         description: Với con không có flex, Row truyền chiều rộng vô hạn (0<=w<=∞) theo trục ngang.
+#       - edge: "(plain -> row)[0]"
+#         description: Text dài không thấy biên ngang nên trả kích thước lớn hơn 320 px, gây lỗi RenderFlex overflow.
+#   - id: bounded
+#     label: Bọc Expanded (vừa khung)
+#     steps:
+#       - edge: "(parent -> row)[0]"
+#         description: SizedBox truyền ràng buộc chặt w=320, h=56 xuống Row.
+#       - edge: "(row -> expanded)[0]"
+#         description: Sau khi trừ các con cố định, Row truyền phần dư chặt w=220 qua Expanded.
+#       - edge: "(expanded -> row)[0]"
+#         description: Text nhận biên ngang hữu hạn nên xuống dòng hoặc cắt ellipsis trong 220 px và trả kích thước hợp lệ.
+#       - edge: "(row -> parent)[0]"
+#         description: Row chốt kích thước 320×56, đặt vị trí cho từng con và báo ngược lên cha.
+# @endflow
+direction: right
+parent: "SizedBox (320×56)"
+row: "Row (RenderFlex)"
+plain: "Text trần (non-flex)"
+expanded: "Expanded -> Text"
+
+parent -> row: "w=320, h=56"
+row -> plain: "0<=w<=∞"
+plain -> row: "w > 320 -> Overflow"
+row -> expanded: "w=220 (tight)"
+expanded -> row: "Size(220, h)"
+row -> parent: "Size(320, 56)"
+```
+
+Điểm mấu chốt cần nhớ từ sơ đồ này là: **`Row` không hề tự cắt bớt chiều rộng của con non-flex**. Nó đưa chiều rộng vô hạn cho con tự đo, rồi mới cộng tổng kích thước các con lại và phát hiện tổng lớn hơn `320 px`.
+
+## Tái hiện lỗi overflow với Row và chữ dài
+
+Giả sử bạn dựng một dòng tóm tắt trạng thái đơn hàng nằm trong thẻ rộng `320 px`, gồm icon giao hàng bên trái, dòng mô tả dài ở giữa và nhãn `"Đang giao"` bên phải:
+
+```dart
+const SizedBox(
+  width: 320,
+  child: Row(
+    children: [
+      Icon(Icons.local_shipping_outlined),
+      SizedBox(width: 8),
+      Text(
+        'Đơn hàng #DH-2026-0491 đã bàn giao cho đơn vị vận chuyển tại kho miền Nam',
+      ),
+      SizedBox(width: 8),
+      Text('Đang giao'),
+    ],
+  ),
+)
+```
+
+Khi chạy đoạn widget này trong chế độ debug (hoặc qua `flutter test`), Flutter lập tức báo lỗi tràn lề ngang:
+
+```text
+A RenderFlex overflowed by 889 pixels on the right.
+```
+
+*(Con số `889 pixels` là kết quả thực tế khi chạy `flutter test` trên Flutter 3.50.1 dùng font mặc định của môi trường test là Ahem. Trên thiết bị thật hoặc giả lập dùng Roboto/SF Pro, số pixel tràn sẽ khác tùy font chữ và độ rộng màn hình, nhưng nguyên nhân hoàn toàn giống nhau.)*
+
+### Tại sao chữ trong Row không tự xuống dòng
+
+Nhiều người nghĩ `Text` sẽ tự xuống dòng khi chạm mép `320 px` của `SizedBox`. Thực tế thì không, vì `Text` không nhận ràng buộc trực tiếp từ `SizedBox` — nó nhận ràng buộc từ `Row`.
+
+Trong lượt layout của `RenderFlex` (lớp render đứng sau `Row` và `Column`), bước đầu tiên luôn là đo các con **không bọc `Flexible`/`Expanded`**. Để biết mỗi con tự nhiên cần bao nhiêu chỗ, `Row` truyền xuống chúng chiều rộng `0.0 <= w <= Infinity`. Thấy `maxWidth` là vô hạn, `Text` trải toàn bộ câu trên một dòng duy nhất. Sau khi cộng thêm chiều rộng của `Icon`, khoảng đệm và chữ `"Đang giao"`, tổng bề rộng vượt xa `320 px`, và `Row` vẽ dải cảnh báo vàng đen ở mép phải.
+
+### Sửa lỗi bằng Expanded và cắt chữ đúng cách
+
+Vì `SizedBox(width: 320)` đã cấp cho `Row` một chiều rộng hữu hạn, bạn có thể bọc `Text` dài trong [`Expanded`](https://api.flutter.dev/flutter/widgets/Expanded-class.html) để `Row` tính phần bề rộng còn lại trước rồi ép `Text` nằm gọn trong phần đó. Nếu muốn giữ dòng tóm tắt gọn trên một hàng, bạn thêm `maxLines: 1` và `overflow: TextOverflow.ellipsis`; còn nếu muốn chữ tự xuống nhiều dòng, chỉ cần bọc `Expanded` và bỏ hai tham số cắt chữ.
+
+```code-diff
+title: Giới hạn chiều rộng Text dài trong Row có bề rộng hữu hạn
+language: dart
+view: split
+before:
+  label: Gây RenderFlex overflow
+  code: |-
+    const SizedBox(
+      width: 320,
+      child: Row(
+        children: [
+          Icon(Icons.local_shipping_outlined),
+          SizedBox(width: 8),
+          Text(
+            'Đơn hàng #DH-2026-0491 đã bàn giao cho đơn vị vận chuyển tại kho miền Nam',
+          ),
+          SizedBox(width: 8),
+          Text('Đang giao'),
+        ],
+      ),
+    )
+after:
+  label: Bọc Expanded để cấp biên ngang hữu hạn
+  code: |-
+    const SizedBox(
+      width: 320,
+      child: Row(
+        children: [
+          Icon(Icons.local_shipping_outlined),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Đơn hàng #DH-2026-0491 đã bàn giao cho đơn vị vận chuyển tại kho miền Nam',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          SizedBox(width: 8),
+          Text('Đang giao'),
+        ],
+      ),
+    )
+```
+
+Lưu ý điều kiện để cách sửa này hợp lệ: **trục ngang của `Row` phải đang bị ràng buộc hữu hạn** (`320 px` ở đây). Nếu `Row` này lại nằm trong một `SingleChildScrollView(scrollDirection: Axis.horizontal)`, bọc `Expanded` sẽ gây lỗi ngay lập tức — mình sẽ tái hiện bẫy đó ở phần sau.
+
+## Xem constraint pass và phân biệt Expanded với Flexible
+
+Đừng đoán xem widget nhận được ràng buộc gì. Mỗi khi bố cục chạy lệch kỳ vọng, cách nhanh nhất là chèn [`LayoutBuilder`](https://api.flutter.dev/flutter/widgets/LayoutBuilder-class.html) tại đúng điểm nghi ngờ và in `constraints` ra console (hoặc kiểm tra bằng Flutter DevTools Layout Explorer).
+
+### Đo trực tiếp constraints bên trong Row
+
+Đoạn mã dưới đây đặt bốn `LayoutBuilder` trong cùng một `Row` nằm gọn trong khung `320×56`: một cái ngay trước `Row`, một cái ở con thường, một cái trong `Expanded`, và một cái trong [`Flexible`](https://api.flutter.dev/flutter/widgets/Flexible-class.html). Các comment ghi lại đúng giá trị `BoxConstraints` thu được khi chạy widget test trên Flutter 3.50.1.
+
+```code-walkthrough
+title: Quan sát BoxConstraints tại từng vị trí trong Row rộng 320 px
+language: dart
+snapshots:
+  - id: row-pass
+    title: row_constraints_probe.dart
+    code: |-
+      SizedBox(
+        width: 320,
+        height: 56,
+        child: LayoutBuilder(
+          builder: (context, rowIncoming) {
+            // BoxConstraints(w=320.0, h=56.0)
+            return Row(
+              children: [
+                const SizedBox(width: 40, height: 24),
+                LayoutBuilder(
+                  builder: (context, plainChild) {
+                    // BoxConstraints(0.0<=w<=Infinity, 0.0<=h<=56.0)
+                    return const SizedBox(width: 60, height: 24);
+                  },
+                ),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, expandedChild) {
+                      // BoxConstraints(w=110.0, 0.0<=h<=56.0)
+                      return const SizedBox(height: 24);
+                    },
+                  ),
+                ),
+                Flexible(
+                  child: LayoutBuilder(
+                    builder: (context, flexibleChild) {
+                      // BoxConstraints(0.0<=w<=110.0, 0.0<=h<=56.0)
+                      return const SizedBox(width: 50, height: 24);
+                    },
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      )
+steps:
+  - id: incoming
+    snapshot: row-pass
+    title: 1. Ràng buộc đi vào Row
+    description: SizedBox ép chặt cả hai chiều nên Row nhận BoxConstraints(w=320.0, h=56.0).
+    ranges: [[1, 6]]
+  - id: non-flex
+    snapshot: row-pass
+    title: 2. Đo các con không có flex trước
+    description: Row cấp chiều rộng vô hạn (0.0<=w<=Infinity) cho con thường và giữ trần chiều cao 56.0. Hai con đầu chiếm tổng 40 + 60 = 100 px.
+    ranges: [[9, 15]]
+  - id: expanded
+    snapshot: row-pass
+    title: 3. Expanded nhận ràng buộc tight
+    description: Còn lại 320 - 100 = 220 px chia đều cho 2 con có flex mặc định bằng 1 (mỗi phần 110 px). Expanded dùng FlexFit.tight nên ép chặt w=110.0.
+    ranges: [[16, 23]]
+  - id: flexible
+    snapshot: row-pass
+    title: 4. Flexible nhận ràng buộc loose
+    description: Flexible cũng có trần 110 px nhưng dùng FlexFit.loose (0.0<=w<=110.0), nên con bên trong giữ được width=50 thay vì bị kéo giãn lên 110.
+    ranges: [[24, 31]]
+```
+
+Bản chất của `Expanded` thực ra chỉ là `Flexible(fit: FlexFit.tight)`. Còn `Flexible` khi không truyền `fit` có mặc định là `FlexFit.loose`. Cả hai đều cùng tham gia chia phần không gian dư theo tỷ lệ `flex` (mặc định `1`), chỉ khác nhau đúng một điểm: **`Expanded` ép con lấy hết phần được chia, còn `Flexible` cho phép con nhỏ hơn phần được chia.**
+
+### Chọn Expanded hay Flexible khi nội dung ngắn
+
+Khi chuỗi chữ dài vượt quá phần chia, `Expanded` và `Flexible` trông giống hệt nhau vì cả hai đều bị chặn ở cùng `maxWidth`. Khác biệt lộ ra ngay khi chuỗi chữ **ngắn**.
+
+Hãy hình dung dòng tên sản phẩm `"Áo khoác gió"` đứng trước một thẻ `Chip(label: Text('Mới'))` trong `Row` rộng `320 px`:
+
+```dart
+// 1. Dùng Expanded: hộp chứa chữ bị ép chiếm toàn bộ phần dư, đẩy Chip ra sát mép phải.
+Row(
+  children: [
+    const Icon(Icons.local_shipping_outlined, size: 24),
+    const SizedBox(width: 8),
+    Expanded(
+      child: Container(
+        color: Colors.blue.shade50,
+        child: const Text(
+          'Áo khoác gió',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+    ),
+    const SizedBox(width: 8),
+    const Chip(label: Text('Mới')),
+  ],
+)
+
+// 2. Dùng Flexible: hộp chứa chữ chỉ rộng đúng nội dung khi ngắn, Chip bám sát ngay sau chữ.
+Row(
+  children: [
+    const Icon(Icons.local_shipping_outlined, size: 24),
+    const SizedBox(width: 8),
+    Flexible(
+      child: Container(
+        color: Colors.green.shade50,
+        child: const Text(
+          'Áo khoác gió',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+    ),
+    const SizedBox(width: 8),
+    const Chip(label: Text('Mới')),
+  ],
+)
+```
+
+Khi chạy test đo `tester.getSize` trên hai hộp màu này (trong khung `320 px`), hộp bọc `Expanded` chiếm trọn phần còn lại (`~203.7 px` trong môi trường test Ahem) đẩy `Chip` ra tận mép phải, còn hộp bọc `Flexible` co vừa đúng độ rộng chuỗi chữ (`171.0 px`) nên `Chip` nằm sát chữ. Khi tên sản phẩm dài hơn `203.7 px`, cả hai đều cắt gọn bằng dấu `...` mà không overflow.
+
+**Quy tắc chọn nhanh:**
+
+- Mặc định chọn **`Expanded`** khi bạn muốn các cột chia đúng tỷ lệ cố định (`flex: 2` vs `flex: 1`) hoặc muốn cột chữ đẩy nút/nhãn bên phải ra sát lề.
+- Chọn **`Flexible`** khi bạn muốn nhãn phụ (`Chip`, `Icon` xác thực) đứng sát ngay sau chữ lúc chữ ngắn, nhưng vẫn chống overflow bằng cách chặn trần khi chữ dài.
+
+## Tái hiện lỗi constraints vô hạn và cái bẫy Expanded
+
+Nếu `RenderFlex overflow` xảy ra khi tổng con lớn hơn khung hữu hạn, thì lỗi **unbounded constraints** xảy ra theo chiều ngược lại: một widget cần biết "khung cha lớn tới đâu để lấp đầy", nhưng cha lại đưa xuống `Infinity`. Đây là nhóm lỗi được liệt kê đầu bảng trong [Common Flutter errors](https://docs.flutter.dev/testing/common-errors).
+
+### Lỗi 1: đặt ListView trực tiếp trong Column
+
+Bạn muốn một tiêu đề cố định ở trên và danh sách đơn hàng cuộn được ở dưới, nên viết thẳng `ListView` vào `Column`:
+
+```dart
+Column(
+  children: [
+    const Text('Đơn hàng gần đây'),
+    ListView(
+      children: const [
+        ListTile(title: Text('Đơn #101')),
+        ListTile(title: Text('Đơn #102')),
+      ],
+    ),
+  ],
+)
+```
+
+Chạy lên sẽ nhận ngay ngoại lệ:
+
+```text
+Vertical viewport was given unbounded height.
+```
+
+Nguyên nhân y hệt câu chuyện của `Row`: `Column` đo con không có flex bằng cách truyền xuống `0.0 <= h <= Infinity`. Trong khi đó, `ListView` là một **viewport** (khung nhìn có thể cuộn) luôn cố phình đầy chiều cao cha cấp cho nó. Phình đầy vào `Infinity` là bất khả thi, nên Flutter dừng layout và ném lỗi.
+
+Nếu `Column` này đứng trực tiếp trong `Scaffold.body` (tức bản thân `Column` đang nhận **chiều cao hữu hạn** của màn hình), giải pháp gọn nhất là bọc `ListView` bằng `Expanded`:
+
+```dart
+Column(
+  crossAxisAlignment: CrossAxisAlignment.start,
+  children: [
+    const Padding(
+      padding: EdgeInsets.all(16),
+      child: Text('Đơn hàng gần đây'),
+    ),
+    Expanded(
+      child: ListView(
+        children: const [
+          ListTile(title: Text('Đơn #101')),
+          ListTile(title: Text('Đơn #102')),
+        ],
+      ),
+    ),
+  ],
+)
+```
+
+Lúc này `Column` đo xong tiêu đề trước, trừ đi chiều cao tiêu đề từ chiều cao màn hình, rồi truyền phần chiều cao hữu hạn còn lại xuống `ListView`.
+
+### Lỗi 2: bọc Expanded bên trong trục unbounded
+
+Từ cách sửa ở trên, một hiểu nhầm rất phổ biến nảy sinh: hễ thấy lỗi trong `Column` là lập tức bọc `Expanded`. Nhưng điều gì xảy ra nếu `Column` đó nằm bên trong `SingleChildScrollView` (ví dụ màn hình form dài cần cuộn cả trang)?
+
+```dart
+SingleChildScrollView(
+  child: Column(
+    children: [
+      const Text('Thông tin giao hàng'),
+      Expanded(
+        child: Container(color: Colors.amber),
+      ),
+    ],
+  ),
+)
+```
+
+Flutter báo lỗi ngay ở lần layout đầu tiên:
+
+```text
+RenderFlex children have non-zero flex but incoming height constraints are unbounded.
+```
+
+Đặt `LayoutBuilder` ngay bên trong `SingleChildScrollView` sẽ lộ rõ thủ phạm: `Column` nhận được `BoxConstraints(0.0<=w<=800.0, 0.0<=h<=Infinity)`. Vì trục dọc của `SingleChildScrollView` là **unbounded** (để nội dung dài bao nhiêu cũng cuộn được), `Column` buộc phải tự co theo tổng chiều cao các con. Thế nhưng `Expanded` lại yêu cầu `Column` chia phần dư của chiều cao vô hạn — hai mệnh lệnh mâu thuẫn nhau hoàn toàn.
+
+<Callout type="error" title="Không bọc Expanded bên trong trục unbounded">
+  Đừng bao giờ đặt `Expanded` (hoặc `Spacer`, vì bên trong `Spacer` dùng `Expanded`) làm con của `Column` nằm trong `SingleChildScrollView` / `ListView` dọc, hoặc làm con của `Row` nằm trong vùng cuộn ngang. Trục chính đã là vô hạn thì không có khái niệm "phần không gian còn lại" để chia.
 </Callout>
+
+### Bảng chọn giải pháp theo trục bounded và unbounded
+
+Trước khi chọn widget bọc ngoài, hãy tự hỏi đúng một câu: **trục chính của `Row`/`Column` hiện tại đang bounded (hữu hạn) hay unbounded (vô hạn)?**
+
+| Ngữ cảnh thực tế | Trục chính của cha | Nên chọn gì? | Tránh làm gì? |
+| --- | --- | --- | --- |
+| `Text` dài hoặc `ListView` trong `Row`/`Column` có khung hữu hạn (như `Scaffold.body`, `SizedBox`) | **Bounded** | Bọc `Expanded` (ép lấp đầy phần dư) hoặc `Flexible` (chỉ chặn trần `max`) | Bỏ trần non-flex để `Text` overflow hoặc `ListView` nhận `Infinity` |
+| Tiêu đề + danh sách dài cần **cùng cuộn trên một màn hình** | **Unbounded** (cuộn chung) | Dùng `CustomScrollView` với `SliverToBoxAdapter` + `SliverList.builder` | Bọc `SingleChildScrollView` → `Column` → `Expanded` → `ListView`, hoặc lạm dụng `shrinkWrap: true` cho danh sách lớn |
+| Khối nội dung con nằm trong `SingleChildScrollView` → `Column` | **Unbounded** | Bỏ `Expanded`, để widget tự co theo nội dung hoặc cấp giới hạn rõ bằng `SizedBox(height: ...)` / `ConstrainedBox` | Bọc `Expanded` hoặc `Spacer()` trong `Column` cuộn |
+| Dải thẻ/nút ngang đặt trong màn hình hẹp và cần tự xuống dòng | **Bounded** theo chiều ngang | Dùng `Wrap` thay cho `Row`, hoặc cho cuộn ngang bằng `SingleChildScrollView(scrollDirection: Axis.horizontal)` nhưng **không** dùng `Expanded` bên trong | Nhồi nhiều nút cố định vào `Row` rồi để tràn lề trên máy nhỏ |
+
+Ví dụ, thay vì cố nhét `ListView` vào trong `SingleChildScrollView` → `Column`, bạn ghép tiêu đề và danh sách thành một khung cuộn duy nhất bằng `CustomScrollView` (bài [Danh sách cuộn và slivers](/docs/giao-dien/scrolling-va-slivers/) sẽ đi sâu hơn vào cơ chế lazy rendering của slivers):
+
+```dart
+CustomScrollView(
+  slivers: [
+    const SliverToBoxAdapter(
+      child: Padding(
+        padding: EdgeInsets.all(16),
+        child: Text('Đơn hàng gần đây'),
+      ),
+    ),
+    SliverList.builder(
+      itemCount: 3,
+      itemBuilder: (context, index) => ListTile(
+        title: Text('Đơn #10${index + 1}'),
+      ),
+    ),
+  ],
+)
+```
+
+Còn nếu bạn thật sự muốn một hộp chiều cao cố định (ví dụ khu vực xem trước cao `200 px`) nằm bên trong trang cuộn `SingleChildScrollView`, hãy cấp chiều cao hữu hạn tường minh thay cho `Expanded`:
+
+```dart
+SingleChildScrollView(
+  child: Column(
+    children: [
+      const Text('Thông tin giao hàng'),
+      SizedBox(
+        height: 200,
+        child: Container(color: Colors.amber),
+      ),
+    ],
+  ),
+)
+```
+
+## Chọn giữa Row, Column, Flex và Stack
+
+Khi đã hiểu ràng buộc đi xuống theo hai trục ngang – dọc, việc chọn giữa bốn widget bố cục cốt lõi trở nên rất rõ ràng: `Row`, `Column`, `Flex` xếp con theo một trục nối tiếp, còn `Stack` xếp con chồng lên nhau theo lớp.
+
+### Khi nào dùng Flex thay vì Row hoặc Column
+
+Trên thực tế, `Row` và `Column` đều kế thừa trực tiếp từ [`Flex`](https://api.flutter.dev/flutter/widgets/Flex-class.html) — `Row` đơn giản là `Flex(direction: Axis.horizontal)` và `Column` là `Flex(direction: Axis.vertical)`. Vì vậy, nếu hướng bố cục cố định, cứ viết `Row` hoặc `Column` cho dễ đọc.
+
+Bạn chỉ nên dùng trực tiếp `Flex` khi hướng ngang/dọc cần đổi động theo không gian thực tế từ `LayoutBuilder` (nhờ vậy bạn không phải lặp lại toàn bộ mảng `children` cho hai nhánh `if/else`):
+
+```dart
+LayoutBuilder(
+  builder: (context, constraints) {
+    final isWide = constraints.maxWidth >= 420;
+    return Flex(
+      direction: isWide ? Axis.horizontal : Axis.vertical,
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 12,
+      children: const [
+        SizedBox(
+          width: 120,
+          height: 80,
+          child: ColoredBox(color: Colors.blue),
+        ),
+        Text('Áo khoác chống nước'),
+      ],
+    );
+  },
+)
+```
+
+*(Tham số `spacing` trên `Flex`/`Row`/`Column` được hỗ trợ từ Flutter 3.27 trở đi, đã kiểm chứng chạy tốt trên Flutter 3.50.1; nếu dự án dùng SDK cũ hơn, bạn chèn `SizedBox` giữa các con.)*
+
+Cần để ý một điểm khi đổi `Flex` từ ngang sang dọc: nếu bên trong có con bọc `Expanded`, bạn chỉ được phép đổi sang `Axis.vertical` khi **trục dọc cũng đang hữu hạn**. Nếu khối `Flex` nằm trong `SingleChildScrollView` dọc, lúc chuyển sang `Axis.vertical` con `Expanded` đó sẽ lập tức đụng lỗi unbounded height. Trong trường hợp đó, đừng đặt `Expanded` vào các con dùng chung giữa hai hướng.
+
+### Cách Stack tính kích thước và các bẫy với Positioned
+
+Khác với `Flex`, [`Stack`](https://api.flutter.dev/flutter/widgets/Stack-class.html) phân con thành hai nhóm:
+
+- **Non-positioned children:** các con bình thường (không bọc `Positioned`). Mặc định, `Stack` tự đo kích thước của chính nó sao cho vừa vặn ôm trọn nhóm con này.
+- **Positioned children:** các con bọc `Positioned` (định vị bằng `top`, `right`, `bottom`, `left`). Chúng được xếp tọa độ dựa trên khung kích thước mà `Stack` đã chốt, và **không** tham gia quyết định kích thước của `Stack`.
+
+Cách `Stack` truyền constraints xuống nhóm non-positioned phụ thuộc vào [`StackFit`](https://api.flutter.dev/flutter/rendering/StackFit.html):
+
+| Giá trị `fit` | Constraints truyền cho non-positioned child | Khi nào nên dùng |
+| --- | --- | --- |
+| `StackFit.loose` *(mặc định)* | Nới lỏng ràng buộc từ cha về `0.0 <= w <= maxW`, `0.0 <= h <= maxH` | Thẻ ảnh có badge nhỏ đè góc: muốn `Stack` ôm gọn đúng kích thước ảnh nền. |
+| `StackFit.expand` | Ép tight theo trần lớn nhất của cha (`w = maxW, h = maxH`) | Muốn ảnh nền hoặc lớp phủ mờ tràn kín toàn bộ hộp cha có kích thước hữu hạn. |
+| `StackFit.passthrough` | Giữ nguyên constraints của cha truyền thẳng xuống con | Khi `Stack` đóng vai trò lớp trung gian và bạn muốn giữ nguyên ràng buộc tight/loose từ cha. |
+
+Ví dụ chuẩn cho một thẻ sản phẩm có nhãn `"Mới"` ghim ở góc trên phải:
+
+```dart
+Stack(
+  clipBehavior: Clip.none,
+  children: [
+    Container(
+      width: 120,
+      height: 80,
+      color: Colors.blueGrey.shade100,
+    ),
+    Positioned(
+      top: 8,
+      right: 8,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        color: Colors.red,
+        child: const Text('Mới'),
+      ),
+    ),
+  ],
+)
+```
+
+Với `StackFit.loose` mặc định, `Stack` nhận được kích thước đúng `120×80` từ `Container` nền, rồi đặt nhãn `"Mới"` cách mép trên và phải `8 px`.
+
+Hai lỗi constraints cực hay gặp với `Stack` đều đến từ trục unbounded:
+
+1. **Đặt `Stack(fit: StackFit.expand)` vào trong `SingleChildScrollView`:** Vì `SingleChildScrollView` truyền `maxHeight = Infinity`, `StackFit.expand` biến nó thành tight `h = Infinity` và văng lỗi `BoxConstraints forces an infinite height.`
+2. **Đặt `Stack` chỉ toàn con `Positioned` vào trong trục unbounded:** Không có non-positioned child nào để dựa vào kích thước, nên `Stack` cố phình tới trần `max` của cha (lúc hữu hạn thì nó phình hết hộp cha, nhưng lúc gặp `Infinity` nó ném `A Stack requires bounded constraints from its parent... Failed assertion: 'size.isFinite'`).
+
+Nói ngắn gọn: hễ dùng `Stack` trong vùng cuộn, hãy luôn giữ ít nhất một non-positioned child có kích thước hữu hạn (hoặc bọc cả `Stack` trong `SizedBox`/`AspectRatio`), và chỉ bật `StackFit.expand` khi chắc chắn cả hai chiều của cha đều hữu hạn.
+
+## Lỗi dễ gặp khi làm việc với constraints
+
+Ngoài hai lỗi lớn ở trên, bốn nhầm lẫn dưới đây cũng hay xuất hiện khi ghép màn hình thực tế:
+
+- **Dùng `MediaQuery.sizeOf(context)` để chia cột bên trong component tái sử dụng.** `MediaQuery` trả kích thước toàn màn hình/cửa sổ, không phải kích thước ô cha đang cấp cho widget. Nếu widget sau này được đặt vào drawer, dialog hoặc nửa màn hình tablet, tính theo `MediaQuery` sẽ tràn lề. Hãy dùng `LayoutBuilder` để đọc `constraints.maxWidth` thực tế của vùng chứa.
+- **Bật `shrinkWrap: true` trên `ListView` dài để "chữa cháy" lỗi unbounded height trong `SingleChildScrollView`.** `shrinkWrap: true` buộc `ListView` phải đo kích thước tất cả item ngay lúc dựng để tự tính chiều cao, đánh mất lợi ích dựng lười (lazy build) của danh sách cuộn. Chỉ cân nhắc `shrinkWrap: true` cho danh sách rất ngắn và cố định vài mục; còn lại hãy dùng `CustomScrollView` + `SliverList`.
+- **Bật `crossAxisAlignment: CrossAxisAlignment.stretch` trong trục chéo unbounded.** `stretch` ép mọi con nhận tight constraints theo trục chéo. Nếu `Column` nằm trong vùng cuộn ngang (nơi `maxWidth = Infinity`), `CrossAxisAlignment.stretch` sẽ gây lỗi tương tự `StackFit.expand`.
+- **Quên rằng `Expanded` chỉ hợp lệ khi là con trực tiếp của `Row`, `Column` hoặc `Flex`.** Chèn nhầm một `Padding` hay `Container` vào giữa `Row` và `Expanded` sẽ gây `IncorrectUseOfParentDataWidget`. Đúng thứ tự luôn là `Row` → `Expanded` → `Padding` → nội dung.
+
+## Tự kiểm bằng widget test
+
+Thay vì chỉ nhìn giao diện trên một cỡ màn hình duy nhất, bạn nên tạo nhanh một project thử nghiệm tạm ngoài repo chính và viết widget test ở các bề rộng hẹp (ví dụ `320 px`) để ép lỗi lộ ra ngay lúc phát triển.
+
+<Steps>
+<Step>
+
+### Tạo project tạm và thêm file test
+
+Tạo một project Flutter độc lập trong thư mục tạm, sau đó tạo file `test/layout_constraints_test.dart` chứa các case: `Row` overflow, `Column` chứa `ListView`, `SingleChildScrollView` → `Column` → `Expanded`, cùng các phiên bản đã sửa.
+
+</Step>
+<Step>
+
+### Chạy flutter test để quan sát lỗi thật và xác nhận bản sửa
+
+Phiên lệnh dưới đây minh họa lệnh chạy và các dòng lỗi thực tế đã quan sát được khi chạy `flutter test` trên Flutter 3.50.1 / Dart 3.14.0 (những bài test tái hiện lỗi cố ý bắt `FlutterError.onError` để in thông báo lỗi, còn bài test bản sửa xác nhận `tester.takeException()` là `null`).
+
+```terminal-session
+title: Tái hiện lỗi layout và xác nhận bản sửa bằng flutter test
+description: Kết quả quan sát thực tế trên Flutter 3.50.1 / Dart 3.14.0 trong thư mục dự án tạm với font test mặc định Ahem.
+context:
+  kind: local
+  label: Flutter SDK 3.50.1
+  cwd: /tmp/layout_lab
+steps:
+  - id: run-tests
+    title: Chạy bộ widget test tái hiện lỗi và kiểm tra bản sửa
+    command: flutter test test/layout_constraints_test.dart
+    outputs:
+      - stream: stdout
+        text: |-
+          00:00 +0: loading /tmp/layout_lab/test/layout_constraints_test.dart
+          00:00 +0: 1. Row overflow voi chu dai
+          A RenderFlex overflowed by 889 pixels on the right.
+          00:00 +1: 2. Column chua truc tiep ListView bi unbounded height
+          Vertical viewport was given unbounded height.
+          00:00 +2: 3. Expanded trong SingleChildScrollView -> Column bi loi
+          RenderFlex children have non-zero flex but incoming height constraints are unbounded.
+          00:00 +3: 4. Cac ban sua (Expanded, CustomScrollView, SizedBox, Stack) khong loi
+          00:00 +4: All tests passed!
+    expected: Ba test tái hiện bắt đúng thông điệp lỗi; bài test thứ tư xác nhận các bản sửa (Row + Expanded, CustomScrollView, SingleChildScrollView + SizedBox, Stack) pass mà không phát sinh exception.
+    exitCode: 0
+```
+
+</Step>
+<Step>
+
+### Checklist tự kiểm trước khi chuyển bài
+
+Bạn đã làm chủ phần này nếu tự làm được bốn việc sau mà không cần đoán mò:
+
+- Đọc được một dòng `BoxConstraints(...)` bất kỳ và chỉ ra ngay trục nào đang tight, loose hay unbounded.
+- Giải thích được vì sao `Text` trong `Row` bị overflow dù `Row` nằm trong `SizedBox(width: 320)`, và sửa được bằng `Expanded` hoặc `Flexible` đúng ngữ cảnh chữ dài/ngắn.
+- Nhận ra ngay khi nào `Column` đang nhận chiều cao unbounded (ví dụ trong `SingleChildScrollView`) để **không** bọc `Expanded`, và biết thay bằng `CustomScrollView` hoặc `SizedBox`/`ConstrainedBox`.
+- Chọn đúng `StackFit.loose` so với `StackFit.expand`, tránh lỗi kích thước vô hạn khi đặt `Stack` trong vùng cuộn.
+
+</Step>
+</Steps>
+
+## Tài liệu tham khảo và bài tiếp theo
+
+- [Understanding constraints (Flutter Docs)](https://docs.flutter.dev/ui/layout/constraints) — hướng dẫn gốc về quy tắc constraints/sizes/position với nhiều ví dụ tương tác.
+- [Common Flutter errors (Flutter Docs)](https://docs.flutter.dev/testing/common-errors) — chẩn đoán `RenderFlex overflowed`, `Vertical viewport was given unbounded height` và lỗi `Expanded` trong trục unbounded.
+- Tài liệu API chính thức: [`BoxConstraints`](https://api.flutter.dev/flutter/rendering/BoxConstraints-class.html), [`Flex`](https://api.flutter.dev/flutter/widgets/Flex-class.html), [`Expanded`](https://api.flutter.dev/flutter/widgets/Expanded-class.html), [`Flexible`](https://api.flutter.dev/flutter/widgets/Flexible-class.html), [`LayoutBuilder`](https://api.flutter.dev/flutter/widgets/LayoutBuilder-class.html), [`Stack`](https://api.flutter.dev/flutter/widgets/Stack-class.html) và [`StackFit`](https://api.flutter.dev/flutter/rendering/StackFit.html).
+
+<Cards>
+  <Card
+    title="Widget, Element và BuildContext"
+    href="/docs/giao-dien/widget-tree/"
+    description="Ôn lại quan hệ giữa cây widget, element và render object nơi constraint pass thực sự chạy."
+  />
+  <Card
+    title="Danh sách cuộn và slivers"
+    href="/docs/giao-dien/scrolling-va-slivers/"
+    description="Dùng ListView và CustomScrollView đúng cách để tránh lỗi unbounded height và shrinkWrap."
+  />
+  <Card
+    title="Theme và giao diện thích ứng"
+    href="/docs/giao-dien/theming-va-responsive/"
+    description="Áp dụng LayoutBuilder và breakpoint theo không gian thực tế cho nhiều kích thước màn hình."
+  />
+  <Card
+    title="Lỗi layout và state thường gặp"
+    href="/docs/xu-ly-su-co/loi-layout-va-state/"
+    description="Quy trình khoanh vùng nhanh khi gặp overflow, unbounded constraints và lỗi vòng đời state."
+  />
+</Cards>

@@ -1,6 +1,6 @@
 # Học Flutter SDK và Dart
 
-Tài liệu tiếng Việt, không phải tài liệu chính thức. Nội dung chuẩn nằm trong `content/docs/`: một trang lộ trình, 8 nhóm và 38 bài khung. Mỗi `meta.json` đặt thứ tự các mục trong sidebar. Bắt đầu ở [Flutter SDK và Dart là gì?](content/docs/nen-tang/flutter-va-dart.mdx).
+Tài liệu tiếng Việt, không phải tài liệu chính thức. Nội dung chuẩn nằm trong `content/docs/`: một trang lộ trình, 8 trang dẫn nhập và 38 bài học. Mỗi `meta.json` đặt thứ tự các mục trong sidebar. Bắt đầu ở [Flutter SDK và Dart là gì?](content/docs/nen-tang/flutter-va-dart.mdx).
 
 ## Chạy tại máy
 
@@ -26,6 +26,6 @@ Cloudflare Pages: chạy `npm run build`, output `dist/`. Search được xuất
 
 ## Biên soạn
 
-Giữ URL và `meta.json` đồng bộ khi thêm hoặc đổi bài. Trong checkout bộ sưu tập, dùng skill chung `fumadocs-technical-writer` để viết chi tiết từ các trang khung. Site hỗ trợ D2 và các thành phần giảng giải từ docs-kit; Mermaid chỉ dành cho nội dung tương thích.
+Giữ URL và `meta.json` đồng bộ khi thêm hoặc đổi bài. Trong checkout bộ sưu tập, dùng skill chung `fumadocs-technical-writer` khi viết hoặc cập nhật bài học. Site hỗ trợ D2 và các thành phần giảng giải từ docs-kit; Mermaid chỉ dành cho nội dung tương thích.
 
 Nguồn favicon: [Flutter Brand — Logomark](https://flutter.dev/brand). Flutter and the related logo are trademarks of Google LLC. We are not endorsed by or affiliated with Google LLC.

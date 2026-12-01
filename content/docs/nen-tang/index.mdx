@@ -3,21 +3,128 @@ title: "Nền tảng"
 description: "Hiểu Flutter SDK và Dart, chọn nền tảng đích, cài đặt và chạy ứng dụng đầu tiên."
 ---
 
-Đây là trang khung của nhóm **Nền tảng**.
+Mở tài liệu Flutter lần đầu, bạn rất dễ bị choáng bởi quá nhiều thứ cùng lúc: ngôn ngữ Dart, Flutter SDK (bộ công cụ phát triển phần mềm), engine vẽ đồ họa, Android Studio, Xcode rồi hàng trăm tệp sinh ra trong thư mục dự án. Nếu lao vào cài hết mọi công cụ trước khi hiểu bức tranh chung, bạn thường mất cả buổi xử lý lỗi giả lập mà vẫn chưa viết được dòng code nào.
+
+Nhóm bài **Nền tảng** giúp bạn đi qua đúng năm bước khởi đầu theo đường ngắn nhất: hiểu ranh giới giữa Dart và Flutter, chọn một nền tảng đích nhẹ nhất trên máy hiện có, chạy được ứng dụng đầu tiên, và mở dự án ra biết ngay cần sửa ở đâu. Sau chặng này, bạn có một môi trường chạy ổn định để tập trung hoàn toàn vào cú pháp Dart và giao diện.
+
+<Callout type="info" title="Mốc đầu ra của nhóm Nền tảng">
+  Mục tiêu của nhóm này không phải là thuộc lòng mọi cờ lệnh hay cài đủ mọi hệ điều hành ngay lập tức. Bạn hoàn thành nhóm **Nền tảng** khi **chạy được ứng dụng mẫu trên ít nhất một đích** và **sửa được giao diện, logic hoặc khai báo trong dự án mà không phải đoán mò vị trí tệp**. Các bước cài đặt chi tiết và hướng dẫn khai báo `pubspec.yaml` nằm trong từng bài bên dưới.
+</Callout>
 
 ## Mục lục
 
-- [Phạm vi dự kiến](#phạm-vi-dự-kiến)
-- [Các bài trong nhóm](#các-bài-trong-nhóm)
+- [Lộ trình năm bài trong nhóm](#lộ-trình-năm-bài-trong-nhóm)
+  - [Các bài trong nhóm](#các-bài-trong-nhóm)
+- [Nên bắt đầu từ bài nào theo nền tảng hiện có](#nên-bắt-đầu-từ-bài-nào-theo-nền-tảng-hiện-có)
+- [Khi app đã chạy thì sửa ở đâu](#khi-app-đã-chạy-thì-sửa-ở-đâu)
+- [Lỗi dễ gặp ở chặng Nền tảng](#lỗi-dễ-gặp-ở-chặng-nền-tảng)
+- [Mốc tự kiểm trước khi sang phần tiếp theo](#mốc-tự-kiểm-trước-khi-sang-phần-tiếp-theo)
+- [Bước tiếp theo](#bước-tiếp-theo)
 
-## Phạm vi dự kiến
+## Lộ trình năm bài trong nhóm
 
-Tìm hiểu vai trò của Dart và Flutter SDK trước khi chọn nền tảng đích. Sau đó, chuẩn bị môi trường, chạy ứng dụng đầu tiên trên thiết bị hoặc trình duyệt và làm quen với cấu trúc dự án.
+Năm bài trong nhóm được sắp thành ba chặng nối tiếp nhau: **hiểu bản đồ công cụ** (bài 1–2), **chọn đích và chạy được ứng dụng** (bài 3–4), rồi **làm chủ cấu trúc dự án để biết chỗ sửa** (bài 5). Sơ đồ dưới đây cho thấy mối nối giữa năm bài và điểm rẽ dành cho người đã cài sẵn SDK.
 
-## Các bài trong nhóm
+```d2 title="Lộ trình năm bài của nhóm Nền tảng"
+direction: down
 
-- [Flutter SDK và Dart là gì?](/docs/nen-tang/flutter-va-dart/) — Phân biệt ngôn ngữ Dart, Flutter SDK và các lớp của Flutter.
-- [Kiến trúc Flutter](/docs/nen-tang/kien-truc-flutter/) — Nhận diện framework, engine và lớp tích hợp hệ điều hành.
-- [Chọn nền tảng đích](/docs/nen-tang/nen-tang-dich/) — So sánh mobile, web và desktop để chọn nơi chạy ứng dụng đầu tiên.
-- [Cài Flutter SDK và chạy ứng dụng đầu tiên](/docs/nen-tang/cai-dat-va-chay-ung-dung/) — Cài SDK, kiểm tra môi trường bằng `flutter doctor`, rồi tạo và chạy ứng dụng.
-- [Cấu trúc dự án và pubspec.yaml](/docs/nen-tang/cau-truc-du-an/) — Tìm điểm vào chương trình, khai báo dependencies và tài nguyên ứng dụng.
+stage1: "Chặng 1: Nắm ranh giới công cụ và kiến trúc" {
+  b1: "1. Flutter SDK và Dart là gì?\nTách phần ngôn ngữ, framework và lệnh CLI"
+  b2: "2. Kiến trúc Flutter\nFramework, Engine, Embedder và ba cây dựng UI"
+  b1 -> b2
+}
+
+stage2: "Chặng 2: Chạy được ứng dụng đầu tiên" {
+  b3: "3. Chọn nền tảng đích\nChốt một đích nhẹ nhất cho máy hiện tại"
+  b4: "4. Cài Flutter SDK và chạy ứng dụng đầu tiên\nCài SDK, kiểm bằng flutter doctor và thử hot reload"
+  b3 -> b4
+}
+
+stage3: "Chặng 3: Biết sửa ở đâu trong dự án" {
+  b5: "5. Cấu trúc dự án và pubspec.yaml\nĐiểm vào lib/main.dart, gói thư viện và assets"
+}
+
+done: "Mốc đạt được\nChạy được app và biết chính xác vị trí cần sửa"
+
+stage1 -> stage2: "Đã rõ vai trò từng lớp"
+stage2 -> stage3: "Đã thấy app mẫu chạy lên"
+stage1 -> stage3: "Đã cài SDK & chạy được app" {
+  style.stroke-dash: 4
+}
+stage3 -> done: "Sẵn sàng sang Ngôn ngữ Dart"
+```
+
+Nếu bạn đã cài Flutter từ trước và mở được app mẫu, bạn không cần đọc lại hướng dẫn cài ở bài 4. Hãy đi thẳng từ bài 2 sang bài 5 để nắm cách khoanh vùng lỗi và quy tắc tổ chức tệp trong dự án.
+
+### Các bài trong nhóm
+
+1. [Flutter SDK và Dart là gì?](/docs/nen-tang/flutter-va-dart/) — Phân biệt ngôn ngữ Dart, Flutter SDK và các lớp của Flutter; biết khi nào dùng lệnh `dart` và khi nào cần lệnh `flutter`.
+2. [Kiến trúc Flutter](/docs/nen-tang/kien-truc-flutter/) — Nhận diện framework, engine và lớp tích hợp hệ điều hành (embedder — cầu nối giữa Flutter và từng hệ điều hành), cùng cách màn hình cập nhật sau một cú chạm.
+3. [Chọn nền tảng đích](/docs/nen-tang/nen-tang-dich/) — So sánh mobile, web và desktop để chọn nơi chạy ứng dụng đầu tiên phù hợp với phần cứng bạn đang có.
+4. [Cài Flutter SDK và chạy ứng dụng đầu tiên](/docs/nen-tang/cai-dat-va-chay-ung-dung/) — Cài SDK, kiểm tra môi trường bằng `flutter doctor`, tạo dự án mới, chạy ứng dụng và thử hot reload (nạp lại mã Dart vừa sửa mà vẫn giữ trạng thái hiện tại).
+5. [Cấu trúc dự án và pubspec.yaml](/docs/nen-tang/cau-truc-du-an/) — Tìm điểm vào chương trình, khai báo dependencies và tài nguyên ứng dụng (assets như ảnh, font, tệp JSON), đồng thời phân biệt tệp cần sửa với thư mục sinh tự động.
+
+## Nên bắt đầu từ bài nào theo nền tảng hiện có
+
+Không phải ai vào nhóm này cũng xuất phát từ con số 0. Mình khuyên chọn điểm vào theo đúng trạng thái máy và kinh nghiệm hiện tại để tránh đọc lặp những phần bạn đã thông:
+
+- **Mới hoàn toàn với Dart và Flutter:** Đọc tuần tự từ bài 1 đến bài 5. Đừng bỏ qua bài [Chọn nền tảng đích](/docs/nen-tang/nen-tang-dich/), vì chọn một đích nhẹ như Chrome hoặc desktop cùng hệ điều hành sẽ giúp bạn qua bài 4 rất nhanh thay vì kẹt ở bước dựng máy ảo di động.
+- **Đã cài Flutter SDK và từng chạy `flutter run`:** Bắt đầu từ [Kiến trúc Flutter](/docs/nen-tang/kien-truc-flutter/) để biết cách khoanh tầng khi gặp lỗi, rồi đọc [Cấu trúc dự án và pubspec.yaml](/docs/nen-tang/cau-truc-du-an/) trước khi sang [Ngôn ngữ Dart](/docs/dart/).
+- **Đã viết Dart từ trước (ví dụ từ backend hoặc CLI):** Đọc nhanh bài 1–2 để ghép Dart vào mô hình widget của Flutter, hoàn thành bài 4–5 cho phần môi trường và cấu trúc, sau đó bạn có thể đi thẳng sang [Widget và giao diện](/docs/giao-dien/).
+
+## Khi app đã chạy thì sửa ở đâu
+
+Giả sử bạn vừa tạo xong dự án mẫu bằng `flutter create` và thấy màn hình bộ đếm mặc định hiện lên. Từ khoảnh khắc đó, gần như mọi thay đổi đầu tiên bạn muốn thử đều rơi vào năm vùng cố định dưới đây:
+
+| Bạn muốn làm gì | Mở tệp hoặc thư mục nào | Việc cần làm tiếp để thấy kết quả |
+| --- | --- | --- |
+| Đổi dòng chữ, nút bấm hoặc công thức tính trong màn hình | `lib/main.dart` (và các tệp `.dart` khác trong `lib/`) | Lưu tệp rồi bấm `r` (hot reload) trong phiên `flutter run` đang chạy |
+| Thêm gói từ [pub.dev](https://pub.dev/) hoặc khai báo ảnh, font, tệp cấu hình | `pubspec.yaml` | Chạy `flutter pub get`, sau đó dừng và chạy lại `flutter run` |
+| Viết kiểm thử tự động cho logic hoặc widget mà không mở trình duyệt | `test/widget_test.dart` (hoặc tệp `*_test.dart` trong `test/`) | Chạy `flutter test` và `dart analyze` trên terminal |
+| Đổi tên app, biểu tượng hệ thống hoặc quyền truy cập riêng từng OS | `android/`, `ios/`, `web/`, `macos/`, `windows/`, `linux/` | Dừng phiên chạy cũ và build lại đích tương ứng |
+| Thấy tệp tự xuất hiện sau khi chạy nhưng phân vân có nên sửa không | `pubspec.lock`, `.dart_tool/`, `build/` | Không sửa tay; riêng `pubspec.lock` của ứng dụng cần giữ trong Git |
+
+Quy tắc gọn nhất để nhớ là **code hằng ngày nằm trong `lib/`, kiểm thử nằm trong `test/`, còn mọi thứ gắn với gói thư viện và tài nguyên đi qua `pubspec.yaml`**. Khi cần xem chi tiết cách thụt lề YAML, phân biệt `dependencies` với `dev_dependencies` hay quy tắc `.gitignore`, hãy mở bài [Cấu trúc dự án và pubspec.yaml](/docs/nen-tang/cau-truc-du-an/).
+
+Ngoài loạt bài này, hai nguồn tra cứu chính thức bạn sẽ dùng thường xuyên nhất về sau là [docs.flutter.dev](https://docs.flutter.dev/) cho phần framework, công cụ, cấu hình nền tảng và [dart.dev](https://dart.dev/overview) cho cú pháp, kiểu dữ liệu, thư viện chuẩn của Dart.
+
+## Lỗi dễ gặp ở chặng Nền tảng
+
+<Callout type="warn" title="Đừng cố cài hết mọi nền tảng trước khi chạy dòng code đầu tiên">
+  Rất nhiều người thấy `flutter doctor` báo thiếu Android Studio hoặc Xcode liền dừng lại tải thêm hàng chục gigabyte công cụ dù mới học ngày đầu. Thực tế bạn chỉ cần **một đích chạy được** (thường là Chrome hoặc cửa sổ desktop cùng hệ điều hành) để học trọn phần Dart và giao diện cơ bản; Android hay iOS hoàn toàn có thể bổ sung sau mà không phải viết lại code.
+</Callout>
+
+- **Cài thêm Dart SDK rời bên cạnh Flutter SDK:** Flutter SDK đã đóng gói sẵn bản Dart SDK tương thích bên trong. Cài thêm bản rời dễ làm lệnh `dart` và `flutter` trên hệ thống trỏ về hai phiên bản lệch nhau.
+- **Bấm hot reload (`r`) rồi chờ gói hoặc asset mới tự xuất hiện:** Hot reload chỉ nạp lại mã Dart thay đổi trong `lib/`. Khi vừa sửa `pubspec.yaml` để thêm thư viện, thêm ảnh hoặc đổi cấu hình trong thư mục nền tảng, hãy dừng phiên chạy cũ và chạy lại `flutter run`.
+- **Đọc nhảy thẳng vào widget nâng cao khi chưa tách được Dart với Flutter:** Khi gặp lỗi kiểu dữ liệu, `null` hay bất đồng bộ mà tưởng là lỗi giao diện, bạn sẽ tra sai hướng và sửa rất lâu. Nắm chắc ranh giới ở bài 1 và bài 2 giúp khoanh đúng chỗ ngay từ đầu.
+
+## Mốc tự kiểm trước khi sang phần tiếp theo
+
+Trước khi chuyển sang nhóm [Ngôn ngữ Dart](/docs/dart/), hãy tự rà bốn gạch đầu dòng sau trên chính dự án mẫu ở máy bạn. Nếu cả bốn đều làm được trơn tru trong vài phút, bạn đã qua trọn chặng Nền tảng:
+
+1. **Chạy được ứng dụng mẫu:** Bạn mở được app mặc định trên ít nhất một đích (Chrome, desktop, máy ảo hoặc điện thoại thật) và bấm nút thấy số đếm tăng bình thường.
+2. **Sửa thử và thấy màn hình đổi:** Bạn sửa một dòng chữ hiển thị trong `lib/main.dart`, lưu tệp, áp dụng thay đổi trong phiên `flutter run` và thấy dòng chữ mới xuất hiện đúng chỗ.
+3. **Chỉ đúng chỗ cần mở cho từng loại thay đổi:** Không cần tra lại, bạn phân biệt được khi nào mở `lib/`, `test/`, `pubspec.yaml` hay thư mục nền tảng (`android/`, `ios/`, `web/`...), và biết thư mục nào sinh tự động không nên sửa tay.
+4. **Chọn đúng lệnh và nguồn tra cứu:** Bạn giải thích được vì sao `dart analyze` chạy được trên dự án Flutter nhưng chạy giao diện hay widget test phải dùng `flutter run` và `flutter test`.
+
+## Bước tiếp theo
+
+Nếu bạn mới bắt đầu từ đầu, hãy vào bài đầu tiên để phân biệt rạch ròi Dart và Flutter. Nếu bạn đã đạt đủ bốn mốc tự kiểm ở trên, chuyển thẳng sang nhóm **Ngôn ngữ Dart** để viết logic và mô hình dữ liệu chắc tay trước khi dựng màn hình phức tạp.
+
+<Cards>
+  <Card
+    title="Flutter SDK và Dart là gì?"
+    href="/docs/nen-tang/flutter-va-dart/"
+    description="Bắt đầu bài đầu tiên trong nhóm: tách rạch ròi ngôn ngữ Dart, Flutter SDK và công cụ dòng lệnh."
+  />
+  <Card
+    title="Cài Flutter SDK và chạy ứng dụng đầu tiên"
+    href="/docs/nen-tang/cai-dat-va-chay-ung-dung/"
+    description="Đi thẳng tới hướng dẫn cài đặt, đọc kết quả flutter doctor và chạy ứng dụng đầu tiên."
+  />
+  <Card
+    title="Ngôn ngữ Dart"
+    href="/docs/dart/"
+    description="Bước sang nhóm tiếp theo sau khi đã chạy được app và nắm rõ cấu trúc dự án."
+  />
+</Cards>

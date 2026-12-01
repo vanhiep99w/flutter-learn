@@ -3,22 +3,142 @@ title: "Widget và giao diện"
 description: "Xây màn hình theo mô hình widget, constraints và giao diện thích ứng."
 ---
 
-Đây là trang khung của nhóm **Widget và giao diện**.
+Dựng được một màn hình Flutter chạy lên ở chế độ mặc định thường khá nhanh, nhưng chỉ cần đưa vào sử dụng thật là hàng loạt vấn đề bắt đầu lộ ra: tiêu đề dài làm bật dải sọc vàng-đen `RenderFlex overflowed`, thả danh sách vào `Column` thì ứng dụng báo lỗi chiều cao vô hạn, bật dark mode khiến chữ chìm vào nền, hay bấm nút lưu hai lần liên tiếp lại sinh ra hai bản ghi trùng nhau. Nếu chỉ chép mẫu widget rời rạc rồi vá lỗi theo cảm tính, sửa được trên máy này lại vỡ ở kích thước màn hình khác.
+
+Thay vì học thuộc từng widget độc lập, nhóm **Widget và giao diện** xâu chuỗi cả sáu bài xoay quanh **một màn hình quản lý nhiệm vụ** lớn dần qua từng lớp: từ danh sách tick đầu việc nhỏ nhất, xử lý bố cục và cuộn hàng trăm mục, bổ sung form thêm mới an toàn, thích ứng với dark mode lẫn màn hình rộng, cho tới thêm phản hồi chuyển động có kiểm soát.
+
+<Callout type="info" title="Điều kiện bắt đầu và mốc đầu ra">
+  Bạn nên hoàn thành nhóm [Nền tảng](/docs/nen-tang/) (chạy được app mẫu bằng `flutter run`) và nắm phần cốt lõi của [Ngôn ngữ Dart](/docs/dart/) như class, null safety và `async/await`. Sau sáu bài này, bạn có thể tự dựng một màn hình hoàn chỉnh chịu được dữ liệu dài, co giãn cửa sổ, cỡ chữ lớn và kiểm chứng hành vi bằng `flutter test`. Phần chia sẻ state giữa nhiều màn hình và điều hướng theo route nằm ở nhóm tiếp theo: [Trạng thái và điều hướng](/docs/trang-thai-va-dieu-huong/).
+</Callout>
 
 ## Mục lục
 
-- [Phạm vi dự kiến](#phạm-vi-dự-kiến)
-- [Các bài trong nhóm](#các-bài-trong-nhóm)
+- [Màn hình nhiệm vụ lớn lên qua sáu bài như thế nào](#màn-hình-nhiệm-vụ-lớn-lên-qua-sáu-bài-như-thế-nào)
+  - [Các bài trong nhóm](#các-bài-trong-nhóm)
+- [Nên bắt đầu từ bài nào theo mức độ hiện tại](#nên-bắt-đầu-từ-bài-nào-theo-mức-độ-hiện-tại)
+  - [Tra nhanh theo triệu chứng lỗi](#tra-nhanh-theo-triệu-chứng-lỗi)
+- [Lỗi dễ gặp khi học nhóm Giao diện](#lỗi-dễ-gặp-khi-học-nhóm-giao-diện)
+- [Mốc tự kiểm trước khi sang phần tiếp theo](#mốc-tự-kiểm-trước-khi-sang-phần-tiếp-theo)
+- [Tài liệu tham khảo và bước tiếp theo](#tài-liệu-tham-khảo-và-bước-tiếp-theo)
 
-## Phạm vi dự kiến
+## Màn hình nhiệm vụ lớn lên qua sáu bài như thế nào
 
-Xây màn hình theo mô hình widget, constraints và giao diện thích ứng.
+Sáu bài trong nhóm được chia làm ba chặng nối tiếp nhau, mỗi chặng giải quyết một lớp bài toán thực tế trên cùng màn hình nhiệm vụ:
 
-## Các bài trong nhóm
+- **Chặng 1 — Hiểu cây dựng giao diện và quy tắc kích thước (bài 1–2):** Bạn bắt đầu với màn hình `TaskChecklistScreen` có ô tick và nút đảo thứ tự để thấy `Widget`, `Element`, `BuildContext` và `Key` phối hợp ra sao. Ngay sau đó, bạn áp dụng cơ chế `BoxConstraints` (ràng buộc kích thước mà widget cha truyền xuống con) để từng hàng nhiệm vụ không tràn lề và biết đặt `Expanded`, `Flexible`, `Flex`, `Stack` đúng chỗ.
+- **Chặng 2 — Cuộn danh sách dài và nhận dữ liệu từ người dùng (bài 3–4):** Khi danh sách tăng lên vài trăm nhiệm vụ kèm khung tóm tắt tiến độ, bạn nâng dần từ `SingleChildScrollView` sang `ListView.builder` với cơ chế dựng lười (`lazy build` — chỉ dựng các mục sắp vào khung nhìn) rồi tới `CustomScrollView` dùng sliver (khối dựng nội dung có thể cuộn). Tiếp theo, bạn ghép màn hình form **Thêm nhiệm vụ** có kiểm tra hợp lệ, điều khiển bàn phím, chặn gửi lặp và tách lỗi từ server.
+- **Chặng 3 — Thích ứng đa môi trường và hoàn thiện phản hồi (bài 5–6):** Màn hình **Bảng nhiệm vụ** được nâng cấp để tự đổi bộ màu light/dark theo Material 3 và đổi số cột theo không gian hiển thị thực tế qua `MediaQuery.sizeOf` cùng `LayoutBuilder`. Cuối cùng, bạn bổ sung chuyển động khi tick, thêm và xóa nhiệm vụ bằng implicit animation (animation ngầm định do Flutter tự giữ bộ điều khiển) hoặc `AnimationController`, đồng thời tôn trọng cài đặt giảm chuyển động của hệ điều hành.
 
-- [Widget, Element và BuildContext](/docs/giao-dien/widget-tree/) — Phân biệt widget tree với element tree và xác định phạm vi của context.
-- [Constraints và bố cục](/docs/giao-dien/constraints-va-layout/) — Áp dụng cơ chế constraints với Row, Column, Flex và Stack.
-- [Danh sách cuộn và slivers](/docs/giao-dien/scrolling-va-slivers/) — Chọn ListView hoặc CustomScrollView theo cách màn hình cần cuộn.
-- [Biểu mẫu và validation](/docs/giao-dien/forms-va-validation/) — Quản lý input, controller, focus và phản hồi lỗi nhập liệu.
-- [Theme và giao diện thích ứng](/docs/giao-dien/theming-va-responsive/) — Dùng Material 3, ThemeData và breakpoint theo không gian thực tế.
-- [Animation](/docs/giao-dien/animation/) — Chọn animation ngầm định hoặc controller khi cần điều khiển tiến trình.
+Sơ đồ dưới đây tóm tắt cách màn hình nhiệm vụ được bồi đắp qua từng bài và lối rẽ cho người đã vững phần bố cục cơ bản.
+
+```d2 title="Tiến trình hoàn thiện màn hình nhiệm vụ qua sáu bài"
+direction: down
+
+stage1: "Chặng 1: Cây widget và bố cục hộp" {
+  b1: "1. Widget, Element và BuildContext\nTaskChecklistScreen: ô tick, Key khi đảo dòng, Builder"
+  b2: "2. Constraints và bố cục\nHàng nhiệm vụ chống overflow, LayoutBuilder, Row/Column/Stack"
+  b1 -> b2
+}
+
+stage2: "Chặng 2: Cuộn dài và nhập liệu" {
+  b3: "3. Danh sách cuộn và slivers\nKhung tóm tắt + 200 nhiệm vụ: ListView.builder và CustomScrollView"
+  b4: "4. Biểu mẫu và validation\nAddTaskPage: FormKey, controller, focus, chặn submit lặp"
+  b3 -> b4
+}
+
+stage3: "Chặng 3: Thích ứng và phản hồi mượt" {
+  b5: "5. Theme và giao diện thích ứng\nBảng nhiệm vụ Material 3 light/dark, breakpoint, phóng chữ 200%"
+  b6: "6. Animation\nPhản hồi tick/thêm/xóa: implicit vs AnimationController, giảm chuyển động"
+  b5 -> b6
+}
+
+done: "Mốc đạt được\nMàn hình nhiệm vụ hoàn chỉnh và kiểm chứng được bằng widget test"
+
+stage1 -> stage2: "Vững context và BoxConstraints"
+stage2 -> stage3: "Cuộn mượt và nhập liệu an toàn"
+stage1 -> stage3: "Đã vững cuộn và form cơ bản" {
+  style.stroke-dash: 4
+}
+stage3 -> done: "Sẵn sàng sang Trạng thái và điều hướng"
+```
+
+Nếu bạn đã quen `ListView.builder` và `Form` từ trước nhưng vẫn hay gặp lỗi tràn lề hoặc khó tách bố cục cho màn hình rộng, mình khuyên xem kỹ bài 2 trước rồi chuyển thẳng sang bài 5 và bài 6 thay vì bỏ qua cơ chế `BoxConstraints`.
+
+### Các bài trong nhóm
+
+1. [Widget, Element và BuildContext](/docs/giao-dien/widget-tree/) — Phân biệt widget tree với element tree, xác định phạm vi của `BuildContext`, gắn `Key` đúng chỗ khi đảo thứ tự danh sách nhiệm vụ và soi cây thật bằng Flutter Inspector.
+2. [Constraints và bố cục](/docs/giao-dien/constraints-va-layout/) — Áp dụng quy tắc *Constraints go down. Sizes go up. Parent sets position*, đo `BoxConstraints` trực tiếp bằng `LayoutBuilder` và chọn đúng `Row`, `Column`, `Expanded`, `Flexible`, `Flex`, `Stack`.
+3. [Danh sách cuộn và slivers](/docs/giao-dien/scrolling-va-slivers/) — Đi qua ba mức `SingleChildScrollView`, `ListView.builder` và `CustomScrollView` với slivers cho màn hình 200 nhiệm vụ có header; tránh lỗi chiều cao vô hạn và cái bẫy `shrinkWrap: true`.
+4. [Biểu mẫu và validation](/docs/giao-dien/forms-va-validation/) — Dựng màn hình thêm nhiệm vụ với `GlobalKey<FormState>`, `validator` đồng bộ, biết ô nào cần `TextEditingController` kèm `dispose()`, điều khiển `FocusNode`, chặn gửi lặp và kiểm tra `mounted` sau `await`.
+5. [Theme và giao diện thích ứng](/docs/giao-dien/theming-va-responsive/) — Tổ chức màu sáng/tối bằng Material 3 (`ThemeData`, `ColorScheme`, `ThemeExtension`) và đổi bố cục Bảng nhiệm vụ theo breakpoint (ngưỡng bề rộng đổi cấu trúc hiển thị) dựa trên không gian thực tế.
+6. [Animation](/docs/giao-dien/animation/) — Chọn implicit animation cho chuyển trạng thái đơn giản hoặc `AnimationController` khi cần điều khiển tiến trình thêm/xóa thẻ, dọn `Ticker` đúng cách trong `dispose()` và tôn trọng cài đặt giảm chuyển động.
+
+## Nên bắt đầu từ bài nào theo mức độ hiện tại
+
+Mỗi người bước vào phần giao diện với một nền tảng khác nhau. Chọn đúng điểm vào giúp bạn tiết kiệm thời gian mà không bị hổng nguyên lý gốc:
+
+- **Mới dựng giao diện Flutter lần đầu:** Học tuần tự từ bài 1 đến bài 6. Đừng bỏ qua bài [Widget, Element và BuildContext](/docs/giao-dien/widget-tree/) và [Constraints và bố cục](/docs/giao-dien/constraints-va-layout/), vì phần lớn lỗi khó hiểu ở danh sách cuộn, form và màn hình responsive đều bắt nguồn từ phạm vi `context` và ràng buộc kích thước.
+- **Đã biết dựng layout cơ bản nhưng hay vướng hiệu năng cuộn hoặc nhập liệu:** Đọc nhanh mục `Key` ở bài 1 và bảng trục bounded/unbounded ở bài 2 để chốt nền, rồi đi vào [Danh sách cuộn và slivers](/docs/giao-dien/scrolling-va-slivers/) và [Biểu mẫu và validation](/docs/giao-dien/forms-va-validation/).
+- **Đã làm app một màn hình nhỏ, giờ cần đưa sang dark mode, tablet/web hoặc thêm hiệu ứng:** Đi thẳng vào [Theme và giao diện thích ứng](/docs/giao-dien/theming-va-responsive/) và [Animation](/docs/giao-dien/animation/), rồi quay lại kiểm tra bài 2 nếu gặp lỗi tràn lề khi tăng cỡ chữ.
+
+### Tra nhanh theo triệu chứng lỗi
+
+Nếu bạn đang sửa một màn hình thật và gặp đúng triệu chứng dưới đây, mở thẳng bài tương ứng để xem nguyên nhân và bản sửa có kèm widget test:
+
+| Triệu chứng gặp trên màn hình | Bài nên mở ngay | Điểm cần kiểm tra trước tiên |
+| --- | --- | --- |
+| Đảo thứ tự hoặc xóa dòng nhưng dấu tick bị bám nhầm dòng khác; `Scaffold.of(context)` báo không tìm thấy `Scaffold` | [Widget, Element và BuildContext](/docs/giao-dien/widget-tree/) | Vị trí `ValueKey` ở phần tử stateful và tầng `BuildContext` bọc bởi `Builder` |
+| Dải sọc vàng-đen `RenderFlex overflowed`, đặt `width`/`height` bị bỏ qua, hoặc `Expanded` văng lỗi | [Constraints và bố cục](/docs/giao-dien/constraints-va-layout/) | Dạng `BoxConstraints` (tight, loose hay unbounded) bằng `LayoutBuilder` |
+| Lỗi `Vertical viewport was given unbounded height` khi đặt `ListView` trong `Column`, hoặc danh sách dài giật vì `shrinkWrap: true` | [Danh sách cuộn và slivers](/docs/giao-dien/scrolling-va-slivers/) | Bọc `Expanded` cho `ListView.builder`, hoặc ghép nhiều vùng cuộn bằng `CustomScrollView` |
+| Bấm Lưu hai lần tạo dữ liệu trùng, mất chữ khi rebuild, hoặc văng lỗi sau `await` khi người dùng bấm Back | [Biểu mẫu và validation](/docs/giao-dien/forms-va-validation/) | Khai báo `GlobalKey<FormState>` ngoài `build()`, cờ khóa submit và kiểm tra `mounted` |
+| Chữ chìm vào nền khi bật dark mode, giao diện loãng trên màn hình rộng hoặc vỡ khi tăng cỡ chữ lên 200% | [Theme và giao diện thích ứng](/docs/giao-dien/theming-va-responsive/) | Cặp màu `ColorScheme` (`*Container`/`on*Container`) và phân tách `MediaQuery.sizeOf` với `LayoutBuilder` |
+| Rò rỉ `Ticker`, lỗi sau khi đóng màn hình lúc hiệu ứng đang chạy, hoặc thẻ bị xóa biến mất quá đột ngột | [Animation](/docs/giao-dien/animation/) | Gọi `controller.dispose()` trước `super.dispose()`, `orCancel` và kiểm tra `disableAnimations` |
+
+## Lỗi dễ gặp khi học nhóm Giao diện
+
+<Callout type="warn" title="Đừng sửa lỗi layout bằng cách bọc thêm widget theo cảm tính">
+  Khi thấy màn hình tràn lề hoặc báo lỗi chiều cao vô hạn, phản xạ rất quen là thử bọc thêm `Expanded`, `SizedBox` hay bật `shrinkWrap: true` cho tới khi hết báo đỏ. Cách vá đó thường chỉ giấu lỗi trên một khung màn hình cố định, rồi làm hỏng lazy build hoặc vỡ bố cục khi người dùng xoay máy hay tăng cỡ chữ. Thay vì đoán, hãy chèn `LayoutBuilder` hoặc mở Flutter Inspector để đọc đúng ràng buộc mà cha đang truyền xuống.
+</Callout>
+
+- **Coi `Widget` là đối tượng sống giữ dữ liệu:** `build()` có thể chạy lại bất cứ lúc nào khi `setState()`, bàn phím hoặc `MediaQuery` thay đổi. Tạo `GlobalKey<FormState>()`, `TextEditingController` hay `AnimationController` bên trong `build()` sẽ khiến dữ liệu đang nhập bị xóa sạch và rò rỉ tài nguyên.
+- **Thiết kế cho một "ảnh chụp" duy nhất:** Mã cứng màu kiểu `Colors.black87`, rẽ nhánh bố cục theo giả định "điện thoại hẹp, tablet rộng" hoặc chỉ test ở cỡ chữ `100%` khiến giao diện nhanh chóng hỏng trong dark mode, chế độ chia đôi màn hình và khi bật cỡ chữ lớn.
+- **Quên dọn tài nguyên và vòng đời bất đồng bộ:** Mọi `TextEditingController`, `FocusNode` và `AnimationController` tự tạo trong `State` đều phải gọi `dispose()`. Tương tự, mọi lệnh gọi `setState()` hay `Navigator` sau một phép `await` cần kiểm tra `mounted` trước để tránh văng lỗi khi người dùng đã rời màn hình.
+
+## Mốc tự kiểm trước khi sang phần tiếp theo
+
+Mỗi bài trong nhóm đều có ví dụ tự chạy và bộ widget test để bạn kiểm chứng bằng `flutter analyze` cùng `flutter test`. Trước khi chuyển sang [Trạng thái và điều hướng](/docs/trang-thai-va-dieu-huong/), hãy tự đối chiếu năm mốc sau trên màn hình nhiệm vụ của bạn:
+
+1. **Trạng thái bám đúng mục dữ liệu:** Bạn đảo thứ tự hoặc xóa một nhiệm vụ mà trạng thái tick vẫn đi đúng theo đầu việc nhờ `Key`, gọi được `Scaffold.of(context)`/`Theme.of(context)` đúng tầng và giải thích được cây widget khác cây element ở điểm nào trên Flutter Inspector.
+2. **Bố cục không vỡ khi nội dung và khung thay đổi:** Bạn thử tiêu đề nhiệm vụ rất dài, kéo co giãn cửa sổ qua các ngưỡng hẹp/rộng (`< 600 dp`, `600–839 dp`, `>= 840 dp`) và tăng cỡ chữ lên `200%` mà không xuất hiện lỗi `RenderFlex overflowed`.
+3. **Danh sách dài giữ được lazy build:** Với vài trăm nhiệm vụ kèm khung tóm tắt ở đầu trang, màn hình cuộn mượt bằng `ListView.builder` hoặc `CustomScrollView` + slivers mà không cần bật `shrinkWrap: true`.
+4. **Form thêm nhiệm vụ an toàn trước thao tác thật:** Form báo lỗi nhập liệu đồng bộ rõ ràng, hiển thị và tự xóa được lỗi trả về từ server khi người dùng sửa chữ, khóa được nút lưu để không gửi lặp và không văng lỗi khi đóng trang giữa lúc đang chờ `await`.
+5. **Theme và chuyển động đúng chuẩn:** Chuyển qua lại giữa light mode và dark mode mọi nhãn trạng thái vẫn đủ tương phản, hiệu ứng đơn giản dùng implicit animation, hiệu ứng thêm/xóa cần đồng bộ tiến trình dùng `AnimationController` đã `dispose()` đầy đủ và tắt chuyển động mượt mà khi bật cài đặt giảm chuyển động.
+
+## Tài liệu tham khảo và bước tiếp theo
+
+Khi cần tra cứu sâu hơn chi tiết API của từng widget hoặc nguyên lý dựng giao diện từ đội ngũ Flutter, bạn có thể mở trực tiếp các nguồn chính thức sau:
+
+- [Building user interfaces with Flutter (Flutter Docs)](https://docs.flutter.dev/ui) — điểm vào chính thức cho toàn bộ hệ thống widget và bố cục.
+- [Understanding constraints (Flutter Docs)](https://docs.flutter.dev/ui/layout/constraints) — tài liệu gốc giải thích quy tắc truyền ràng buộc kích thước của Flutter.
+- [Best practices for adaptive design (Flutter Docs)](https://docs.flutter.dev/ui/adaptive-responsive/best-practices) — nguyên tắc thiết kế giao diện thích ứng theo không gian thực tế.
+- [Introduction to animations (Flutter Docs)](https://docs.flutter.dev/ui/animations) — tổng quan cách chọn giữa implicit và explicit animation.
+
+Nếu bạn bắt đầu học nhóm này từ đầu, hãy mở bài đầu tiên để nắm chắc cây widget và `BuildContext`. Khi đã đạt đủ năm mốc tự kiểm ở trên, chuyển sang nhóm **Trạng thái và điều hướng** để quản lý state chia sẻ giữa nhiều màn hình và thiết lập route hỗ trợ deep link.
+
+<Cards>
+  <Card
+    title="Widget, Element và BuildContext"
+    href="/docs/giao-dien/widget-tree/"
+    description="Bắt đầu bài đầu tiên trong nhóm: dựng màn hình nhiệm vụ cơ bản, hiểu ba cây và phạm vi context."
+  />
+  <Card
+    title="Constraints và bố cục"
+    href="/docs/giao-dien/constraints-va-layout/"
+    description="Đi thẳng tới quy tắc BoxConstraints, cách đo bằng LayoutBuilder và xử lý lỗi overflow."
+  />
+  <Card
+    title="Trạng thái và điều hướng"
+    href="/docs/trang-thai-va-dieu-huong/"
+    description="Bước sang nhóm tiếp theo sau khi màn hình nhiệm vụ đã đạt đủ năm mốc tự kiểm."
+  />
+</Cards>

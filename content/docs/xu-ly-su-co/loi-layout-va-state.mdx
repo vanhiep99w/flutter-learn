@@ -3,8 +3,1135 @@ title: "Lỗi layout và state thường gặp"
 description: "Khoanh vùng overflow, constraints vô hạn và cập nhật state sai vòng đời."
 ---
 
-Khoanh vùng overflow, constraints vô hạn và cập nhật state sai vòng đời.
+Một lỗi nhỏ trong cây widget Flutter rất dễ tạo ra hơn 200 dòng chữ đỏ trong console: sọc vàng đen báo `RenderFlex overflowed`, một tràng mười mấy lỗi liên tiếp kết thúc bằng `Null check operator used on a null value`, hoặc màn hình vừa bấm Back thì văng `setState() called after dispose()`. Phản xạ thường thấy là nhìn dòng cuối cùng của terminal, tìm trên mạng một dòng sửa nhanh rồi bọc thử `Expanded`, `shrinkWrap: true` hoặc `if (mounted)` cho tới khi hết chữ đỏ. Cách sửa kiểu đoán mò này dễ chữa nhầm triệu chứng và để lại lỗi ngầm ở màn hình hẹp hoặc rò rỉ bộ nhớ.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Bài này dạy bạn **cách đọc bản báo lỗi (`FlutterErrorDetails`) và stack trace của Flutter** qua ba lỗi thực tế có thể tái hiện ngay trên cùng một màn hình quản lý phiếu hỗ trợ (**TicketDetail**): `RenderFlex overflow`, `Vertical viewport was given unbounded height` và `setState() called after dispose()`. Với mỗi lỗi, mình sẽ đi theo đúng bốn bước: tái hiện gọn, giải mã từng dòng log, bóc tách các cách sửa sai hay thử, rồi chốt bản sửa đúng kèm bài kiểm thử tự động.
+
+<Callout type="info" title="Phạm vi và môi trường kiểm chứng">
+  Bài này tập trung vào kỹ năng **đọc log lỗi, đọc stack trace, loại trừ cách sửa sai và tự kiểm chứng bản sửa**. Khi cần đào sâu phần nền tảng đằng sau, bài sẽ dẫn sang các bài chuyên sâu tương ứng.
+
+  Toàn bộ đoạn log lỗi, mã mẫu `error_demos.dart` và 6 bài widget test ở cuối bài đã được chạy và kiểm chứng cục bộ trên **Flutter 3.50.1** và **Dart 3.14.0** (`flutter analyze` không có cảnh báo, `flutter test -r expanded` pass 6/6). Từ Flutter 3.47 trở đi, template `flutter create` dùng `import 'package:material_ui/material_ui.dart';`; nếu máy bạn dùng bản Flutter cũ hơn, hãy đổi dòng đó thành `import 'package:flutter/material.dart';` mà giữ nguyên phần mã còn lại.
 </Callout>
+
+## Mục lục
+
+- [Giải phẫu một thông báo lỗi Flutter và cách đọc trong 60 giây](#giải-phẫu-một-thông-báo-lỗi-flutter-và-cách-đọc-trong-60-giây)
+- [Lỗi 1: RenderFlex overflow trên màn hình hẹp](#lỗi-1-renderflex-overflow-trên-màn-hình-hẹp)
+  - [Tái hiện lỗi với thanh tiêu đề phiếu hỗ trợ](#tái-hiện-lỗi-với-thanh-tiêu-đề-phiếu-hỗ-trợ)
+  - [Đọc bản log RenderFlex overflow theo từng dòng](#đọc-bản-log-renderflex-overflow-theo-từng-dòng)
+  - [Chẩn đoán overflow và những cách sửa sai hay thử](#chẩn-đoán-overflow-và-những-cách-sửa-sai-hay-thử)
+  - [Sửa overflow bằng Expanded và cách kiểm chứng](#sửa-overflow-bằng-expanded-và-cách-kiểm-chứng)
+- [Lỗi 2: Vertical viewport was given unbounded height](#lỗi-2-vertical-viewport-was-given-unbounded-height)
+  - [Tái hiện lỗi khi đặt ListView trong Column](#tái-hiện-lỗi-khi-đặt-listview-trong-column)
+  - [Đọc chuỗi 14 lỗi dây chuyền để tìm đúng lỗi gốc](#đọc-chuỗi-14-lỗi-dây-chuyền-để-tìm-đúng-lỗi-gốc)
+  - [Chẩn đoán viewport unbounded và những cách sửa sai hay thử](#chẩn-đoán-viewport-unbounded-và-những-cách-sửa-sai-hay-thử)
+  - [Cấp chiều cao hữu hạn cho ListView và cách kiểm chứng](#cấp-chiều-cao-hữu-hạn-cho-listview-và-cách-kiểm-chứng)
+- [Lỗi 3: setState() called after dispose()](#lỗi-3-setstate-called-after-dispose)
+  - [Tái hiện lỗi khi đóng màn hình giữa chừng lúc chờ async](#tái-hiện-lỗi-khi-đóng-màn-hình-giữa-chừng-lúc-chờ-async)
+  - [Đọc stack trace bất đồng bộ và dấu hiệu vòng đời](#đọc-stack-trace-bất-đồng-bộ-và-dấu-hiệu-vòng-đời)
+  - [Chẩn đoán vòng đời State và những cách sửa sai hay thử](#chẩn-đoán-vòng-đời-state-và-những-cách-sửa-sai-hay-thử)
+  - [Hủy tài nguyên, kiểm tra mounted và cách kiểm chứng](#hủy-tài-nguyên-kiểm-tra-mounted-và-cách-kiểm-chứng)
+- [Bảng tra cứu nhanh từ dòng lỗi sang nguyên nhân và bước kiểm chứng](#bảng-tra-cứu-nhanh-từ-dòng-lỗi-sang-nguyên-nhân-và-bước-kiểm-chứng)
+- [Lỗi dễ gặp khi tự gỡ lỗi và đọc log Flutter](#lỗi-dễ-gặp-khi-tự-gỡ-lỗi-và-đọc-log-flutter)
+- [Tự kiểm bằng bộ widget test](#tự-kiểm-bằng-bộ-widget-test)
+  - [Tạo dự án tạm và chạy bộ kiểm chứng 6 kịch bản](#tạo-dự-án-tạm-và-chạy-bộ-kiểm-chứng-6-kịch-bản)
+  - [Checklist tự kiểm trước khi đóng lỗi](#checklist-tự-kiểm-trước-khi-đóng-lỗi)
+- [Tài liệu tham khảo và bài tiếp theo](#tài-liệu-tham-khảo-và-bài-tiếp-theo)
+
+## Giải phẫu một thông báo lỗi Flutter và cách đọc trong 60 giây
+
+Khi có ngoại lệ xảy ra trong framework, Flutter gói toàn bộ ngữ cảnh vào một đối tượng [`FlutterErrorDetails`](https://api.flutter.dev/flutter/foundation/FlutterErrorDetails-class.html) rồi in ra console theo một khung cố định. Hiểu khung này giúp bạn không bị ngợp bởi hàng trăm dòng stack trace nội bộ của framework.
+
+Một khối lỗi chuẩn luôn gồm bốn phần chính (tùy loại lỗi mà có mặt đầy đủ hay không):
+
+1. **Banner thư viện bắt lỗi (`══╡ EXCEPTION CAUGHT BY ... ╞══`) và dòng giai đoạn:** Cho biết lỗi nổ ở tầng nào — ví dụ `RENDERING LIBRARY` kèm `during layout` / `during performResize()` (lỗi bố cục), hay `WIDGETS LIBRARY` / `FLUTTER TEST FRAMEWORK` / `Unhandled Exception` (lỗi vòng đời, logic Dart hoặc async).
+2. **Câu tóm tắt lỗi (Summary):** Một đến hai câu đầu tiên ngay sau dòng giai đoạn. Đây là thông tin giá trị nhất, ví dụ `A RenderFlex overflowed by ...` hoặc `Vertical viewport was given unbounded height.`.
+3. **Widget nghi phạm (`The relevant error-causing widget was:`):** Khi chạy ở debug mode (có cờ `--track-widget-creation`), Flutter cố gắng trỏ về tên widget kèm đường dẫn file và số dòng đã tạo ra nó. Tuy nhiên, như bạn sẽ thấy ở Lỗi 2, dòng này đôi khi trỏ vào widget bọc nội bộ của framework chứ không phải thẳng file của bạn.
+4. **Ngữ cảnh sâu (`stack trace` hoặc khối `RenderObject`):** Với lỗi logic/vòng đời, hãy quét **stack trace** (ngăn xếp lời gọi hàm) từ `#0` xuống dưới, bỏ qua các frame `package:flutter/...` và dừng ở **frame đầu tiên thuộc `package:<tên_app>/...`**. Với lỗi layout, stack thường toàn mã nội bộ hoặc không có; thứ bạn cần soi là khối **`RenderObject`** ở cuối — cụ thể là hai dòng `constraints:` và `size:`.
+
+Trước khi đọc bất kỳ dòng nào, luôn nhớ một nguyên tắc sống còn: **cuộn lên khối lỗi ĐẦU TIÊN xuất hiện trong console**. Một lỗi layout duy nhất ở pha đo kích thước (`performResize` / `performLayout`) thường kéo theo cả chục **cascade errors** (lỗi dây chuyền) ở pha vẽ (`paint`) và semantics (`flushSemantics`). Sơ đồ dưới đây tóm tắt lộ trình đọc log trong 60 giây để phân nhánh ngay từ đầu.
+
+```d2 title="Quy trình đọc thông báo lỗi và stack trace Flutter trong 60 giây"
+direction: down
+
+start: "Thấy chữ đỏ trong console"
+scroll_top: "1. Cuộn lên khối lỗi ĐẦU TIÊN\n(bỏ qua các lỗi dây chuyền phía dưới)"
+banner: "2. Đọc banner, giai đoạn & câu tóm tắt"
+is_layout: "Lỗi thuộc RENDERING LIBRARY\n(during layout / performResize)?" {
+  shape: diamond
+}
+
+layout_path: "Nhánh Layout\n• Xem relevant error-causing widget\n• Soi constraints: có Infinity không?\n• Soi size: OVERFLOWING hay MISSING?\n• Nếu cần, mở Flutter Inspector"
+state_path: "Nhánh State / Runtime / Async\n• Đọc trạng thái vòng đời (vd: defunct, not mounted)\n• Bỏ qua frame package:flutter/...\n• Tìm frame ĐẦU TIÊN thuộc package app\n• Chú ý mốc <asynchronous suspension>"
+
+verify: "Khoanh nguyên nhân gốc → Sửa đúng tầng\n→ Khóa lại bằng widget test"
+
+start -> scroll_top -> banner -> is_layout
+is_layout -> layout_path: "Có"
+is_layout -> state_path: "Không"
+layout_path -> verify
+state_path -> verify
+```
+
+Bây giờ hãy áp dụng đúng sơ đồ này vào ba lỗi cụ thể mà bạn gần như chắc chắn sẽ gặp trong dự án thật.
+
+## Lỗi 1: RenderFlex overflow trên màn hình hẹp
+
+Trên máy ảo màn hình lớn, thanh tiêu đề phiếu hỗ trợ trông hoàn toàn bình thường. Nhưng chỉ cần chuyển sang máy màn hình hẹp `320px` hoặc người dùng bật cỡ chữ lớn hơn một nấc, cạnh phải lập tức hiện dải sọc vàng đen.
+
+### Tái hiện lỗi với thanh tiêu đề phiếu hỗ trợ
+
+Đoạn widget dưới đây đặt một biểu tượng, dòng tiêu đề phiếu (`Text`) và nhãn mức độ ưu tiên (`Chip`) trực tiếp trong cùng một `Row`, bao bởi `Padding` 16 pixel bốn phía:
+
+```dart
+import 'package:material_ui/material_ui.dart';
+
+class BrokenTicketHeaderRow extends StatelessWidget {
+  const BrokenTicketHeaderRow({
+    super.key,
+    required this.title,
+    required this.priorityLabel,
+  });
+
+  final String title;
+  final String priorityLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Row(
+        children: [
+          const Icon(Icons.confirmation_number_outlined, size: 20),
+          const SizedBox(width: 8),
+          Text(title),
+          const SizedBox(width: 8),
+          Chip(label: Text(priorityLabel)),
+        ],
+      ),
+    );
+  }
+}
+```
+
+Khi dựng `BrokenTicketHeaderRow` với `title` là `'Khách hàng không nhận được email xác nhận thanh toán đơn hàng #402'` và `priorityLabel` là `'Khẩn cấp'` trong khung màn hình rộng `320px`, Flutter in ra một khối lỗi duy nhất.
+
+### Đọc bản log RenderFlex overflow theo từng dòng
+
+Điểm đầu tiên cần để ý: bản log của `RenderFlex overflow` **không có Dart call stack**. Lý do là lỗi này không nổ lúc hàm `build()` đang chạy, mà nổ muộn hơn khi `RenderFlex` (đối tượng render đứng sau `Row` và `Column`) đo xong tổng chiều rộng các con trong pha `layout`. Thay cho stack trace, Flutter cung cấp vị trí widget và toàn bộ thông số `BoxConstraints` (ràng buộc kích thước min/max mà cha truyền xuống con).
+
+Hãy bấm qua từng bước trong bản log thực tế (ghi nhận trên Flutter 3.50.1) để biết cần nhìn vào dòng nào trước:
+
+```code-walkthrough
+title: Giải mã bản log RenderFlex overflow
+language: text
+snapshots:
+  - id: overflow-log
+    title: console-output.txt
+    code: |-
+      ══╡ EXCEPTION CAUGHT BY RENDERING LIBRARY ╞══════════════════════
+      The following assertion was thrown during layout:
+      A RenderFlex overflowed by 835 pixels on the right.
+
+      The relevant error-causing widget was:
+        Row
+        Row:file:///tmp/error_reading_lab/lib/error_demos.dart:19:14
+
+      The overflowing RenderFlex has an orientation of Axis.horizontal.
+      The edge of the RenderFlex that is overflowing has been marked in
+      the rendering with a yellow and black striped pattern. This is
+      usually caused by the contents being too big for the RenderFlex.
+      Consider applying a flex factor (e.g. using an Expanded widget)
+      to force the children of the RenderFlex to fit within the
+      available space instead of being sized to their natural size.
+      The specific RenderFlex in question is: RenderFlex#1b7ff relayoutBoundary=up2 OVERFLOWING:
+        parentData: offset=Offset(16.0, 16.0) (can use size)
+        constraints: BoxConstraints(0.0<=w<=288.0, 0.0<=h<=568.0)
+        size: Size(288.0, 48.0)
+        direction: horizontal
+        mainAxisAlignment: start
+        mainAxisSize: max
+steps:
+  - id: banner-summary
+    snapshot: overflow-log
+    title: 1. Banner, giai đoạn và cạnh bị tràn
+    description: Lỗi thuộc RENDERING LIBRARY ở pha layout. Câu tóm tắt chỉ rõ đối tượng bị tràn (RenderFlex), hướng tràn (on the right — cạnh phải) và mức tràn (835 pixels trong môi trường widget test).
+    ranges: [[1, 3]]
+  - id: relevant-widget
+    snapshot: overflow-log
+    title: 2. Nhảy thẳng tới dòng code tạo Row
+    description: 'Ở lỗi overflow, dòng "The relevant error-causing widget was" thường rất chính xác — trỏ thẳng về widget Row ở dòng 19 cột 14 của file lib/error_demos.dart.'
+    ranges: [[5, 7]]
+  - id: orientation-hint
+    snapshot: overflow-log
+    title: 3. Đọc trục overflow và gợi ý của framework
+    description: 'Axis.horizontal xác nhận đây là trục ngang (Row). Flutter giải thích luôn nguyên nhân: các con đang tự lấy kích thước tự nhiên (natural size) thay vì bị ép co giãn bằng Expanded hoặc Flexible.'
+    ranges: [[9, 15]]
+  - id: constraints-size
+    snapshot: overflow-log
+    title: 4. Kiểm tra toán học qua constraints và size
+    description: Màn hình rộng 320px trừ Padding trái phải (16 + 16 = 32px) còn đúng 288.0px (0.0<=w<=288.0). RenderFlex đã chạm trần 288.0px nhưng tổng chiều rộng các con vẫn vượt xa con số này.
+    ranges: [[16, 20]]
+```
+
+Một chi tiết nhỏ hay làm người mới bất ngờ: con số `835 pixels` trong bản log trên lớn hơn nhiều so với khi chạy trên điện thoại thật. Đó là vì `flutter test` dùng font mặc định **Ahem** (mỗi ký tự được vẽ như một ô vuông rộng) để đảm bảo kết quả test ổn định giữa các hệ điều hành. Đừng quá bận tâm đến số pixel tuyệt đối trong test; điều quan trọng là `RenderFlex` đã bị tràn hay chưa.
+
+### Chẩn đoán overflow và những cách sửa sai hay thử
+
+Khi đọc dòng `constraints: BoxConstraints(0.0<=w<=288.0, ...)` và đối chiếu với mã nguồn của `Row`, nguyên nhân lộ ra ngay: `Row` nhận trần ngang `288px`, nhưng theo cơ chế layout của `RenderFlex`, mọi con **không bọc `Expanded` hoặc `Flexible`** đều được đo bằng ràng buộc ngang vô hạn (`maxWidth: double.infinity`). Vì thế `Text(title)` cứ trải dài hết một dòng theo chiều rộng tự nhiên của chuỗi, cộng thêm `Icon`, hai khoảng `SizedBox(width: 8)` và `Chip`, tổng vượt quá `288px`. (Nếu muốn nắm trọn giao thức truyền `BoxConstraints` cho `Row`, `Column` và `Stack`, bạn có thể đọc thêm bài [Constraints và bố cục](/docs/giao-dien/constraints-va-layout/).)
+
+Ba cách sửa nhanh dưới đây rất hay được thử nhưng đều có vấn đề:
+
+- **Chỉ thêm `overflow: TextOverflow.ellipsis` vào `Text` mà không bọc `Expanded`:** Cách này hoàn toàn không có tác dụng. `Text` chỉ cắt dấu ba chấm khi nhận được `maxWidth` hữu hạn từ cha; nằm trần trong `Row`, nó vẫn nhận `maxWidth: Infinity` nên không bao giờ biết phải cắt ở điểm nào.
+- **Bọc toàn bộ `Row` trong `SingleChildScrollView(scrollDirection: Axis.horizontal)`:** Hết sọc vàng đen ngay lập tức, nhưng thanh tiêu đề của bạn biến thành một dải cuộn ngang kỳ quặc và `Chip` ưu tiên bị đẩy ra ngoài mép màn hình. Chỉ dùng cuộn ngang khi thiết kế thật sự muốn người dùng vuốt ngang (như dải filter tag).
+- **Ép cứng `SizedBox(width: 160, child: Text(...))`:** Hết lỗi trên đúng một độ rộng màn hình bạn đang thử, nhưng lại thừa khoảng trống vô lý trên máy màn hình rộng hoặc gãy tiếp nếu người dùng tăng cỡ chữ hệ thống làm `Chip` phình rộng hơn.
+
+### Sửa overflow bằng Expanded và cách kiểm chứng
+
+Với thanh tiêu đề gồm các thành phần cố định (`Icon`, `Chip`) và một phần chữ cần co giãn theo không gian còn lại, giải pháp đúng mặc định là **bọc `Text` bằng `Expanded`**, kèm `maxLines` và `overflow: TextOverflow.ellipsis` để kiểm soát cách hiển thị khi chữ quá dài. Nếu bạn muốn tiêu đề có thể tự xuống dòng khi hẹp mà vẫn giữ `Chip` gọn bên phải, chỉ cần bỏ `maxLines: 1` (vẫn giữ `Expanded`).
+
+```code-diff
+title: Bọc Text trong Expanded và chỉ rõ cách cắt chữ khi hẹp
+language: dart
+view: split
+before:
+  label: Trước — Text nhận maxWidth vô hạn từ Row và tràn mép phải
+  code: |-
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Row(
+        children: [
+          const Icon(Icons.confirmation_number_outlined, size: 20),
+          const SizedBox(width: 8),
+          Text(title),
+          const SizedBox(width: 8),
+          Chip(label: Text(priorityLabel)),
+        ],
+      ),
+    );
+after:
+  label: Sau — Expanded chia phần chiều rộng còn lại cho Text
+  code: |-
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Row(
+        children: [
+          const Icon(Icons.confirmation_number_outlined, size: 20),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Chip(label: Text(priorityLabel)),
+        ],
+      ),
+    );
+```
+
+Để kiểm chứng bản sửa có thật sự bền hay không, đừng chỉ nhìn trên màn hình mặc định `800×600` của `flutter test`. Hãy ép `tester.view.physicalSize = const Size(320, 600)` (kèm `devicePixelRatio = 1.0`), kiểm tra `tester.takeException()` là `null`, xác nhận `Chip` vẫn hiển thị (`findsOneWidget`) và chiều rộng của `Row` nằm gọn trong `288.0px`. Khi cần soi trực quan tỷ lệ flex trên ứng dụng đang chạy, bạn mở thêm **Flex Explorer** trong [Flutter Inspector](/docs/xu-ly-su-co/devtools/).
+
+## Lỗi 2: Vertical viewport was given unbounded height
+
+Nếu lỗi overflow cho bạn một khối log ngắn gọn, thì lỗi viewport không giới hạn chiều cao lại là "cơn bão log" dễ đánh lừa người đọc nhất trong Flutter.
+
+### Tái hiện lỗi khi đặt ListView trong Column
+
+Tình huống cực kỳ quen thuộc: bạn muốn phía trên màn hình có tiêu đề "Lịch sử cập nhật phiếu #402", phía dưới là danh sách bình luận có thể cuộn nên đặt thẳng `ListView.builder` vào `Column`:
+
+```dart
+class BrokenTicketActivityBody extends StatelessWidget {
+  const BrokenTicketActivityBody({
+    super.key,
+    required this.comments,
+  });
+
+  final List<String> comments;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Padding(
+          padding: EdgeInsets.all(16),
+          child: Text('Lịch sử cập nhật phiếu #402'),
+        ),
+        ListView.builder(
+          itemCount: comments.length,
+          itemBuilder: (context, index) => ListTile(
+            title: Text(comments[index]),
+          ),
+        ),
+      ],
+    );
+  }
+}
+```
+
+### Đọc chuỗi 14 lỗi dây chuyền để tìm đúng lỗi gốc
+
+Khi chạy đúng widget 20 dòng ở trên bằng Flutter 3.50.1, một lần dựng khung hình duy nhất đã phát sinh tới **14 khối lỗi nối tiếp nhau**. Nếu bạn chỉ nhìn xuống đáy terminal (nơi con trỏ đang đứng sau khi app crash), thứ đập vào mắt bạn là lỗi số 14: `Null check operator used on a null value` ở `RenderViewportBase.visitChildrenForSemantics`, ngay phía trên nó là lỗi số 12 và 13 báo `RenderBox was not laid out ... Failed assertion: 'hasSize'`. Cả ba lỗi ở đáy terminal đó **đều không phải nguyên nhân gốc**.
+
+Hãy chuyển qua lại giữa hai snapshot dưới đây (ghi nhận thực tế trên Flutter 3.50.1) để thấy sự khác biệt giữa **ERROR 1** ở đầu console và **ERROR 12–14** ở cuối console:
+
+```code-walkthrough
+title: Đối chiếu lỗi gốc (ERROR 1) và lỗi dây chuyền (ERROR 12–14)
+language: text
+snapshots:
+  - id: error-1
+    title: ERROR 1 (đầu console — lỗi gốc)
+    code: |-
+      --- ERROR 1 (lỗi gốc ở đầu console) ---
+      ══╡ EXCEPTION CAUGHT BY RENDERING LIBRARY ╞══════════════════════
+      The following assertion was thrown during performResize():
+      Vertical viewport was given unbounded height.
+      Viewports expand in the scrolling direction to fill their
+      container. In this case, a vertical viewport was given an
+      unlimited amount of vertical space in which to expand.
+
+      The relevant error-causing widget was:
+        StretchingOverscrollIndicator
+        StretchingOverscrollIndicator:.../material_ui-1.12.0/lib/src/app.dart:837:20
+
+      When the exception was thrown, this was the stack:
+      #0  debugCheckHasBoundedAxis.<anonymous closure> (package:flutter/src/rendering/debug.dart:367:13)
+      #2  RenderViewport.computeDryLayout (package:flutter/src/rendering/viewport.dart:1679:12)
+      #23 RenderFlex._computeSizes (package:flutter/src/rendering/flex.dart:1229:28)
+      #24 RenderFlex.performLayout (package:flutter/src/rendering/flex.dart:1321:32)
+
+      The following RenderObject was being processed when the exception was fired:
+        RenderViewport#88f2b NEEDS-PAINT:
+        constraints: BoxConstraints(0.0<=w<=800.0, 0.0<=h<=Infinity)
+        size: MISSING
+        axisDirection: down
+      This RenderObject had the following descendants:
+          center child: RenderSliverPadding#d7325 NEEDS-LAYOUT NEEDS-PAINT
+            child: RenderSliverList#ec370 NEEDS-LAYOUT NEEDS-PAINT
+  - id: cascade-tail
+    title: ERROR 12 & 14 (đáy console — lỗi dây chuyền)
+    code: |-
+      --- ERROR 12 (lỗi dây chuyền ở giữa/cuối console) ---
+      ══╡ EXCEPTION CAUGHT BY RENDERING LIBRARY ╞══════════════════════
+      The following assertion was thrown during performLayout():
+      RenderBox was not laid out: RenderFlex#2afcb relayoutBoundary=up1
+      'package:flutter/src/rendering/box.dart':
+      Failed assertion: line 2256 pos 12: 'hasSize'
+
+      --- ERROR 14 (lỗi cuối cùng xuất hiện ở đáy terminal) ---
+      ══╡ EXCEPTION CAUGHT BY SCHEDULER LIBRARY ╞══════════════════════
+      The following _TypeError was thrown during a scheduler callback:
+      Null check operator used on a null value
+      #0  RenderViewportBase.visitChildrenForSemantics.<anonymous closure>
+          (package:flutter/src/rendering/viewport.dart:475:30)
+steps:
+  - id: root-message
+    snapshot: error-1
+    title: 1. Cuộn lên ERROR 1 để thấy thông điệp gốc
+    description: 'Lỗi gốc nổ ngay trong performResize() của viewport dọc với câu tóm tắt không thể nhầm lẫn: Vertical viewport was given unbounded height.'
+    ranges: [[2, 7]]
+  - id: misleading-widget
+    snapshot: error-1
+    title: 2. Cảnh giác khi relevant widget trỏ vào framework
+    description: 'Vì MaterialApp tự bọc hiệu ứng kéo quá mép (StretchingOverscrollIndicator) quanh ListView, dòng "relevant error-causing widget" lại trỏ vào file app.dart của material_ui thay vì file của bạn. Đừng dừng lại ở dòng này.'
+    ranges: [[9, 11]]
+  - id: flex-stack
+    snapshot: error-1
+    title: 3. Đọc mắt xích cha-con trong stack trace
+    description: 'Dù stack toàn file của flutter, hai cặp frame #2 (RenderViewport) và #24 (RenderFlex.performLayout) tố cáo chính xác cấu trúc gây lỗi: một Flex (Column) đang đo trực tiếp một RenderViewport.'
+    ranges: [[13, 17]]
+  - id: unbounded-constraints
+    snapshot: error-1
+    title: 4. Xác nhận bằng dòng constraints và hậu duệ
+    description: 'RenderViewport nhận 0.0<=h<=Infinity nên size bị MISSING. Hai dòng descendants (RenderSliverPadding -> RenderSliverList) xác nhận đây chính là ListView của bạn.'
+    ranges: [[19, 26]]
+  - id: cascade-noise
+    snapshot: cascade-tail
+    title: 5. Nhận diện lỗi dây chuyền ở đáy terminal
+    description: "Vì RenderViewport không tính được size ở ERROR 1, các bước layout/paint/semantics sau đó lần lượt vấp assertion 'hasSize' và Null check operator. Sửa xong ERROR 1 là toàn bộ 13 lỗi sau tự biến mất."
+    ranges: [[1, 13]]
+```
+
+<Callout type="warn" title="Thấy 'hasSize' hoặc 'RenderBox was not laid out'? Luôn cuộn lên trên">
+  Dòng `RenderBox was not laid out ... Failed assertion: 'hasSize'` gần như luôn là **lỗi thứ cấp**. Một `RenderObject` con đã ném lỗi ở bước trước nên không trả về kích thước, khiến cha nó đọc `.size` ở bước sau và bắn assertion. Đừng tìm cách sửa `hasSize`; hãy cuộn ngược lên khối lỗi đầu tiên ngay phía trên nó.
+</Callout>
+
+### Chẩn đoán viewport unbounded và những cách sửa sai hay thử
+
+Bức tranh nguyên nhân bây giờ rất rõ: `Column` là một `RenderFlex` theo trục dọc nên nó đo các con không có flex factor bằng chiều cao không giới hạn (`0.0<=h<=Infinity`). Trong khi đó, `ListView` dựng bên dưới một `RenderViewport` (khung nhìn cuộn) vốn cần biết **trần chiều cao hữu hạn** để xác định vùng hiển thị và dựng lười (lazy build) chỉ những mục đang nằm trong màn hình. Hai yêu cầu này đụng nhau trực diện.
+
+Khi gặp lỗi này, có ba cách sửa phổ biến nhưng thường để lại hậu quả:
+
+- **Bật `shrinkWrap: true` (kèm `NeverScrollableScrollPhysics`) cho danh sách dài:** Màn hình hết đỏ ngay, nhưng bạn vừa buộc `ListView` đo và dựng trước toàn bộ phần tử để tự tính tổng chiều cao — tức là **đánh mất cơ chế dựng lười (lazy build)**. Với vài trăm bình luận, khung hình sẽ khựng ngay lúc mở màn hình. Chỉ cân nhắc `shrinkWrap: true` cho danh sách thật sự rất ngắn (vài mục cố định); nếu cần cả header và danh sách dài cuộn chung, hãy chuyển sang `CustomScrollView` với slivers như đã phân tích kỹ trong bài [Danh sách cuộn và slivers](/docs/giao-dien/scrolling-va-slivers/).
+- **Bọc `ListView` bằng `SizedBox(height: 400)`:** Đây là con số ước lượng ăn may. Trên điện thoại màn hình dài sẽ dư một khoảng trắng lớn ở đáy, còn trên màn hình nhỏ hoặc khi bật bàn phím ảo lại sinh ra lỗi `RenderFlex overflow` theo chiều dọc.
+- **Bọc `Expanded` cho `ListView` nhưng vẫn giữ `SingleChildScrollView` bao ngoài `Column`:** Lỗi `Vertical viewport was given unbounded height` sẽ biến mất, nhưng lập tức đổi sang một lỗi khác: `RenderFlex children have non-zero flex but incoming height constraints are unbounded`. Vì `SingleChildScrollView` truyền chiều cao vô hạn vào `Column`, nên `Expanded` bên trong `Column` không còn trần chiều cao để chia phần còn lại nữa.
+
+### Cấp chiều cao hữu hạn cho ListView và cách kiểm chứng
+
+Nếu yêu cầu giao diện là **header cố định ở trên, danh sách bình luận cuộn phần không gian còn lại**, bọc `ListView.builder` bằng `Expanded` là lựa chọn gọn và đúng nhất: `Column` sẽ trừ đi chiều cao của header rồi cấp đúng phần chiều cao hữu hạn còn lại cho `RenderViewport`.
+
+```code-diff
+title: Bọc ListView.builder bằng Expanded để cấp chiều cao hữu hạn từ Column
+language: dart
+view: split
+before:
+  label: Trước — ListView nhận 0.0<=h<=Infinity trực tiếp từ Column
+  code: |-
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Padding(
+          padding: EdgeInsets.all(16),
+          child: Text('Lịch sử cập nhật phiếu #402'),
+        ),
+        ListView.builder(
+          itemCount: comments.length,
+          itemBuilder: (context, index) => ListTile(
+            title: Text(comments[index]),
+          ),
+        ),
+      ],
+    );
+after:
+  label: Sau — Expanded cấp phần chiều cao còn lại hữu hạn cho ListView
+  code: |-
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Padding(
+          padding: EdgeInsets.all(16),
+          child: Text('Lịch sử cập nhật phiếu #402'),
+        ),
+        Expanded(
+          child: ListView.builder(
+            itemCount: comments.length,
+            itemBuilder: (context, index) => ListTile(
+              title: Text(comments[index]),
+            ),
+          ),
+        ),
+      ],
+    );
+```
+
+Còn nếu thiết kế yêu cầu **cả tiêu đề lẫn danh sách bình luận cuộn chung thành một khối**, đừng bọc `Column` trong `SingleChildScrollView` rồi bật `shrinkWrap: true`; hãy đổi trực tiếp sang `CustomScrollView` với `SliverToBoxAdapter` (cho header) và `SliverList.builder` (cho danh sách).
+
+Để kiểm chứng bản sửa `FixedTicketActivityBody`, ngoài việc kiểm tra `tester.takeException()` là `null`, hãy truyền vào đủ nhiều phần tử (ví dụ 50 bình luận) và gọi `tester.scrollUntilVisible(find.text('Cập nhật #40'), 300)` để chắc chắn khung nhìn thật sự cuộn được chứ không bị đóng băng hay cắt cụt.
+
+## Lỗi 3: setState() called after dispose()
+
+Hai lỗi đầu đều nổ ngay ở khung hình đầu tiên nên rất dễ thấy lúc code. Lỗi thứ ba khó chịu hơn: lúc thử chậm rãi từng thao tác thì mọi thứ êm ru, nhưng hễ mạng chậm và người dùng bấm Back rời màn hình trước khi request xong, ứng dụng lập tức văng lỗi.
+
+### Tái hiện lỗi khi đóng màn hình giữa chừng lúc chờ async
+
+Widget `BrokenTicketStatusCard` dưới đây gọi hàm bất đồng bộ `_refreshStatus()` ngay trong `initState()`. Sau khi `await widget.fetchStatus()` trả kết quả, nó gọi thẳng `setState()` mà không kiểm tra xem widget còn nằm trên cây hay không:
+
+```dart
+class BrokenTicketStatusCard extends StatefulWidget {
+  const BrokenTicketStatusCard({
+    super.key,
+    required this.fetchStatus,
+  });
+
+  final Future<String> Function() fetchStatus;
+
+  @override
+  State<BrokenTicketStatusCard> createState() => _BrokenTicketStatusCardState();
+}
+
+class _BrokenTicketStatusCardState extends State<BrokenTicketStatusCard> {
+  String _status = 'Đang kiểm tra...';
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshStatus();
+  }
+
+  Future<void> _refreshStatus() async {
+    final nextStatus = await widget.fetchStatus();
+    setState(() {
+      _status = nextStatus;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(_status);
+  }
+}
+```
+
+Nếu bạn gắn `BrokenTicketStatusCard` lên màn hình với một `Completer<String>()` chưa hoàn tất, sau đó gỡ widget khỏi cây (tương đương người dùng bấm Back) rồi mới gọi `completer.complete('Đã xử lý')`, Flutter lập tức ném `FlutterError`.
+
+### Đọc stack trace bất đồng bộ và dấu hiệu vòng đời
+
+Khác với lỗi layout, lỗi `setState() called after dispose()` cho bạn một **stack trace cực kỳ ngắn và chỉ đích danh dòng code của bạn** — kèm dấu mốc `<asynchronous suspension>` (ranh giới tạm dừng `await` của Dart).
+
+Hãy đi qua bốn điểm cần đọc trong bản log thực tế bên dưới (ghi nhận trên Flutter 3.50.1):
+
+```code-walkthrough
+title: Giải mã stack trace bất đồng bộ của setState() called after dispose()
+language: text
+snapshots:
+  - id: dispose-trace
+    title: async-error.txt
+    code: |-
+      ══╡ EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK ╞═════════════════
+      The following assertion was thrown running a test:
+      setState() called after dispose(): _BrokenTicketStatusCardState#1c939(lifecycle state: defunct, not mounted)
+      This error happens if you call setState() on a State object for a
+      widget that no longer appears in the widget tree (e.g., whose parent
+      widget no longer includes the widget in its build). This error can
+      occur when code calls setState() from a timer, from an animation
+      callback, or after an asynchronous operation (such as an awaited
+      network request or other Future) completes after the widget has been
+      removed from the tree.
+      The preferred solution is to cancel the timer or stop listening to
+      the animation in the dispose() callback. Another solution is to check
+      the "mounted" property of this object before calling setState().
+
+      When the exception was thrown, this was the stack:
+      #0  State.setState.<anonymous closure> (package:flutter/src/widgets/framework.dart:1165:9)
+      #1  State.setState (package:flutter/src/widgets/framework.dart:1202:6)
+      #2  _BrokenTicketStatusCardState._refreshStatus (package:error_reading_lab/error_demos.dart:148:5)
+      <asynchronous suspension>
+steps:
+  - id: defunct-state
+    snapshot: dispose-trace
+    title: 1. Đọc tên State và trạng thái vòng đời
+    description: Thông báo chỉ đích danh _BrokenTicketStatusCardState đang ở trạng thái defunct, not mounted — tức dispose() đã chạy xong và Element của nó đã bị gỡ vĩnh viễn khỏi cây widget.
+    ranges: [[3, 3]]
+  - id: framework-advice
+    snapshot: dispose-trace
+    title: 2. Chú ý thứ tự ưu tiên trong gợi ý của Flutter
+    description: 'Flutter nhấn mạnh hai lớp giải pháp theo đúng thứ tự: ưu tiên hủy Timer/listener trong dispose() trước (tránh giữ tham chiếu gây rò rỉ bộ nhớ), sau đó mới là kiểm tra thuộc tính mounted trước khi gọi setState().'
+    ranges: [[7, 13]]
+  - id: skip-framework-frames
+    snapshot: dispose-trace
+    title: 3. Bỏ qua các frame nội bộ của Flutter
+    description: Frame #0 và #1 nằm trong package:flutter/src/widgets/framework.dart — đây chỉ là chỗ assertion phát nổ bên trong State.setState. Bạn lướt qua ngay.
+    ranges: [[16, 17]]
+  - id: app-frame-async
+    snapshot: dispose-trace
+    title: 4. Dừng ở frame đầu tiên của package app và dấu async
+    description: Frame #2 trỏ thẳng về _BrokenTicketStatusCardState._refreshStatus tại dòng 148 file error_demos.dart. Dòng <asynchronous suspension> ngay bên dưới xác nhận lời gọi này diễn ra sau một khoảng chờ await.
+    ranges: [[18, 19]]
+```
+
+Một chi tiết đáng lưu ý khi bạn viết test cho lỗi này: lỗi layout đi qua `FlutterError.onError`, còn một hàm `async` không được `await` (như `_refreshStatus()` gọi trong `initState()`) sẽ ném `FlutterError` dưới dạng **uncaught async error** ra Dart `Zone` (khi chạy app thật sẽ hiện `Unhandled Exception: FlutterError: ...` hoặc đi vào `PlatformDispatcher.instance.onError`; trong widget test cần bọc bằng `runZonedGuarded` nếu bạn muốn bắt và assert đúng lỗi này).
+
+### Chẩn đoán vòng đời State và những cách sửa sai hay thử
+
+Khi màn hình bị gỡ khỏi cây (**unmount**), Flutter gọi `dispose()` và chuyển thuộc tính [`State.mounted`](https://api.flutter.dev/flutter/widgets/State/mounted.html) sang `false`. Nhưng vì Dart không tự hủy `Future`, `Timer` hay `StreamSubscription` đang chạy dở, closure đứng sau `await` (hoặc callback của `Timer`) vẫn giữ tham chiếu tới đối tượng `State` đã chết (`defunct`) và gọi `setState()` khi có kết quả.
+
+Ba cách sửa sai dưới đây xuất hiện rất nhiều trong mã nguồn thực tế:
+
+- **Bọc `try { setState(() { ... }); } catch (_) {}`:** Đây là cách tệ nhất. Nó nuốt luôn cả những lỗi logic thật sự nằm bên trong callback, không hủy bất kỳ `Timer` hay `StreamSubscription` nào đang chạy ngầm và che giấu dấu hiệu rò rỉ bộ nhớ.
+- **Chỉ thêm `if (mounted) setState(...)` mà quên hủy `Timer` / `StreamSubscription` trong `dispose()`:** Nếu màn hình của bạn có `Timer.periodic` để tự làm mới trạng thái mỗi 5 giây hoặc lắng nghe một broadcast `Stream`, việc chỉ kiểm tra `mounted` chỉ giúp khỏi crash — còn `Timer` vẫn tiếp tục chạy nền mãi mãi, liên tục gọi API thừa và níu giữ đối tượng `State` cũ không cho Garbage Collector thu hồi.
+- **Kiểm tra `if (!mounted) return;` rồi nghĩ đã an toàn tuyệt đối cho mọi thao tác async:** Đủ để chặn crash sau `dispose()`, nhưng nếu màn hình vẫn đang mở (`mounted == true`) mà người dùng bấm làm mới hai lần liên tiếp, request cũ về muộn hơn vẫn có thể ghi đè lên kết quả của request mới. Nếu cần xem bức tranh đầy đủ về các callback vòng đời và cách chặn dữ liệu cũ đè mới, bạn có thể tham khảo thêm bài [StatefulWidget và vòng đời](/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/).
+
+### Hủy tài nguyên, kiểm tra mounted và cách kiểm chứng
+
+Quy tắc gọn gàng để xử lý dứt điểm lỗi này gồm hai phần đi cùng nhau:
+
+1. **Hủy mọi nguồn phát sự kiện trong `dispose()`:** `Timer`, `StreamSubscription`, `AnimationController`, `ScrollController`, `TextEditingController` hoặc listener gắn vào `ChangeNotifier`.
+2. **Kiểm tra `if (!mounted) return;` ngay sau mỗi `await` trước khi chạm `setState()` (hoặc `context.mounted` nếu dùng `BuildContext` bên ngoài `State`):** Kết hợp thêm một biến đếm `_requestId` tăng dần nếu tác vụ có thể được kích hoạt lại nhiều lần.
+
+```code-diff
+title: Hủy Timer trong dispose(), kiểm tra mounted và bỏ qua phản hồi cũ sau await
+language: dart
+view: split
+before:
+  label: Trước — Gọi setState() vô điều kiện sau await, không dọn tài nguyên
+  code: |-
+    class _BrokenTicketStatusCardState extends State<BrokenTicketStatusCard> {
+      String _status = 'Đang kiểm tra...';
+
+      @override
+      void initState() {
+        super.initState();
+        _refreshStatus();
+      }
+
+      Future<void> _refreshStatus() async {
+        final nextStatus = await widget.fetchStatus();
+        setState(() {
+          _status = nextStatus;
+        });
+      }
+
+      @override
+      Widget build(BuildContext context) {
+        return Text(_status);
+      }
+    }
+after:
+  label: Sau — Hủy Timer ở dispose(), kiểm tra mounted và đối chiếu requestId
+  code: |-
+    class _FixedTicketStatusCardState extends State<FixedTicketStatusCard> {
+      String _status = 'Đang kiểm tra...';
+      Timer? _pollTimer;
+      int _requestId = 0;
+
+      @override
+      void initState() {
+        super.initState();
+        _refreshStatus();
+        final interval = widget.pollInterval;
+        if (interval != null) {
+          _pollTimer = Timer.periodic(interval, (_) => _refreshStatus());
+        }
+      }
+
+      Future<void> _refreshStatus() async {
+        final currentId = ++_requestId;
+        final nextStatus = await widget.fetchStatus();
+        if (!mounted || currentId != _requestId) return;
+        setState(() {
+          _status = nextStatus;
+        });
+      }
+
+      @override
+      void dispose() {
+        _pollTimer?.cancel();
+        super.dispose();
+      }
+
+      @override
+      Widget build(BuildContext context) {
+        return Text(_status);
+      }
+    }
+```
+
+Để kiểm chứng bản sửa thật sự chặt, bài widget test nên kiểm tra cùng lúc **hai thứ**: hoàn tất `Completer` sau khi widget đã bị gỡ khỏi cây (không văng lỗi) và tua đồng hồ test `tester.pump(const Duration(seconds: 15))` để xác nhận `Timer.periodic` đã bị hủy hẳn, không gọi thêm `fetchStatus` lần nào nữa.
+
+## Bảng tra cứu nhanh từ dòng lỗi sang nguyên nhân và bước kiểm chứng
+
+Khi console hiện lỗi mới, bạn có thể đối chiếu nhanh chuỗi nhận diện ở cột đầu tiên để đi thẳng tới tín hiệu cần đọc (bảng kèm thêm hai biến thể họ hàng rất hay xuất hiện cạnh ba lỗi chính):
+
+| Chuỗi nhận diện trong log gốc | Tín hiệu cần soi tiếp | Cách sửa ưu tiên | Cách tự kiểm chứng |
+| --- | --- | --- | --- |
+| `A RenderFlex overflowed by ...` | `The relevant error-causing widget was`, `Axis.horizontal/vertical`, dòng `constraints:` | Bọc con linh hoạt bằng `Expanded`/`Flexible` (kèm `overflow`), hoặc đổi sang `Wrap` / widget cuộn nếu nội dung cần cuộn thật | Test ở `physicalSize = Size(320, 600)` và kiểm tra `tester.takeException() == null` |
+| `Vertical/Horizontal viewport was given unbounded ...` | Cuộn lên **ERROR 1**; soi `constraints: ...<=Infinity`, `RenderFlex.performLayout` và `descendants` | Bọc `ListView` bằng `Expanded` trong `Column`/`Row`, hoặc chuyển sang `CustomScrollView` + slivers khi cần cuộn chung | Xác nhận `takeException() == null` và gọi `tester.scrollUntilVisible(...)` tới mục cuối |
+| `RenderFlex children have non-zero flex but incoming ... constraints are unbounded` | `RenderFlex` có `Expanded`/`Flexible` nằm bên trong `SingleChildScrollView` hoặc một `Column`/`Row` cha | Bỏ `Expanded` (hoặc đổi sang `Flexible(fit: FlexFit.loose)` / bỏ `SingleChildScrollView` bao ngoài và dùng `CustomScrollView`) | Test dựng màn hình có nội dung dài hơn viewport, không lỗi layout và cuộn bình thường |
+| `setState() called after dispose()` | Tên lớp `State`, trạng thái `defunct, not mounted`, frame đầu tiên thuộc package app và `<asynchronous suspension>` | Hủy `Timer`/`StreamSubscription`/controller trong `dispose()`; kiểm tra `if (!mounted) return;` sau `await` | Dùng `Completer` hoàn tất sau khi unmount widget và tua `pump(Duration(...))` kiểm tra `Timer` không chạy thêm |
+| `setState() or markNeedsBuild() called during build` | Frame đầu tiên thuộc package app gọi `setState`, `showDialog` hoặc `Navigator` trực tiếp từ `build()` | Chuyển logic sang sự kiện người dùng, `initState()`, hoặc trì hoãn qua `WidgetsBinding.instance.addPostFrameCallback` nếu thật sự cần chạy sau frame | Pump widget nhiều lần (kèm rebuild từ cha) và xác nhận không có exception trong pha build |
+
+## Lỗi dễ gặp khi tự gỡ lỗi và đọc log Flutter
+
+Kể cả khi đã hiểu lý thuyết layout và vòng đời `State`, bốn thói quen dưới đây vẫn rất dễ làm bạn mất thời gian oan:
+
+- **Đọc từ đáy terminal lên thay vì cuộn lên lỗi #1:** Với lỗi layout, 90% nội dung ở cuối console là lỗi dây chuyền (`hasSize`, `RenderBox was not laid out`, thậm chí `Null check operator`). Luôn bắt đầu từ khối lỗi đầu tiên xuất hiện sau thao tác vừa chạy.
+- **Chỉ tin dòng `The relevant error-causing widget was:` mà bỏ qua khối `RenderObject`:** Ở lỗi overflow dòng này thường trỏ đúng file của bạn, nhưng ở lỗi unbounded viewport hoặc lỗi nằm trong widget bọc bởi Material/Cupertino, nó có thể trỏ vào `StretchingOverscrollIndicator` hay `CustomMultiChildLayout` bên trong SDK. Khi đó, hãy đọc `constraints:` và cây `descendants` ở cuối khối lỗi (hoặc mở Flutter Inspector).
+- **Chỉ kiểm tra bản sửa layout trên kích thước màn hình rộng mặc định:** `flutter test` dùng khung hình mặc định `800×600` (ngang như máy tính bảng), nên một `Row` bị tràn trên điện thoại `320px` vẫn pass trắng tinh nếu bạn không chủ động thu hẹp `tester.view.physicalSize`.
+- **Dùng `flutter test` nhưng quên khôi phục `FlutterError.onError` và `tester.view`:** Nếu bạn gán lại `FlutterError.onError` hoặc đổi `tester.view.physicalSize` để tái hiện lỗi trong một bài test mà không đăng ký `addTearDown(...)`, các bài test chạy sau đó sẽ nhận nhầm trạng thái cũ và báo kết quả sai lệch.
+
+## Tự kiểm bằng bộ widget test
+
+Cách chắc chắn nhất để không bao giờ phải gỡ đi gỡ lại cùng một lỗi là **viết test tái hiện được đúng lỗi gốc trước, rồi khóa bản sửa bằng test thứ hai**. Bộ kiểm thử 6 kịch bản dưới đây chạy hoàn toàn độc lập, không cần thiết bị thật hay mạng.
+
+### Tạo dự án tạm và chạy bộ kiểm chứng 6 kịch bản
+
+<Steps>
+<Step>
+
+#### Tạo dự án Flutter tạm ngoài repo chính
+
+Tạo một thư mục tạm để tránh trộn mã thực hành vào dự án hiện tại của bạn:
+
+```bash
+mkdir -p /tmp/error_reading_lab && cd /tmp/error_reading_lab
+flutter create --project-name error_reading_lab .
+```
+
+</Step>
+<Step>
+
+#### Tạo file `lib/error_demos.dart` chứa cả 3 cặp widget lỗi và bản sửa
+
+Ghi đầy đủ 6 widget (`BrokenTicketHeaderRow`, `FixedTicketHeaderRow`, `BrokenTicketActivityBody`, `FixedTicketActivityBody`, `BrokenTicketStatusCard`, `FixedTicketStatusCard`) vào `lib/error_demos.dart`:
+
+```dart
+import 'dart:async';
+import 'package:material_ui/material_ui.dart';
+
+class BrokenTicketHeaderRow extends StatelessWidget {
+  const BrokenTicketHeaderRow({
+    super.key,
+    required this.title,
+    required this.priorityLabel,
+  });
+
+  final String title;
+  final String priorityLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Row(
+        children: [
+          const Icon(Icons.confirmation_number_outlined, size: 20),
+          const SizedBox(width: 8),
+          Text(title),
+          const SizedBox(width: 8),
+          Chip(label: Text(priorityLabel)),
+        ],
+      ),
+    );
+  }
+}
+
+class FixedTicketHeaderRow extends StatelessWidget {
+  const FixedTicketHeaderRow({
+    super.key,
+    required this.title,
+    required this.priorityLabel,
+  });
+
+  final String title;
+  final String priorityLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Row(
+        children: [
+          const Icon(Icons.confirmation_number_outlined, size: 20),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Chip(label: Text(priorityLabel)),
+        ],
+      ),
+    );
+  }
+}
+
+class BrokenTicketActivityBody extends StatelessWidget {
+  const BrokenTicketActivityBody({
+    super.key,
+    required this.comments,
+  });
+
+  final List<String> comments;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Padding(
+          padding: EdgeInsets.all(16),
+          child: Text('Lịch sử cập nhật phiếu #402'),
+        ),
+        ListView.builder(
+          itemCount: comments.length,
+          itemBuilder: (context, index) => ListTile(
+            title: Text(comments[index]),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class FixedTicketActivityBody extends StatelessWidget {
+  const FixedTicketActivityBody({
+    super.key,
+    required this.comments,
+  });
+
+  final List<String> comments;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Padding(
+          padding: EdgeInsets.all(16),
+          child: Text('Lịch sử cập nhật phiếu #402'),
+        ),
+        Expanded(
+          child: ListView.builder(
+            itemCount: comments.length,
+            itemBuilder: (context, index) => ListTile(
+              title: Text(comments[index]),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class BrokenTicketStatusCard extends StatefulWidget {
+  const BrokenTicketStatusCard({
+    super.key,
+    required this.fetchStatus,
+  });
+
+  final Future<String> Function() fetchStatus;
+
+  @override
+  State<BrokenTicketStatusCard> createState() => _BrokenTicketStatusCardState();
+}
+
+class _BrokenTicketStatusCardState extends State<BrokenTicketStatusCard> {
+  String _status = 'Đang kiểm tra...';
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshStatus();
+  }
+
+  Future<void> _refreshStatus() async {
+    final nextStatus = await widget.fetchStatus();
+    setState(() {
+      _status = nextStatus;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(_status);
+  }
+}
+
+class FixedTicketStatusCard extends StatefulWidget {
+  const FixedTicketStatusCard({
+    super.key,
+    required this.fetchStatus,
+    this.pollInterval,
+  });
+
+  final Future<String> Function() fetchStatus;
+  final Duration? pollInterval;
+
+  @override
+  State<FixedTicketStatusCard> createState() => _FixedTicketStatusCardState();
+}
+
+class _FixedTicketStatusCardState extends State<FixedTicketStatusCard> {
+  String _status = 'Đang kiểm tra...';
+  Timer? _pollTimer;
+  int _requestId = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshStatus();
+    final interval = widget.pollInterval;
+    if (interval != null) {
+      _pollTimer = Timer.periodic(interval, (_) => _refreshStatus());
+    }
+  }
+
+  Future<void> _refreshStatus() async {
+    final currentId = ++_requestId;
+    final nextStatus = await widget.fetchStatus();
+    if (!mounted || currentId != _requestId) return;
+    setState(() {
+      _status = nextStatus;
+    });
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(_status);
+  }
+}
+```
+
+</Step>
+<Step>
+
+#### Thêm file `test/error_verification_test.dart`
+
+Mỗi nhóm gồm một bài test bắt đúng thông điệp lỗi gốc của phiên bản lỗi và một bài test xác nhận phiên bản sửa vượt qua cùng điều kiện khắt khe:
+
+```dart
+import 'dart:async';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:error_reading_lab/error_demos.dart';
+
+void main() {
+  group('1. RenderFlex overflow', () {
+    testWidgets('bản lỗi phát sinh RenderFlex overflow ở bề rộng 320px',
+        (tester) async {
+      final errors = <FlutterErrorDetails>[];
+      final originalOnError = FlutterError.onError;
+      FlutterError.onError = errors.add;
+      addTearDown(() => FlutterError.onError = originalOnError);
+
+      tester.view.physicalSize = const Size(320, 600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: BrokenTicketHeaderRow(
+              title:
+                  'Khách hàng không nhận được email xác nhận thanh toán đơn hàng #402',
+              priorityLabel: 'Khẩn cấp',
+            ),
+          ),
+        ),
+      );
+
+      expect(errors, isNotEmpty);
+      expect(
+        errors.first.exceptionAsString(),
+        contains('A RenderFlex overflowed by'),
+      );
+    });
+
+    testWidgets('bản sửa không overflow ở bề rộng 320px và giữ hiển thị chip',
+        (tester) async {
+      tester.view.physicalSize = const Size(320, 600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: FixedTicketHeaderRow(
+              title:
+                  'Khách hàng không nhận được email xác nhận thanh toán đơn hàng #402',
+              priorityLabel: 'Khẩn cấp',
+            ),
+          ),
+        ),
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Khẩn cấp'), findsOneWidget);
+      final rowSize = tester.getSize(find.byType(Row));
+      expect(rowSize.width, lessThanOrEqualTo(288.0));
+    });
+  });
+
+  group('2. Vertical viewport unbounded height', () {
+    testWidgets(
+        'bản lỗi phát sinh lỗi gốc unbounded height kéo theo nhiều lỗi dây chuyền',
+        (tester) async {
+      final errors = <FlutterErrorDetails>[];
+      final originalOnError = FlutterError.onError;
+      FlutterError.onError = errors.add;
+      addTearDown(() => FlutterError.onError = originalOnError);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: BrokenTicketActivityBody(
+              comments: List.generate(20, (i) => 'Cập nhật #$i'),
+            ),
+          ),
+        ),
+      );
+
+      expect(errors.length, greaterThan(1));
+      expect(
+        errors.first.exceptionAsString(),
+        contains('Vertical viewport was given unbounded height'),
+      );
+    });
+
+    testWidgets('bản sửa bọc Expanded hiển thị và cuộn được bình thường',
+        (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: FixedTicketActivityBody(
+              comments: List.generate(50, (i) => 'Cập nhật #$i'),
+            ),
+          ),
+        ),
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Cập nhật #0'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('Cập nhật #40'),
+        300,
+        scrollable: find.byType(Scrollable),
+      );
+      expect(find.text('Cập nhật #40'), findsOneWidget);
+    });
+  });
+
+  group('3. setState() called after dispose()', () {
+    testWidgets('bản lỗi ném FlutterError khi Future hoàn tất sau khi unmount',
+        (tester) async {
+      final completer = Completer<String>();
+      Object? uncaughtError;
+
+      await runZonedGuarded(() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: BrokenTicketStatusCard(
+                fetchStatus: () => completer.future,
+              ),
+            ),
+          ),
+        );
+
+        await tester.pumpWidget(
+          const MaterialApp(home: Scaffold(body: SizedBox())),
+        );
+
+        completer.complete('Đã xử lý');
+        await tester.pump();
+      }, (error, stack) {
+        uncaughtError = error;
+      });
+
+      expect(uncaughtError, isA<FlutterError>());
+      expect(
+        uncaughtError.toString(),
+        contains('setState() called after dispose()'),
+      );
+    });
+
+    testWidgets('bản sửa kiểm tra mounted và hủy Timer sạch khi unmount',
+        (tester) async {
+      final completer = Completer<String>();
+      var fetchCount = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: FixedTicketStatusCard(
+              pollInterval: const Duration(seconds: 5),
+              fetchStatus: () {
+                fetchCount++;
+                return completer.future;
+              },
+            ),
+          ),
+        ),
+      );
+
+      expect(fetchCount, 1);
+
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: SizedBox())),
+      );
+
+      completer.complete('Đã xử lý');
+      await tester.pump(const Duration(seconds: 15));
+
+      expect(tester.takeException(), isNull);
+      expect(fetchCount, 1);
+    });
+  });
+}
+```
+
+</Step>
+<Step>
+
+#### Chạy phân tích tĩnh và bộ test
+
+Xóa file mẫu `test/widget_test.dart` mặc định (nếu còn), sau đó chạy `flutter analyze` và `flutter test -r expanded`:
+
+```terminal-session
+title: Kiểm chứng tĩnh và chạy 6 bài widget test trên Flutter 3.50.1
+context:
+  kind: local
+  cwd: /tmp/error_reading_lab
+steps:
+  - id: analyze
+    title: Kiểm tra cảnh báo phân tích tĩnh
+    command: flutter analyze
+    outputs:
+      - stream: stdout
+        text: |-
+          Analyzing error_reading_lab...
+          No issues found! (ran in 0.7s)
+    expected: Không có cảnh báo hoặc lỗi biên dịch nào.
+    exitCode: 0
+  - id: test
+    title: Chạy toàn bộ 6 bài test tái hiện và xác minh bản sửa
+    command: flutter test test/error_verification_test.dart -r expanded
+    outputs:
+      - stream: stdout
+        text: |-
+          00:00 +0: loading /tmp/error_reading_lab/test/error_verification_test.dart
+          00:00 +0: 1. RenderFlex overflow bản lỗi phát sinh RenderFlex overflow ở bề rộng 320px
+          00:00 +1: 1. RenderFlex overflow bản sửa không overflow ở bề rộng 320px và giữ hiển thị chip
+          00:00 +2: 2. Vertical viewport unbounded height bản lỗi phát sinh lỗi gốc unbounded height kéo theo nhiều lỗi dây chuyền
+          00:00 +3: 2. Vertical viewport unbounded height bản sửa bọc Expanded hiển thị và cuộn được bình thường
+          00:00 +4: 3. setState() called after dispose() bản lỗi ném FlutterError khi Future hoàn tất sau khi unmount
+          00:00 +5: 3. setState() called after dispose() bản sửa kiểm tra mounted và hủy Timer sạch khi unmount
+          00:00 +6: All tests passed!
+    expected: Cả 6 kịch bản đều pass — chứng minh tái hiện đúng 3 lỗi gốc và cả 3 bản sửa đều ổn định.
+    exitCode: 0
+```
+
+</Step>
+</Steps>
+
+### Checklist tự kiểm trước khi đóng lỗi
+
+Trước khi kết thúc một lần sửa lỗi layout hoặc state trong dự án thật, tự rà nhanh bốn câu hỏi sau:
+
+- [ ] Bạn đã đọc đúng **khối lỗi đầu tiên** trong console chứ không phải lỗi dây chuyền `hasSize` hay `Null check operator` ở đáy terminal chưa?
+- [ ] Với lỗi layout, bạn đã kiểm tra bản sửa trên **màn hình hẹp** (ví dụ `320px`) hoặc **cỡ chữ lớn** thay vì chỉ nhìn trên máy ảo mặc định chưa?
+- [ ] Với lỗi viewport unbounded, bạn đã chắc chắn mình không bật nhầm `shrinkWrap: true` lên danh sách dài làm mất lazy build chưa?
+- [ ] Với lỗi `setState() called after dispose()`, bạn đã hủy `Timer`/`StreamSubscription`/controller trong `dispose()` chứ không chỉ vá `if (mounted)` hoặc nuốt lỗi bằng `try/catch` chưa?
+
+## Tài liệu tham khảo và bài tiếp theo
+
+- [Common Flutter errors — docs.flutter.dev](https://docs.flutter.dev/testing/common-errors) — danh mục các lỗi phổ biến nhất của Flutter kèm giải thích nguyên nhân và hướng xử lý chính thức.
+- [Understanding constraints — docs.flutter.dev](https://docs.flutter.dev/ui/layout/constraints) — quy tắc cốt lõi "Constraints go down. Sizes go up. Parent sets position." đứng sau mọi lỗi `RenderFlex` và `Viewport`.
+- [Debug Flutter apps from code — docs.flutter.dev](https://docs.flutter.dev/testing/code-debugging) — các cờ gỡ lỗi layout trong mã nguồn như `debugPaintSizeEnabled` và `debugDumpRenderTree()`.
+- Tài liệu API chính thức: [`FlutterErrorDetails`](https://api.flutter.dev/flutter/foundation/FlutterErrorDetails-class.html), [`RenderFlex`](https://api.flutter.dev/flutter/rendering/RenderFlex-class.html) và [`State.mounted`](https://api.flutter.dev/flutter/widgets/State/mounted.html).
+
+<Cards>
+  <Card
+    title="Debug với Flutter DevTools"
+    href="/docs/xu-ly-su-co/devtools/"
+    description="Kết hợp Flutter Inspector, Logging, Debugger và Memory view khi bản log đơn lẻ chưa đủ."
+  />
+  <Card
+    title="Jank và bộ nhớ"
+    href="/docs/xu-ly-su-co/jank-va-memory/"
+    description="Đo thời gian dựng frame, phát hiện cấp phát bất thường và rò rỉ bộ nhớ."
+  />
+  <Card
+    title="Lỗi SDK, Gradle và Xcode"
+    href="/docs/xu-ly-su-co/loi-sdk-va-build/"
+    description="Đọc log và kiểm tra đồng bộ SDK, toolchain và cấu hình bản build."
+  />
+  <Card
+    title="Unit, widget và integration test"
+    href="/docs/kiem-thu-va-phat-hanh/unit-widget-integration-test/"
+    description="Viết bộ kiểm thử tự động để khóa các lỗi đã sửa không tái phát."
+  />
+</Cards>

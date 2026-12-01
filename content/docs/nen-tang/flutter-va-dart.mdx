@@ -3,8 +3,448 @@ title: "Flutter SDK và Dart là gì?"
 description: "Phân biệt ngôn ngữ Dart, Flutter SDK và các lớp của Flutter."
 ---
 
-Phân biệt ngôn ngữ Dart, Flutter SDK và các lớp của Flutter.
+Mở một dự án tạo bằng `flutter create`, bạn thấy ngay một điều dễ gây rối: mọi file mã nguồn đều có đuôi `.dart`, terminal lúc dùng lệnh `flutter`, lúc lại gọi `dart`, còn trong `lib/main.dart` thì `int`, `final`, `const` nằm chen chúc cạnh `Widget`, `Scaffold` và `setState`. Nếu không tách rõ phần nào là ngôn ngữ, phần nào là framework, bạn rất dễ tra nhầm tài liệu, gõ nhầm lệnh, hoặc không biết phải sửa ở đâu khi giao diện đứng yên.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Bài này dùng một thay đổi nhỏ trong ứng dụng bộ đếm mặc định để vạch rõ ranh giới giữa **Dart** và **Flutter SDK**. Sau khi đọc xong, bạn có thể nhìn vào một đoạn mã Flutter và chỉ ra đâu là Dart, đâu là Flutter, biết khi nào dùng lệnh `dart` hay `flutter`, và chọn được bước học tiếp theo phù hợp.
+
+<Callout type="info" title="Phạm vi bài này">
+  Bài này dừng ở mức nhận diện vai trò giữa ngôn ngữ Dart, Flutter framework và công cụ dòng lệnh để bạn bắt tay vào học mà không rối. Chi tiết cách Flutter Engine, Impeller, Embedder và ba cây `Widget` – `Element` – `RenderObject` vẽ từng khung hình nằm ở bài [Kiến trúc Flutter](/docs/nen-tang/kien-truc-flutter/). Các lệnh và đoạn mã trong bài đã được kiểm chứng trên Flutter 3.50.1 (kèm Dart 3.14.0).
 </Callout>
+
+## Mục lục
+
+- [Một thay đổi nhỏ trong app đếm để tách ranh giới](#một-thay-đổi-nhỏ-trong-app-đếm-để-tách-ranh-giới)
+  - [Dòng nào là Dart, dòng nào là Flutter?](#dòng-nào-là-dart-dòng-nào-là-flutter)
+- [Dart và Flutter SDK gồm những gì?](#dart-và-flutter-sdk-gồm-những-gì)
+  - [Khi cài Flutter SDK, bạn đã có sẵn Dart SDK](#khi-cài-flutter-sdk-bạn-đã-có-sẵn-dart-sdk)
+- [Flutter khác Dart CLI ở đâu?](#flutter-khác-dart-cli-ở-đâu)
+  - [Chạy thử để thấy khác biệt giữa lệnh dart và flutter](#chạy-thử-để-thấy-khác-biệt-giữa-lệnh-dart-và-flutter)
+- [Những lỗi dễ gặp khi mới bắt đầu](#những-lỗi-dễ-gặp-khi-mới-bắt-đầu)
+- [Tự kiểm nhanh sau bài này](#tự-kiểm-nhanh-sau-bài-này)
+  - [Đối chiếu vị trí của `flutter` và `dart`](#đối-chiếu-vị-trí-của-flutter-và-dart)
+  - [Chạy logic bộ đếm bằng Dart thuần](#chạy-logic-bộ-đếm-bằng-dart-thuần)
+  - [Nối vào giao diện và chạy `dart analyze` cùng `flutter test`](#nối-vào-giao-diện-và-chạy-dart-analyze-cùng-flutter-test)
+  - [Tự phân loại hai tình huống](#tự-phân-loại-hai-tình-huống)
+- [Người mới nên học tiếp gì?](#người-mới-nên-học-tiếp-gì)
+
+## Một thay đổi nhỏ trong app đếm để tách ranh giới
+
+Ứng dụng mặc định của `flutter create` chỉ có một nút dấu cộng (`+`) để tăng số đếm lên `1` sau mỗi lần bấm. Bây giờ giả sử bạn muốn sửa app đó theo hai yêu cầu nhỏ: mỗi lần bấm nút, số đếm tăng thêm `2` và quay về `0` nếu vượt quá `10`; đồng thời đổi dòng chữ mô tả trên màn hình để người dùng biết quy luật mới.
+
+Thay vì viết thẳng công thức cộng vào nút bấm, bạn tách phần tính toán sang một file riêng `lib/counter_logic.dart`:
+
+```dart
+int nextCount(int current, {int step = 1, int max = 10}) {
+  final next = current + step;
+  return next > max ? 0 : next;
+}
+```
+
+Đoạn mã trên không nhắc gì đến màn hình, nút bấm hay màu sắc. Nó chỉ nhận vào con số hiện tại, cộng thêm bước nhảy `step`, rồi trả về `0` nếu vượt ngưỡng `max`.
+
+Tiếp theo, bạn nối hàm `nextCount` đó vào `_MyHomePageState` trong `lib/main.dart` và cập nhật dòng chữ hiển thị. Bản so sánh dưới đây cho thấy đúng ba dòng thay đổi so với lớp `_MyHomePageState` mặc định (đã rút gọn chú thích mẫu để dễ theo dõi):
+
+```code-diff
+title: Thay đổi trong _MyHomePageState (lib/main.dart)
+language: dart
+contextLines: 2
+wordDiff: true
+before:
+  label: Mặc định
+  code: |-
+    class _MyHomePageState extends State<MyHomePage> {
+      int _counter = 0;
+
+      void _incrementCounter() {
+        setState(() {
+          _counter++;
+        });
+      }
+
+      @override
+      Widget build(BuildContext context) {
+        return Scaffold(
+          appBar: AppBar(title: Text(widget.title)),
+          body: Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Text('You have pushed the button this many times:'),
+                Text(
+                  '$_counter',
+                  style: Theme.of(context).textTheme.headlineMedium,
+                ),
+              ],
+            ),
+          ),
+          floatingActionButton: FloatingActionButton(
+            onPressed: _incrementCounter,
+            tooltip: 'Increment',
+            child: const Icon(Icons.add),
+          ),
+        );
+      }
+    }
+after:
+  label: Sau khi sửa
+  code: |-
+    class _MyHomePageState extends State<MyHomePage> {
+      int _counter = 0;
+
+      void _incrementCounter() {
+        setState(() {
+          _counter = nextCount(_counter, step: 2, max: 10);
+        });
+      }
+
+      @override
+      Widget build(BuildContext context) {
+        return Scaffold(
+          appBar: AppBar(title: Text(widget.title)),
+          body: Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Text('Giá trị hiện tại (tăng +2, quay về 0 sau 10):'),
+                Text(
+                  '$_counter',
+                  style: Theme.of(context).textTheme.headlineMedium,
+                ),
+              ],
+            ),
+          ),
+          floatingActionButton: FloatingActionButton(
+            onPressed: _incrementCounter,
+            tooltip: 'Tăng thêm 2',
+            child: const Icon(Icons.add),
+          ),
+        );
+      }
+    }
+```
+
+Tách `nextCount` ra khỏi `lib/main.dart` không phải để bày vẽ cấu trúc sớm, mà để bạn nhìn thấy ngay ranh giới: file `lib/counter_logic.dart` sống hoàn toàn nhờ **Dart**, còn `lib/main.dart` dùng **Flutter** để lắng nghe cú bấm nút và vẽ lại con số lên màn hình.
+
+### Dòng nào là Dart, dòng nào là Flutter?
+
+Hãy đi qua từng đoạn trong hai file vừa sửa để soi rõ ranh giới này. Khi bạn bấm qua từng bước bên dưới, chú ý cách cú pháp ngôn ngữ và các lớp giao diện đan xen ngay trên cùng một dòng code.
+
+```code-walkthrough
+title: Phân biệt Dart và Flutter trong app đếm
+language: dart
+snapshots:
+  - id: logic
+    title: lib/counter_logic.dart
+    code: |-
+      int nextCount(int current, {int step = 1, int max = 10}) {
+        final next = current + step;
+        return next > max ? 0 : next;
+      }
+  - id: ui
+    title: lib/main.dart (trích đoạn)
+    code: |-
+      import 'package:material_ui/material_ui.dart';
+      import 'counter_logic.dart';
+
+      void main() {
+        runApp(const MyApp());
+      }
+
+      class _MyHomePageState extends State<MyHomePage> {
+        int _counter = 0;
+
+        void _incrementCounter() {
+          setState(() {
+            _counter = nextCount(_counter, step: 2, max: 10);
+          });
+        }
+
+        @override
+        Widget build(BuildContext context) {
+          return Scaffold(
+            body: Center(
+              child: Text('$_counter'),
+            ),
+            floatingActionButton: FloatingActionButton(
+              onPressed: _incrementCounter,
+              child: const Icon(Icons.add),
+            ),
+          );
+        }
+      }
+steps:
+  - id: dart-pure
+    snapshot: logic
+    title: Thuần Dart — không phụ thuộc Flutter
+    description: Kiểu int, tham số đặt tên có giá trị mặc định ({int step = 1, int max = 10}), từ khóa final và toán tử ba ngôi đều thuộc ngôn ngữ Dart. File này không import bất kỳ thư viện giao diện nào.
+    ranges: [[1, 4]]
+  - id: entry-point
+    snapshot: ui
+    title: main() là của Dart, runApp() là của Flutter
+    description: Mọi chương trình Dart đều khởi chạy từ hàm main(). Dòng 1 đưa gói giao diện Material vào file, còn runApp() ở dòng 5 là hàm của Flutter framework dùng để gắn widget gốc MyApp lên khung hiển thị.
+    ranges: [[1, 2], [4, 6]]
+  - id: state-and-field
+    snapshot: ui
+    title: Lớp State của Flutter, biến _counter của Dart
+    description: Cú pháp class, extends, kiểu int và quy ước dấu gạch dưới _ (giới hạn phạm vi trong file/thư viện) là của Dart. Lớp State<MyHomePage> thuộc Flutter framework để giữ trạng thái qua các lần dựng lại UI.
+    ranges: [[8, 9]]
+  - id: dart-in-setstate
+    snapshot: ui
+    title: setState() của Flutter bọc quanh phép tính Dart
+    description: nextCount() chỉ tính ra số mới trong bộ nhớ. Hàm setState() của Flutter nhận một hàm ẩn danh (closure) của Dart, chạy phép gán đó rồi đánh dấu màn hình cần gọi lại build().
+    ranges: [[11, 15]]
+  - id: widget-tree
+    snapshot: ui
+    title: Cây widget của Flutter viết bằng cú pháp Dart
+    description: Scaffold, Center, Text, FloatingActionButton và BuildContext là các lớp thuộc Flutter. Nhưng tham số đặt tên (body:, onPressed:), truyền tham chiếu hàm _incrementCounter, const và chuỗi nội suy '$_counter' đều là tính năng của Dart.
+    ranges: [[18, 28]]
+```
+
+Nhìn theo cách này, bạn có thể áp dụng một quy tắc phân loại rất gọn mỗi khi sửa app:
+
+- **Muốn đổi luật tính toán, kiểu dữ liệu, kiểm tra điều kiện hay gọi bất đồng bộ?** Đó là chuyện của **Dart**. Bạn tra tài liệu ở [dart.dev](https://dart.dev/overview) hoặc [api.dart.dev](https://api.dart.dev/).
+- **Muốn đổi bố cục, màu sắc, phản hồi chạm hay làm giao diện tự vẽ lại khi dữ liệu đổi?** Đó là chuyện của **Flutter framework**. Bạn tra tài liệu ở [docs.flutter.dev](https://docs.flutter.dev/) hoặc [api.flutter.dev](https://api.flutter.dev/).
+
+<Callout type="info" title="Về dòng import package:material_ui/material_ui.dart">
+  Trong các dự án tạo từ Flutter 3.47 trở lên (như Flutter 3.50.1 dùng trong bài), template `flutter create` import `package:material_ui/material_ui.dart`. Nếu bạn đọc tài liệu hoặc mở dự án Flutter cũ hơn, bạn sẽ thấy `package:flutter/material.dart`. Hai gói này đóng cùng một vai trò là lớp widget Material của Flutter; phần giải thích ranh giới Dart – Flutter không thay đổi.
+</Callout>
+
+## Dart và Flutter SDK gồm những gì?
+
+Nhiều người mới hay nghĩ Dart và Flutter là hai công cụ ngang hàng, cài song song với nhau. Thực tế thì **Dart là ngôn ngữ lập trình** đi kèm bộ **SDK** (Software Development Kit — bộ công cụ phát triển gồm trình biên dịch, thư viện lõi và dòng lệnh) của riêng nó. Còn **Flutter SDK** là bộ công cụ phát triển ứng dụng đóng gói sẵn Dart SDK ở bên trong, bổ sung thêm **framework** (khung dựng giao diện bằng widget), công cụ dòng lệnh `flutter` và lớp lõi đồ họa để chạy trên nhiều hệ điều hành.
+
+Nói nôm na theo kiểu bếp núc: Dart giống như ngôn ngữ công thức và bộ dao thớt chuẩn, còn Flutter SDK là cả gian bếp hoàn chỉnh gồm luôn bộ dao thớt đó cộng thêm lò nướng và khuôn bánh để ra được thành phẩm trên điện thoại, web hay máy tính. Ví dụ này chỉ đúng ở mức quan hệ bao hàm — ngoài thực tế, một phần lõi vẽ của Flutter không viết bằng Dart mà viết bằng C/C++ để làm việc trực tiếp với phần cứng đồ họa.
+
+Sơ đồ dưới đây đặt **ứng dụng Dart CLI** (chạy dòng lệnh) cạnh **ứng dụng Flutter** để bạn thấy rõ từng mảnh nằm ở đâu trong hệ sinh thái.
+
+```d2 title="Quan hệ giữa Dart SDK, Flutter SDK và hai kiểu ứng dụng"
+direction: down
+
+cli_app: "Ứng dụng Dart CLI\n(ví dụ: bin/counter_cli.dart)"
+flutter_app: "Ứng dụng Flutter\n(ví dụ: lib/main.dart)"
+
+flutter_sdk: "Flutter SDK" {
+  dart_sdk: "Dart SDK đi kèm\n(flutter/bin/cache/dart-sdk)" {
+    dart_lang: "Ngôn ngữ & thư viện lõi\ndart:core, dart:async, dart:io"
+    dart_cli: "Công cụ dart\nformat, analyze, run, pub"
+  }
+
+  framework: "Flutter Framework (viết bằng Dart)\nWidgets, Material/Cupertino, Gestures"
+  flutter_cli: "Công cụ flutter\ncreate, run, test, build, hot reload"
+  runtime: "Engine & Embedder (lớp dưới)\nCung cấp dart:ui, vẽ khung hình\n(chi tiết ở bài Kiến trúc Flutter)"
+}
+
+cli_app -> flutter_sdk.dart_sdk: "Chỉ cần Dart SDK"
+flutter_app -> flutter_sdk.dart_sdk: "Cú pháp, logic, analyze/format"
+flutter_app -> flutter_sdk.framework: "Khai báo widget & state"
+flutter_app -> flutter_sdk.flutter_cli: "Chạy, test, đóng gói app"
+flutter_sdk.framework -> flutter_sdk.runtime: "Gọi xuống qua dart:ui"
+```
+
+Tách sơ đồ ra làm ba phần chính để dễ nhớ:
+
+1. **Dart SDK (ngôn ngữ + thư viện chuẩn + tooling):** Gồm hai trình biên dịch là **JIT** (biên dịch lúc chạy để nạp nhanh khi đang code) và **AOT** (biên dịch trước sang mã máy để bản phát hành chạy mượt), cùng máy ảo **Dart VM**. Đi kèm theo đó là bộ thư viện lõi (`dart:core`, `dart:async`, `dart:io`) và các công cụ dòng lệnh `dart format`, `dart analyze`, `dart pub`, `dart test`.
+2. **Flutter Framework (viết bằng chính Dart):** Là tầng mã bạn làm việc hằng ngày, gồm **widget** (các khối dựng giao diện như `Text`, `Row`, `Column`, `Center`), **state** (dữ liệu thay đổi theo tương tác), hệ thống cử chỉ và bộ giao diện Material / Cupertino. Vì tầng này viết bằng Dart nên bạn có thể bấm thẳng vào định nghĩa của `Scaffold` hay `Text` trong IDE để đọc mã nguồn của chính framework.
+3. **Công cụ `flutter` và các lớp nền (Engine + Embedder):** Công cụ `flutter` điều phối việc tạo dự án, gắn **hot reload** (nạp lại mã vừa sửa mà vẫn giữ nguyên state như giá trị `_counter`), chạy kiểm thử giao diện và đóng gói ra Android, iOS, web hay desktop. Bên dưới framework là **Engine** (cung cấp thư viện `dart:ui` và vẽ đồ họa) và **Embedder** (lớp nối vào từng hệ điều hành). Ở bài này bạn chỉ cần nhớ ranh giới `dart:ui` đó; cách các lớp dưới vận hành chi tiết sẽ được mổ xẻ ở bài [Kiến trúc Flutter](/docs/nen-tang/kien-truc-flutter/).
+
+### Khi cài Flutter SDK, bạn đã có sẵn Dart SDK
+
+Nếu mục tiêu của bạn là học và xây ứng dụng Flutter, **mình khuyên chỉ cài Flutter SDK, không cần cài thêm Dart SDK rời**. Bên trong thư mục cài Flutter có sẵn bản Dart SDK tương thích nằm tại `flutter/bin/cache/dart-sdk`, và thư mục `flutter/bin/` xuất sẵn cả hai lệnh `flutter` lẫn `dart` (xem thêm [Flutter SDK overview](https://docs.flutter.dev/tools/sdk) và [Dart SDK](https://dart.dev/tools/sdk)).
+
+Cài thêm một bản Dart SDK độc lập thường không giúp gì cho dự án Flutter, ngược lại còn dễ làm hai lệnh `flutter` và `dart` trên biến môi trường `PATH` trỏ sang hai phiên bản khác nhau. Chỉ khi bạn phát triển dự án **chỉ có Dart thuần** (CLI, công cụ dòng lệnh, backend server) và không muốn tải cả bộ Flutter SDK thì mới nên cài riêng Dart SDK.
+
+## Flutter khác Dart CLI ở đâu?
+
+Một câu hỏi rất hay xuất hiện ngay khi bạn biết Flutter dùng Dart: *“Đã viết bằng Dart cả, sao không chạy `lib/main.dart` bằng `dart run` cho gọn?”*
+
+Câu trả lời nằm ở môi trường thực thi. **Dart CLI** (chương trình dòng lệnh chạy qua lệnh `dart run`) chạy mã Dart trên Dart VM thuần. Môi trường này có sẵn các thư viện hệ thống như `dart:io` (đọc ghi file, in ra terminal, mở socket) nhưng **không có cửa sổ giao diện và không có thư viện `dart:ui`**.
+
+Trong khi đó, bất kỳ file nào import gói giao diện Flutter (`package:material_ui/material_ui.dart` hay `package:flutter/widgets.dart`) đều kéo theo `dart:ui` — thư viện cầu nối do Flutter Engine cung cấp để vẽ chữ, hình khối và nhận sự kiện chạm. Vì vậy, muốn chạy app Flutter hay chạy widget test, bạn phải đi qua công cụ `flutter` (`flutter run` hoặc `flutter test`) để nó khởi động đúng runtime có `dart:ui`.
+
+| Tiêu chí | Ứng dụng Dart CLI | Ứng dụng Flutter |
+| --- | --- | --- |
+| **SDK tối thiểu** | Dart SDK (hoặc dùng bản kèm trong Flutter SDK) | Flutter SDK (đã gồm Dart SDK) |
+| **Điểm vào chương trình** | `void main()` trong `bin/*.dart`, thường in ra `stdout` | `void main()` trong `lib/main.dart` gọi `runApp(...)` |
+| **Thư viện giao diện / `dart:ui`** | Không có `dart:ui` và không dùng được `package:flutter` | Có đầy đủ `dart:ui` và tầng widget của Flutter |
+| **Lệnh chạy và kiểm thử** | `dart run`, `dart test` | `flutter run`, `flutter test` |
+| **Lệnh định dạng và phân tích mã** | `dart format`, `dart analyze` | Dùng chung `dart format`, `dart analyze` (hoặc `flutter analyze`) |
+| **Phù hợp khi nào** | Script tự động hóa, CLI tool, backend, thư viện logic thuần | Ứng dụng có giao diện đa nền tảng (Android, iOS, web, desktop) |
+
+### Chạy thử để thấy khác biệt giữa lệnh dart và flutter
+
+Lợi ích thực tế của việc tách `lib/counter_logic.dart` ở đầu bài nằm ở đây: bạn có thể viết thêm một file CLI ngắn `bin/counter_cli.dart` ngay trong cùng dự án để chạy thử hàm `nextCount` trên terminal mà không cần bật trình duyệt hay máy ảo.
+
+```dart
+import 'dart:io';
+import 'package:counter_demo/counter_logic.dart';
+
+void main() {
+  var count = 0;
+  for (var i = 0; i < 6; i++) {
+    count = nextCount(count, step: 2, max: 10);
+    stdout.writeln('Lần bấm ${i + 1}: $count');
+  }
+}
+```
+
+Phiên terminal dưới đây ghi lại kết quả chạy thực tế bốn lệnh liên tiếp trên cùng thư mục dự án `counter_demo` (Flutter 3.50.1 / Dart 3.14.0, đã rút gọn đường dẫn máy cục bộ để dễ đọc):
+
+```terminal-session
+title: So sánh hành vi của lệnh dart và flutter trên cùng một dự án
+description: Transcript ghi nhận từ Flutter 3.50.1 và Dart 3.14.0 trên dự án counter_demo; đường dẫn thư mục cục bộ đã được rút gọn.
+context:
+  kind: local
+  label: Flutter 3.50.1 / Dart 3.14.0
+  cwd: ~/counter_demo
+steps:
+  - id: cli-run
+    title: Chạy file Dart thuần bằng dart run
+    command: dart run bin/counter_cli.dart
+    outputs:
+      - stream: stdout
+        text: |-
+          Lần bấm 1: 2
+          Lần bấm 2: 4
+          Lần bấm 3: 6
+          Lần bấm 4: 8
+          Lần bấm 5: 10
+          Lần bấm 6: 0
+    expected: Chạy trực tiếp trên Dart VM, không cần máy ảo hay trình duyệt.
+    exitCode: 0
+  - id: dart-run-flutter
+    title: Thử chạy lib/main.dart bằng dart run (sẽ báo lỗi)
+    command: dart run lib/main.dart
+    outputs:
+      - stream: stderr
+        text: |-
+          <pub-cache>/material_ui-1.12.0/lib/src/animated_icons.dart:13:8: Error: Dart library 'dart:ui' is not available on this platform.
+          import 'dart:ui' as ui show Canvas, Paint, Path, lerpDouble;
+                 ^
+          Context: The unavailable library 'dart:ui' is imported through these packages:
+
+              package:counter_demo => package:material_ui => package:flutter => dart:ui
+              ...
+        annotations:
+          - id: missing-dart-ui
+            title: Dart CLI không có dart:ui
+            description: Môi trường Dart VM thuần không cung cấp thư viện đồ họa dart:ui của Flutter Engine.
+            ranges: [[1, 1]]
+    expected: Dừng với lỗi thiếu dart:ui; muốn chạy giao diện phải dùng flutter run.
+    exitCode: 254
+  - id: dart-analyze
+    title: Phân tích tĩnh mã nguồn bằng công cụ Dart
+    command: dart analyze
+    outputs:
+      - stream: stdout
+        text: |-
+          Analyzing counter_demo...
+          No issues found!
+    expected: Bộ phân tích tĩnh của Dart đọc hiểu được cả dự án Flutter.
+    exitCode: 0
+  - id: flutter-test
+    title: Chạy widget test bằng công cụ Flutter
+    command: flutter test
+    outputs:
+      - stream: stdout
+        text: |-
+          00:00 +0: loading test/widget_test.dart
+          00:00 +0: Tăng +2 mỗi lần bấm và quay về 0 sau 10
+          00:00 +1: All tests passed!
+    expected: Flutter cung cấp môi trường test giả lập giao diện để dựng và bấm thử widget.
+    exitCode: 0
+```
+
+Từ bốn lệnh vừa rồi, bạn có thể gói gọn quy tắc chọn lệnh hằng ngày vào bảng tra cứu dưới đây (xem danh sách đầy đủ ở [flutter CLI reference](https://docs.flutter.dev/reference/flutter-cli)):
+
+| Việc cần làm trong dự án Flutter | Lệnh nên dùng | Ghi chú |
+| --- | --- | --- |
+| Tạo dự án mới | `flutter create <ten_du_an>` | Tạo sẵn cấu trúc Android, iOS, web, desktop tùy cấu hình |
+| Chạy app có giao diện | `flutter run` | Cung cấp runtime Flutter và hỗ trợ hot reload |
+| Chạy widget test / test dùng Flutter | `flutter test` | Chạy được cả unit test thuần Dart lẫn widget test trong dự án Flutter |
+| Tải hoặc thêm thư viện từ [pub.dev](https://pub.dev/) | `flutter pub get` / `flutter pub add <pkg>` | Quản lý cả gói Dart lẫn plugin Flutter có mã native |
+| Định dạng mã nguồn | `dart format .` | Công cụ định dạng chuẩn của Dart SDK |
+| Kiểm tra lỗi tĩnh (static analysis) | `dart analyze` hoặc `flutter analyze` | Cả hai đều kiểm tra lỗi kiểu và luật lint trong `analysis_options.yaml` |
+| Chạy file script Dart thuần (không import Flutter) | `dart run bin/<file>.dart` | Tiện cho script sinh mã hoặc thử nhanh logic độc lập |
+
+Nói ngắn gọn: với mọi thao tác đụng đến **chạy app, test widget, build ra thiết bị hoặc tải package của dự án Flutter**, cứ mặc định gọi `flutter`. Riêng định dạng code (`dart format`), phân tích mã (`dart analyze`) hoặc chạy script thuần không đụng giao diện thì gọi `dart`.
+
+## Những lỗi dễ gặp khi mới bắt đầu
+
+Biết lý thuyết là một chuyện, lúc gõ lệnh thật vẫn có vài cái bẫy lặp đi lặp lại rất đều với người mới.
+
+<Callout type="warn" title="1. Chạy app Flutter bằng dart run lib/main.dart">
+  Nếu màn hình terminal đổ ra hàng loạt lỗi bắt đầu bằng `Error: Dart library 'dart:ui' is not available on this platform`, nguyên nhân gần như chắc chắn là bạn (hoặc nút Run mặc định của editor) vừa chạy file Flutter bằng `dart run` thay vì `flutter run`. Hãy chạy lại bằng `flutter run`, hoặc dùng `flutter test` nếu bạn đang chạy test.
+</Callout>
+
+- **Cài thêm Dart SDK rời khiến `flutter` và `dart` lệch phiên bản.** Triệu chứng thường gặp là lệnh `dart analyze` báo lỗi cú pháp mới mà `flutter` đã hỗ trợ, hoặc ngược lại. Kiểm tra nhanh bằng `which flutter` và `which dart` trên macOS/Linux (hoặc `where flutter` và `where dart` trên Windows): cả hai đường dẫn nên cùng nằm trong thư mục `.../flutter/bin/`. Nếu `dart` trỏ sang một đường dẫn cài rời khác, hãy ưu tiên thư mục `flutter/bin` lên trước trong `PATH` hoặc gỡ bản Dart cài trùng.
+- **Tăng biến `_counter` nhưng quên gọi `setState()`.** Giả sử trong `_incrementCounter()` bạn chỉ viết `_counter = nextCount(_counter, step: 2, max: 10);` mà bỏ mất `setState(() { ... })`. Về mặt Dart, biến `_counter` vẫn đổi giá trị trong bộ nhớ; nhưng về mặt Flutter, không có tín hiệu nào báo cho framework dựng lại giao diện, nên con số trên màn hình đứng im tại `0`.
+- **Dùng `dart test` cho widget test trong dự án Flutter.** Một dự án tạo bằng `flutter create` chỉ khai báo `flutter_test` (từ SDK Flutter) chứ không khai báo `package:test` trong `pubspec.yaml`. Gõ `dart test` sẽ báo thiếu `package:test` (và ngay cả khi có, nó cũng không có `dart:ui` cho widget test). Hãy dùng `flutter test` cho toàn bộ test trong dự án Flutter.
+- **Học nhầm hướng khi tra lỗi.** Nhiều người tìm “Flutter cách lọc danh sách” hoặc “Flutter xử lý null” trong khi đó là tính năng của `List` và null safety trong Dart. Khi câu hỏi không dính tới màn hình hay widget, thêm từ khóa **Dart** thay vì **Flutter** giúp bạn tìm ra câu trả lời chính xác và ngắn gọn hơn nhiều.
+
+## Tự kiểm nhanh sau bài này
+
+Nếu máy bạn đã cài Flutter, hãy dành vài phút chạy bốn bước dưới đây (nếu chưa cài, bạn cứ sang bài cài đặt trước rồi quay lại tự kiểm).
+
+<Steps>
+<Step>
+
+### Đối chiếu vị trí của `flutter` và `dart`
+
+Chạy `flutter --version` cùng `which flutter && which dart` (trên Windows là `where flutter` và `where dart`). Kết quả đạt yêu cầu khi cả hai lệnh nằm trong cùng thư mục `flutter/bin` và phiên bản Dart hiển thị trong `flutter --version` khớp với `dart --version`.
+
+</Step>
+<Step>
+
+### Chạy logic bộ đếm bằng Dart thuần
+
+Tạo dự án thử bằng `flutter create counter_demo`, thêm `lib/counter_logic.dart` và `bin/counter_cli.dart` như ví dụ ở trên, rồi chạy `dart run bin/counter_cli.dart`. Bạn phải thấy chuỗi kết quả `2, 4, 6, 8, 10, 0` in ra ngay trên terminal.
+
+</Step>
+<Step>
+
+### Nối vào giao diện và chạy `dart analyze` cùng `flutter test`
+
+Cập nhật `_MyHomePageState` trong `lib/main.dart` để gọi `nextCount`, sửa `test/widget_test.dart` kiểm tra bước nhảy `+2` và quay về `0` sau `10`, rồi chạy lần lượt `dart analyze` và `flutter test`. Cả hai lệnh phải kết thúc với mã thoát `0` (không lỗi).
+
+</Step>
+<Step>
+
+### Tự phân loại hai tình huống
+
+Thử tự trả lời không cần nhìn lại bài: (1) Nếu muốn bộ đếm không cho phép số âm thì bạn sửa ở lớp Dart hay Flutter? (2) Nếu muốn đổi nút dấu `+` thành hai nút `+` và `-` nằm cạnh nhau thì bạn sửa ở lớp nào? Câu trả lời đúng lần lượt là **Dart** (luật dữ liệu trong `counter_logic.dart`) và **Flutter** (bố cục widget trong `build()`).
+
+</Step>
+</Steps>
+
+## Người mới nên học tiếp gì?
+
+Bạn không cần học thuộc toàn bộ ngôn ngữ Dart rồi mới chạm vào Flutter, nhưng cũng không nên nhảy ngay vào dự án lớn khi chưa vững kiểu dữ liệu và `async/await` của Dart. Cách đi ít tốn công nhất phụ thuộc vào nền tảng hiện tại của bạn:
+
+- **Mới làm quen cả Dart lẫn Flutter (mặc định mình khuyên đi đường này):** Đọc tiếp theo thứ tự trong nhóm Nền tảng — nắm bức tranh tổng thể ở [Kiến trúc Flutter](/docs/nen-tang/kien-truc-flutter/), chọn nơi chạy app đầu tiên ở [Chọn nền tảng đích](/docs/nen-tang/nen-tang-dich/), rồi cài SDK và chạy app tại [Cài Flutter SDK và chạy ứng dụng đầu tiên](/docs/nen-tang/cai-dat-va-chay-ung-dung/). Ngay khi chạy được app đầu tiên, hãy dành thời gian đi qua nhóm [Ngôn ngữ Dart](/docs/dart/) trước khi đào sâu vào widget phức tạp.
+- **Đã quen ngôn ngữ kiểu tĩnh như TypeScript, Java, C#, Kotlin hoặc Swift:** Bạn có thể đọc nhanh [Kiến trúc Flutter](/docs/nen-tang/kien-truc-flutter/) và chạy app mẫu ở bài cài đặt ngay, sau đó học song song [Kiểu dữ liệu và null safety](/docs/dart/kieu-du-lieu-va-null-safety/) với [Widget, Element và BuildContext](/docs/giao-dien/widget-tree/).
+- **Đã từng viết Dart CLI hoặc backend:** Bạn đã nắm xong nửa dưới của sơ đồ; hãy đi thẳng vào [Kiến trúc Flutter](/docs/nen-tang/kien-truc-flutter/) và nhóm [Widget và giao diện](/docs/giao-dien/).
+
+<Cards>
+  <Card
+    title="Kiến trúc Flutter"
+    href="/docs/nen-tang/kien-truc-flutter/"
+    description="Nhận diện cách framework, engine và embedder phối hợp khi dựng khung hình."
+  />
+  <Card
+    title="Chọn nền tảng đích"
+    href="/docs/nen-tang/nen-tang-dich/"
+    description="So sánh Android, iOS, web và desktop để chọn nơi chạy ứng dụng đầu tiên gọn nhất."
+  />
+  <Card
+    title="Cài Flutter SDK và chạy ứng dụng đầu tiên"
+    href="/docs/nen-tang/cai-dat-va-chay-ung-dung/"
+    description="Chuẩn bị môi trường, đọc kết quả flutter doctor và chạy app mẫu có hot reload."
+  />
+  <Card
+    title="Kiểu dữ liệu và null safety"
+    href="/docs/dart/kieu-du-lieu-va-null-safety/"
+    description="Bắt đầu phần ngôn ngữ Dart cốt lõi để viết logic và mô hình dữ liệu chắc tay."
+  />
+</Cards>
+
+Tài liệu chính thức nên mở kèm khi tra cứu: [Flutter SDK overview](https://docs.flutter.dev/tools/sdk), [Flutter architectural overview](https://docs.flutter.dev/resources/architectural-overview), [Dart overview](https://dart.dev/overview), [Dart API reference](https://api.dart.dev/) và [Flutter API reference](https://api.flutter.dev/).

@@ -3,8 +3,1085 @@ title: "Theme và giao diện thích ứng"
 description: "Dùng Material 3, ThemeData và breakpoint theo không gian thực tế."
 ---
 
-Dùng Material 3, ThemeData và breakpoint theo không gian thực tế.
-
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+<Callout type="info" title="Phạm vi và môi trường kiểm chứng">
+  Bài này dùng một màn hình **Bảng nhiệm vụ** làm ví dụ xuyên suốt để bạn tổ chức màu sáng/tối bằng Material 3 (`ThemeData`, `ColorScheme`, `ThemeExtension`) và đổi bố cục theo không gian thực tế (`MediaQuery.sizeOf` kết hợp `LayoutBuilder`). Toàn bộ mã mẫu và 6 widget test trong bài đã được kiểm chứng bằng `flutter analyze` và `flutter test` trên Flutter 3.50.1 / Dart 3.14.0.
 </Callout>
+
+## Mục lục
+
+- [Khi nào giao diện đẹp trên máy mình lại vỡ ở máy người khác?](#khi-nào-giao-diện-đẹp-trên-máy-mình-lại-vỡ-ở-máy-người-khác)
+- [Tổ chức màu sắc với Material 3, ThemeData và ColorScheme](#tổ-chức-màu-sắc-với-material-3-themedata-và-colorscheme)
+  - [Bật chế độ sáng, tối và bám theo hệ thống với ThemeMode](#bật-chế-độ-sáng-tối-và-bám-theo-hệ-thống-với-thememode)
+  - [Màu trạng thái riêng ngoài ColorScheme với ThemeExtension](#màu-trạng-thái-riêng-ngoài-colorscheme-với-themeextension)
+- [Đổi bố cục theo không gian thực tế thay vì đoán loại thiết bị](#đổi-bố-cục-theo-không-gian-thực-tế-thay-vì-đoán-loại-thiết-bị)
+  - [Chọn breakpoint có lý do từ chính nội dung màn hình](#chọn-breakpoint-có-lý-do-từ-chính-nội-dung-màn-hình)
+  - [Phân biệt MediaQuery.sizeOf và LayoutBuilder](#phân-biệt-mediaquerysizeof-và-layoutbuilder)
+  - [Sửa từ hardcode màu và đoán cửa sổ sang theme và constraints](#sửa-từ-hardcode-màu-và-đoán-cửa-sổ-sang-theme-và-constraints)
+- [Ví dụ đầy đủ: màn hình Bảng nhiệm vụ thích ứng](#ví-dụ-đầy-đủ-màn-hình-bảng-nhiệm-vụ-thích-ứng)
+- [Lỗi dễ gặp khi làm theme và bố cục thích ứng](#lỗi-dễ-gặp-khi-làm-theme-và-bố-cục-thích-ứng)
+- [Tự kiểm tra trên màn hình hẹp, rộng và cỡ chữ lớn](#tự-kiểm-tra-trên-màn-hình-hẹp-rộng-và-cỡ-chữ-lớn)
+  - [Kiểm tra nhanh bằng đổi kích thước cửa sổ và cỡ chữ hệ thống](#kiểm-tra-nhanh-bằng-đổi-kích-thước-cửa-sổ-và-cỡ-chữ-hệ-thống)
+  - [Khóa lại hành vi bằng bộ widget test tự động](#khóa-lại-hành-vi-bằng-bộ-widget-test-tự-động)
+  - [Danh sách rà soát trước khi xong màn hình](#danh-sách-rà-soát-trước-khi-xong-màn-hình)
+- [Tài liệu tham khảo và bước tiếp theo](#tài-liệu-tham-khảo-và-bước-tiếp-theo)
+
+## Khi nào giao diện đẹp trên máy mình lại vỡ ở máy người khác?
+
+Bạn vừa dựng xong một màn hình **Bảng nhiệm vụ** trông rất gọn trên máy ảo điện thoại rộng `390 dp` ở chế độ sáng. Đến lúc đưa cho đồng đội mở thử, ba rắc rối xuất hiện liên tiếp: bật dark mode thì chữ trên nhãn trạng thái chìm hẳn vào nền; mở trên tablet chia đôi màn hình hoặc kéo co giãn cửa sổ desktop thì danh sách trải dài một cột loãng toẹt hoặc kẹt cứng thanh điều hướng; tăng cỡ chữ hệ thống lên `200%` thì dải sọc vàng-đen báo `RenderFlex overflowed` hiện ngay đầu thẻ.
+
+Điểm chung của cả ba lỗi này là bạn đang viết giao diện cho **một ảnh chụp cố định** thay vì mô tả quy tắc thích ứng. Ở góc độ màu sắc, mã cứng kiểu `Colors.black87` hay `Colors.grey[100]` không tự đổi theo độ sáng nền. Ở góc độ bố cục, giả định "điện thoại thì hẹp, tablet thì rộng" sụp đổ ngay khi người dùng bật đa cửa sổ (multi-window), xoay máy, dùng điện thoại gập hoặc kéo hẹp trình duyệt.
+
+Trong bài này, bạn sẽ xây một màn hình **Bảng nhiệm vụ** có đủ hai khả năng: tự đổi bộ màu hài hòa giữa light và dark mode bằng Material 3, đồng thời tự sắp xếp lại thanh điều hướng, số cột và thẻ chi tiết theo đúng khoảng không gian mà màn hình đang có.
+
+## Tổ chức màu sắc với Material 3, ThemeData và ColorScheme
+
+Trước đây, nhiều đoạn code Flutter đặt trực tiếp `Colors.teal`, `Colors.black87` hay `Color(0xFFF5F5F5)` vào từng `Container` và `Text`. Cách viết đó nhanh ở màn hình đầu tiên, nhưng đến màn hình thứ mười và yêu cầu hỗ trợ chế độ tối, bạn phải đi tìm từng dòng màu để viết điều kiện `if (isDark)`.
+
+Material 3 (bật mặc định trong Flutter kể từ bản 3.16) giải quyết chuyện này bằng **color roles** — tức là bạn chọn màu theo *vai trò trên màn hình* thay vì theo *tên sắc độ*. Bạn đưa một màu hạt giống (`seedColor`) vào [`ColorScheme.fromSeed`](https://api.flutter.dev/flutter/material/ColorScheme/ColorScheme.fromSeed.html), và Flutter tự tính ra toàn bộ bảng màu có sẵn cặp tương phản cho nền và chữ/biểu tượng đặt trên nền đó (ký hiệu bằng tiền tố `on*`).
+
+| Bạn đang vẽ gì trên màn hình | Vai trò màu nên đọc từ `Theme.of(context).colorScheme` | Chữ / biểu tượng đặt lên trên |
+| --- | --- | --- |
+| Nền chính của màn hình (`Scaffold`) | `surface` | `onSurface` |
+| Nền thẻ nhiệm vụ (`Card`) tách nhẹ khỏi nền chính | `surfaceContainerLow` hoặc `surfaceContainer` | `onSurface` (tiêu đề), `onSurfaceVariant` (chữ phụ) |
+| Thẻ đang được chọn trong danh sách | `secondaryContainer` | `onSecondaryContainer` |
+| Nút hành động chính (`FilledButton`) | `primary` | `onPrimary` |
+| Đường viền thẻ, đường chia cột (`Divider`) | `outlineVariant` | Không đặt chữ trực tiếp |
+| Nhãn lỗi hoặc nhiệm vụ **Quá hạn** | `errorContainer` | `onErrorContainer` |
+
+Quy tắc thực hành rất gọn: hễ bạn chọn một màu nền `*Container` (ví dụ `secondaryContainer`), hãy dùng đúng cặp `on*Container` (`onSecondaryContainer`) cho chữ nằm bên trong. Làm vậy giúp cả light mode lẫn dark mode giữ độ tương phản dễ đọc mà bạn không cần tự chỉnh tay từng mã HEX.
+
+### Bật chế độ sáng, tối và bám theo hệ thống với ThemeMode
+
+Một sai lầm hay gặp là chỉ truyền `theme` vào `MaterialApp` và bỏ trống `darkTheme`, hoặc viết hai khối `ThemeData` rời nhau khiến chế độ tối bị quên bo góc thẻ hay mất viền. Cách gọn và ít lệch nhất là viết một hàm tạo theme theo `Brightness` dùng chung cho cả hai chế độ:
+
+```dart
+ThemeData buildAppTheme(Brightness brightness) {
+  final scheme = ColorScheme.fromSeed(
+    seedColor: const Color(0xFF0F766E),
+    brightness: brightness,
+  );
+
+  return ThemeData(
+    colorScheme: scheme,
+    cardTheme: CardThemeData(
+      elevation: 0,
+      color: scheme.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: scheme.outlineVariant),
+      ),
+    ),
+  );
+}
+```
+
+Sau đó, bạn truyền cả `theme` lẫn `darkTheme` vào `MaterialApp`, rồi điều khiển bằng [`themeMode`](https://api.flutter.dev/flutter/material/MaterialApp/themeMode.html):
+
+```dart
+MaterialApp(
+  theme: buildAppTheme(Brightness.light),
+  darkTheme: buildAppTheme(Brightness.dark),
+  themeMode: _themeMode, // ThemeMode.system | ThemeMode.light | ThemeMode.dark
+  home: ...,
+);
+```
+
+Mặc định mình khuyên để `ThemeMode.system` để ứng dụng tôn trọng cài đặt của hệ điều hành ngay lần mở đầu, và chỉ cung cấp nút chuyển sang `ThemeMode.light` hoặc `ThemeMode.dark` khi người dùng chủ động muốn ghi đè. Chú ý thêm chi tiết kỹ thuật nhỏ: trong các bản Flutter gần đây, thuộc tính `ThemeData.cardTheme` nhận kiểu `CardThemeData` (thay cho widget `CardTheme`), nên dùng đúng `CardThemeData` sẽ tránh cảnh báo phân tích mã.
+
+### Màu trạng thái riêng ngoài ColorScheme với ThemeExtension
+
+Đến đây bạn sẽ gặp ngay một câu hỏi thực tế: `ColorScheme` đã có `errorContainer` cho nhãn **Quá hạn**, nhưng bảng nhiệm vụ còn hai trạng thái **Hoàn thành** (xanh lá) và **Đang làm** (vàng hổ phách) không nằm trong bảng vai trò chuẩn của Material 3. Vậy đặt các màu đó ở đâu?
+
+Đừng kiểm tra `Theme.of(context).brightness == Brightness.dark` rải rác trong từng widget nhãn. Thay vào đó, hãy định nghĩa một lớp con của [`ThemeExtension`](https://api.flutter.dev/flutter/material/ThemeExtension-class.html) để gắn bộ màu ngữ nghĩa riêng vào thẳng `ThemeData.extensions`:
+
+```dart
+@immutable
+class TaskStatusColors extends ThemeExtension<TaskStatusColors> {
+  const TaskStatusColors({
+    required this.doneBg,
+    required this.doneFg,
+    required this.inProgressBg,
+    required this.inProgressFg,
+  });
+
+  final Color doneBg, doneFg, inProgressBg, inProgressFg;
+
+  static const light = TaskStatusColors(
+    doneBg: Color(0xFFDCFCE7),
+    doneFg: Color(0xFF166534),
+    inProgressBg: Color(0xFFFEF3C7),
+    inProgressFg: Color(0xFF92400E),
+  );
+
+  static const dark = TaskStatusColors(
+    doneBg: Color(0xFF14532D),
+    doneFg: Color(0xFFBBF7D0),
+    inProgressBg: Color(0xFF78350F),
+    inProgressFg: Color(0xFFFDE68A),
+  );
+
+  @override
+  TaskStatusColors copyWith({
+    Color? doneBg,
+    Color? doneFg,
+    Color? inProgressBg,
+    Color? inProgressFg,
+  }) => TaskStatusColors(
+    doneBg: doneBg ?? this.doneBg,
+    doneFg: doneFg ?? this.doneFg,
+    inProgressBg: inProgressBg ?? this.inProgressBg,
+    inProgressFg: inProgressFg ?? this.inProgressFg,
+  );
+
+  @override
+  TaskStatusColors lerp(TaskStatusColors? other, double t) {
+    if (other is! TaskStatusColors) return this;
+    return TaskStatusColors(
+      doneBg: Color.lerp(doneBg, other.doneBg, t)!,
+      doneFg: Color.lerp(doneFg, other.doneFg, t)!,
+      inProgressBg: Color.lerp(inProgressBg, other.inProgressBg, t)!,
+      inProgressFg: Color.lerp(inProgressFg, other.inProgressFg, t)!,
+    );
+  }
+}
+```
+
+Phương thức `lerp` (nội suy tuyến tính theo tiến độ `t`) không phải viết cho có: khi người dùng đổi từ light sang dark mode, `MaterialApp` tạo chuyển cảnh mượt qua `AnimatedTheme`, và `lerp` giúp màu nhãn trạng thái chuyển êm cùng nhịp với phần còn lại của `ColorScheme`. Ở widget hiển thị nhãn, bạn chỉ cần đọc `Theme.of(context).extension<TaskStatusColors>()` kèm một giá trị dự phòng phòng trường hợp widget được test lẻ bên ngoài `TaskBoardApp`.
+
+## Đổi bố cục theo không gian thực tế thay vì đoán loại thiết bị
+
+Sau khi màu sắc đã tự thích nghi theo chế độ sáng/tối, bài toán tiếp theo là không gian hiển thị. Phản xạ tự nhiên của nhiều người khi viết ứng dụng đa nền tảng là hỏi hệ điều hành: "Đây là điện thoại hay tablet? Là Android/iOS hay Desktop?"
+
+Tài liệu [Best practices for adaptive design](https://docs.flutter.dev/ui/adaptive-responsive/best-practices) của Flutter khuyên **tránh hoàn toàn** cách rẽ nhánh theo loại thiết bị hay chiều xoay màn hình ở tầng bố cục. Lý do rất thực tế: trên một chiếc iPad rộng `1024 dp`, ứng dụng của bạn có thể đang chạy trong Split View với bề rộng vỏn vẹn `320 dp`. Ngược lại, một chiếc điện thoại gập khi mở ra lại rộng gần `700 dp`, còn trên web hay desktop người dùng kéo cửa sổ co giãn liên tục trong một phiên làm việc. Phần cứng không nói cho bạn biết ứng dụng đang có bao nhiêu chỗ trống; chỉ có **kích thước vùng vẽ hiện tại** mới trả lời chính xác câu hỏi đó.
+
+Trong Flutter, kích thước vùng vẽ được tính theo **logical pixel** (viết tắt quen thuộc là `dp` — đơn vị mật độ độc lập, giữ kích thước nhìn thấy tương đương nhau giữa màn hình mật độ thấp và mật độ cao như Retina). Bạn dựa trên số `dp` thực tế đang có để quyết định bố cục, không quan tâm phía dưới là thiết bị gì.
+
+### Chọn breakpoint có lý do từ chính nội dung màn hình
+
+**Breakpoint** là ngưỡng bề rộng tại đó bạn đổi cấu trúc bố cục vì cách sắp xếp cũ bắt đầu chật hoặc lãng phí khoảng trống. Đừng chép mù quáng các con số breakpoint trên mạng; hãy lấy [Material 3 Window Size Classes](https://docs.flutter.dev/ui/adaptive-responsive/general) (`600 dp` và `840 dp`) làm điểm xuất phát, rồi kiểm tra lại bằng chính phép tính chỗ trống của màn hình **Bảng nhiệm vụ**:
+
+- **Hẹp (`< 600 dp`, Compact):** Một thẻ nhiệm vụ cần khoảng `300–360 dp` để tiêu đề, nhãn trạng thái và ngày hạn không bị ép gãy dòng rối mắt. Nếu đặt thêm thanh điều hướng dọc `NavigationRail` (chiếm khoảng `80 dp`) vào một cửa sổ `420 dp`, thẻ chỉ còn `~340 dp` — rất dễ ngộp khi tăng cỡ chữ. Vì vậy, dưới `600 dp`, ta đặt `NavigationBar` ở đáy để nhường toàn bộ bề ngang cho danh sách 1 cột; bấm vào một nhiệm vụ sẽ mở trang chi tiết riêng bằng `Navigator.push`.
+- **Trung bình (`600–839 dp`, Medium):** Từ `600 dp` trở lên, đặt `NavigationRail` (`~80 dp`) ở cạnh trái vẫn để lại tối thiểu `~520 dp` cho danh sách, đồng thời giải phóng chiều cao ở đáy màn hình. Tuy nhiên, nếu chia đôi ngay lúc này thành danh sách `320 dp` + chi tiết thì ở cửa sổ `640 dp`, khung chi tiết chỉ còn `~238 dp` — quá hẹp để đọc mô tả và thẻ thông tin. Nên ở khoảng `600–839 dp`, ta chỉ đổi thanh điều hướng sang `NavigationRail`, còn phần thân vẫn giữ 1 cột.
+- **Rộng (`>= 840 dp`, Expanded):** Phép tính cộng ngang bây giờ đủ rộng rãi: `NavigationRail` (`~80 dp`) + cột danh sách cố định (`320 dp`) + hai đường chia (`2 dp`) vẫn để lại tối thiểu `~438 dp` cho khung chi tiết đứng ngay bên cạnh (mẫu **Master–Detail**). Lúc này người dùng chọn nhiệm vụ bên trái là xem ngay nội dung bên phải, không cần chuyển trang qua lại.
+- **Ngưỡng cục bộ bên trong khung chi tiết (`520 dp`):** Bản thân `TaskDetailPane` có hai thẻ thông tin nhỏ (*Phụ trách* và *Hạn xử lý*). Hai thẻ chỉ nên xếp ngang trong một `Row` khi riêng khung chi tiết đạt tối thiểu `520 dp` (mỗi thẻ rộng khoảng `230+ dp`). Nếu hẹp hơn — kể cả khi cửa sổ tổng đang là `860 dp` ở chế độ 2 cột — hai thẻ vẫn xếp dọc trong `Column` để chữ không bị cắt hay ép sát lề.
+
+Bạn có thể chuyển giữa ba tab trong sơ đồ dưới đây để đối chiếu cách cùng một `TaskBoardScreen` sắp xếp lại khung điều hướng, số cột và cách đo cục bộ ở từng ngưỡng bề rộng.
+
+```d2 mode=tabs title="Bố cục Bảng nhiệm vụ đổi theo chỗ có sẵn ở 3 mốc bề rộng"
+direction: down
+
+shell: "TaskBoardScreen (đo cửa sổ bằng MediaQuery.sizeOf)" {
+  appbar: "AppBar: Bảng nhiệm vụ + nút đổi ThemeMode"
+}
+
+scenarios: {
+  "Hẹp (< 600 dp)": {
+    shell: {
+      body: "1 cột: _TaskListPane\n(chạm thẻ → mở trang TaskDetailPane)"
+      nav: "NavigationBar ở đáy\n(nhường 100% bề ngang cho thẻ)"
+      appbar -> body
+      body -> nav
+    }
+  }
+  "Trung bình (600–839 dp)": {
+    shell: {
+      row: "Vùng thân (Row)" {
+        direction: right
+        rail: "NavigationRail\n(~80 dp bên trái)"
+        list: "1 cột: _TaskListPane\n(>= 520 dp, chạm → mở trang chi tiết)"
+        rail -> list: "VerticalDivider"
+      }
+      appbar -> row
+    }
+  }
+  "Rộng (>= 840 dp)": {
+    shell: {
+      row: "Vùng thân Master–Detail (Row)" {
+        direction: right
+        rail: "NavigationRail\n(~80 dp)"
+        list: "_TaskListPane\n(cố định 320 dp)"
+        detail: "TaskDetailPane (Expanded)\nĐo riêng bằng LayoutBuilder:\n< 520 dp → thẻ xếp dọc\n>= 520 dp → thẻ xếp ngang"
+        rail -> list: "Divider"
+        list -> detail: "Divider"
+      }
+      appbar -> row
+    }
+  }
+}
+```
+
+Nhìn vào tab thứ ba, bạn sẽ thấy một chi tiết rất đáng chú ý: ở cửa sổ rộng `860 dp`, màn hình đã bật chế độ 2 cột (`860 >= 840`), nhưng riêng ô `TaskDetailPane` sau khi trừ `NavigationRail` và cột danh sách chỉ còn khoảng `458 dp`. Chính tình huống này giải thích vì sao một màn hình thường cần **cả hai** công cụ: `MediaQuery.sizeOf` ở tầng khung và `LayoutBuilder` ở tầng widget con.
+
+### Phân biệt MediaQuery.sizeOf và LayoutBuilder
+
+Đây là chỗ nhiều người hay dùng lẫn nhau nhất khi làm giao diện thích ứng. Hai API này trả lời hai câu hỏi khác hẳn nhau:
+
+- **[`MediaQuery.sizeOf(context)`](https://api.flutter.dev/flutter/widgets/MediaQuery/sizeOf.html)** trả về kích thước (`Size`) của **toàn bộ cửa sổ ứng dụng** hiện tại (từ `MediaQuery` tổ tiên gần nhất). Nó phù hợp cho các quyết định cấp khung màn hình như chọn `NavigationBar` hay `NavigationRail`, hoặc quyết định hiển thị 1 cột hay 2 cột.
+- **[`LayoutBuilder`](https://api.flutter.dev/flutter/widgets/LayoutBuilder-class.html)** cung cấp [`BoxConstraints`](https://api.flutter.dev/flutter/rendering/BoxConstraints-class.html) — tức là khoảng rộng/cao tối thiểu và tối đa mà **widget cha trực tiếp** vừa truyền xuống đúng vị trí đó (xem thêm cơ chế truyền constraints ở bài [Constraints và bố cục](/docs/giao-dien/constraints-va-layout/)). Nó phù hợp cho các widget con tái sử dụng được, như `TaskDetailPane`, thẻ thống kê hay lưới sản phẩm.
+
+Hãy kiểm chứng bằng chính con số của `TaskBoardScreen`: khi cửa sổ rộng `860 dp`, `MediaQuery.sizeOf(context).width` trả về `860`. Nếu `TaskDetailPane` dùng `MediaQuery.sizeOf`, nó sẽ kết luận "mình đang rất rộng (`860 >= 520`)" rồi ép hai `_MetaCard` vào một `Row`, dù không gian thực nó được chia chỉ là `~458 dp`. Ngược lại, khi `TaskDetailPane` bọc phần thân trong `LayoutBuilder`, tham số `constraints.maxWidth` báo chính xác `~458 dp`, nên hai thẻ tự xếp dọc cho tới khi bạn kéo cửa sổ lên khoảng `1000 dp` (lúc đó `constraints.maxWidth` đạt `~598 dp >= 520`) thì chúng mới tự chuyển sang nằm ngang.
+
+Một câu hỏi hay gặp nữa: tại sao phải viết `MediaQuery.sizeOf(context)` thay vì `MediaQuery.of(context).size` như các bài hướng dẫn cũ? Vì `MediaQueryData` gom rất nhiều thông tin khác nhau như vùng bàn phím ảo (`viewInsets`), vùng tai thỏ (`padding`), cỡ chữ (`textScaler`) và độ sáng hệ thống. Khi bạn gọi `MediaQuery.of(context)`, widget đăng ký lắng nghe **mọi** thay đổi đó — nghĩa là mỗi nhịp bàn phím trượt lên hay đóng xuống, toàn bộ cây widget bên dưới đều bị gọi `build()` lại dù kích thước cửa sổ không hề đổi. Còn `MediaQuery.sizeOf(context)` chỉ lắng nghe riêng khía cạnh `size` (tương tự `MediaQuery.textScalerOf`, `MediaQuery.paddingOf`, `MediaQuery.viewInsetsOf`).
+
+| API | Đo cái gì? | Khi nào rebuild lại? | Nên dùng ở đâu? |
+| --- | --- | --- | --- |
+| `MediaQuery.sizeOf(context)` | Kích thước cả cửa sổ app (`Size`) | Chỉ khi kích thước cửa sổ thay đổi | Tầng khung màn hình: chọn `NavigationBar`/`NavigationRail`, quyết định số pane |
+| `LayoutBuilder` | Ràng buộc cha cấp cho widget (`BoxConstraints`) | Khi constraints từ widget cha thay đổi | Widget con tái sử dụng: `TaskDetailPane`, lưới thẻ, nội dung trong dialog/drawer |
+| `MediaQuery.of(context).size` | Kích thước cả cửa sổ app (`Size`) | Khi **bất kỳ** trường nào của `MediaQueryData` đổi (gồm cả bàn phím) | **Tránh dùng** khi chỉ cần kích thước; thay bằng `MediaQuery.sizeOf(context)` |
+
+Nói ngắn gọn: quyết định bố cục **cả màn hình** thì dùng `MediaQuery.sizeOf(context)`; quyết định bố cục **bên trong một khung/widget con** thì dùng `LayoutBuilder`.
+
+### Sửa từ hardcode màu và đoán cửa sổ sang theme và constraints
+
+Đoạn đối chiếu dưới đây cho thấy một khung chi tiết nhiệm vụ dễ lỗi (trái) và phiên bản đã tách đúng sang `ColorScheme` cùng `LayoutBuilder` (phải). Ở bản cũ, nền và chữ bị cứng màu sáng nên hỏng ở dark mode; `MediaQuery.of(context).size.width` vừa đo nhầm cửa sổ tổng vừa rebuild mỗi lần bàn phím mở; và `Row` đầu dòng không xuống hàng được khi chữ phóng to `200%`.
+
+```code-diff
+title: Tách màu sang ColorScheme và đo bề rộng cục bộ bằng LayoutBuilder
+language: dart
+view: split
+before:
+  label: Dễ vỡ ở dark mode, 2 cột và chữ lớn
+  code: |-
+    class TaskDetailPane extends StatelessWidget {
+      const TaskDetailPane({super.key, required this.task});
+      final TaskItem task;
+
+      @override
+      Widget build(BuildContext context) {
+        final wide = MediaQuery.of(context).size.width >= 520;
+        return Container(
+          color: const Color(0xFFF8FAFC),
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text(task.id, style: const TextStyle(color: Colors.black54)),
+                  const SizedBox(width: 12),
+                  TaskStatusBadge(status: task.status),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(task.title, style: const TextStyle(color: Colors.black87)),
+              if (wide)
+                Row(children: [
+                  Expanded(child: _MetaCard(label: 'Phụ trách', value: task.assignee)),
+                  const SizedBox(width: 12),
+                  Expanded(child: _MetaCard(label: 'Hạn xử lý', value: task.dueLabel)),
+                ])
+              else
+                Column(children: [
+                  _MetaCard(label: 'Phụ trách', value: task.assignee),
+                  const SizedBox(height: 12),
+                  _MetaCard(label: 'Hạn xử lý', value: task.dueLabel),
+                ]),
+            ],
+          ),
+        );
+      }
+    }
+after:
+  label: Đọc ColorScheme, đo LayoutBuilder và dùng Wrap
+  code: |-
+    class TaskDetailPane extends StatelessWidget {
+      const TaskDetailPane({super.key, required this.task});
+      final TaskItem task;
+
+      @override
+      Widget build(BuildContext context) {
+        final scheme = Theme.of(context).colorScheme;
+        final textTheme = Theme.of(context).textTheme;
+
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final widePane = constraints.maxWidth >= AppBreakpoints.detailWidePane;
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        task.id,
+                        style: textTheme.labelLarge?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      TaskStatusBadge(status: task.status),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Text(task.title, style: textTheme.headlineSmall),
+                  const SizedBox(height: 20),
+                  if (widePane)
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: _MetaCard(label: 'Phụ trách', value: task.assignee)),
+                        const SizedBox(width: 12),
+                        Expanded(child: _MetaCard(label: 'Hạn xử lý', value: task.dueLabel)),
+                      ],
+                    )
+                  else
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _MetaCard(label: 'Phụ trách', value: task.assignee),
+                        const SizedBox(height: 12),
+                        _MetaCard(label: 'Hạn xử lý', value: task.dueLabel),
+                      ],
+                    ),
+                ],
+              ),
+            );
+          },
+        );
+      }
+    }
+```
+
+Để ý thêm hai thay đổi tinh tế ở bản bên phải: `SingleChildScrollView` đảm bảo khi người dùng xoay ngang màn hình hoặc tăng cỡ chữ lên `200%`, phần nội dung vẫn cuộn mượt thay vì tràn mép dưới; còn `Wrap` ở dòng mã nhiệm vụ + nhãn trạng thái cho phép nhãn tự rớt xuống dòng dưới nếu bề ngang quá hẹp. Đổi lại, bạn phải tránh đặt các widget giãn vô hạn như `Expanded` trực tiếp bên trong `SingleChildScrollView` (nếu cần phần tử chiếm hết chiều cao, dùng `CustomScrollView` hoặc `LayoutBuilder` + `ConstrainedBox`).
+
+## Ví dụ đầy đủ: màn hình Bảng nhiệm vụ thích ứng
+
+Dưới đây là toàn bộ tệp `lib/main.dart` chạy độc lập của màn hình **Bảng nhiệm vụ**. Bạn có thể duyệt từng bước trong khung walkthrough để thấy nơi đặt `ThemeData`, `ThemeExtension`, `MediaQuery.sizeOf`, `LayoutBuilder` và `Wrap`, hoặc bấm sao chép để dán thẳng vào một dự án Flutter mới.
+
+```code-walkthrough
+title: lib/main.dart — Màn hình Bảng nhiệm vụ hỗ trợ light/dark và đổi bố cục theo không gian
+language: dart
+snapshots:
+  - id: main
+    title: lib/main.dart
+    code: |-
+      import 'package:material_ui/material_ui.dart';
+
+      void main() => runApp(const TaskBoardApp());
+
+      enum TaskStatus { inProgress, done, overdue }
+
+      class TaskItem {
+        const TaskItem({
+          required this.id,
+          required this.title,
+          required this.summary,
+          required this.assignee,
+          required this.dueLabel,
+          required this.status,
+        });
+
+        final String id, title, summary, assignee, dueLabel;
+        final TaskStatus status;
+      }
+
+      const sampleTasks = <TaskItem>[
+        TaskItem(
+          id: 'T-101',
+          title: 'Kiểm tra tương phản dark mode',
+          summary: 'Rà lại nhãn trạng thái và nền thẻ ở cả chế độ sáng và tối.',
+          assignee: 'Minh Anh',
+          dueLabel: 'Hôm nay, 17:00',
+          status: TaskStatus.inProgress,
+        ),
+        TaskItem(
+          id: 'T-102',
+          title: 'Bật bố cục hai cột khi đủ chỗ',
+          summary: 'Hiện danh sách và chi tiết cạnh nhau từ mốc 840 dp.',
+          assignee: 'Hoàng Nam',
+          dueLabel: 'Quá hạn 1 ngày',
+          status: TaskStatus.overdue,
+        ),
+        TaskItem(
+          id: 'T-103',
+          title: 'Kiểm thử cỡ chữ lớn 200%',
+          summary: 'Bảo đảm không phát sinh RenderFlex overflow khi chữ phóng đại.',
+          assignee: 'Thu Hà',
+          dueLabel: 'Hoàn tất hôm qua',
+          status: TaskStatus.done,
+        ),
+      ];
+
+      @immutable
+      class TaskStatusColors extends ThemeExtension<TaskStatusColors> {
+        const TaskStatusColors({
+          required this.doneBg,
+          required this.doneFg,
+          required this.inProgressBg,
+          required this.inProgressFg,
+        });
+
+        final Color doneBg, doneFg, inProgressBg, inProgressFg;
+
+        static const light = TaskStatusColors(
+          doneBg: Color(0xFFDCFCE7),
+          doneFg: Color(0xFF166534),
+          inProgressBg: Color(0xFFFEF3C7),
+          inProgressFg: Color(0xFF92400E),
+        );
+
+        static const dark = TaskStatusColors(
+          doneBg: Color(0xFF14532D),
+          doneFg: Color(0xFFBBF7D0),
+          inProgressBg: Color(0xFF78350F),
+          inProgressFg: Color(0xFFFDE68A),
+        );
+
+        @override
+        TaskStatusColors copyWith({
+          Color? doneBg,
+          Color? doneFg,
+          Color? inProgressBg,
+          Color? inProgressFg,
+        }) => TaskStatusColors(
+          doneBg: doneBg ?? this.doneBg,
+          doneFg: doneFg ?? this.doneFg,
+          inProgressBg: inProgressBg ?? this.inProgressBg,
+          inProgressFg: inProgressFg ?? this.inProgressFg,
+        );
+
+        @override
+        TaskStatusColors lerp(TaskStatusColors? other, double t) {
+          if (other is! TaskStatusColors) return this;
+          return TaskStatusColors(
+            doneBg: Color.lerp(doneBg, other.doneBg, t)!,
+            doneFg: Color.lerp(doneFg, other.doneFg, t)!,
+            inProgressBg: Color.lerp(inProgressBg, other.inProgressBg, t)!,
+            inProgressFg: Color.lerp(inProgressFg, other.inProgressFg, t)!,
+          );
+        }
+      }
+
+      ThemeData buildAppTheme(Brightness brightness) {
+        final scheme = ColorScheme.fromSeed(
+          seedColor: const Color(0xFF0F766E),
+          brightness: brightness,
+        );
+
+        return ThemeData(
+          colorScheme: scheme,
+          cardTheme: CardThemeData(
+            elevation: 0,
+            color: scheme.surfaceContainerLow,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(color: scheme.outlineVariant),
+            ),
+          ),
+          extensions: <ThemeExtension<dynamic>>[
+            brightness == Brightness.dark
+                ? TaskStatusColors.dark
+                : TaskStatusColors.light,
+          ],
+        );
+      }
+
+      class AppBreakpoints {
+        const AppBreakpoints._();
+        static const double medium = 600;
+        static const double expanded = 840;
+        static const double detailWidePane = 520;
+      }
+
+      class TaskBoardApp extends StatefulWidget {
+        const TaskBoardApp({super.key, this.initialThemeMode = ThemeMode.system});
+        final ThemeMode initialThemeMode;
+
+        @override
+        State<TaskBoardApp> createState() => _TaskBoardAppState();
+      }
+
+      class _TaskBoardAppState extends State<TaskBoardApp> {
+        late ThemeMode _themeMode = widget.initialThemeMode;
+
+        void _cycleThemeMode() {
+          setState(() {
+            _themeMode = switch (_themeMode) {
+              ThemeMode.system => ThemeMode.light,
+              ThemeMode.light => ThemeMode.dark,
+              ThemeMode.dark => ThemeMode.system,
+            };
+          });
+        }
+
+        @override
+        Widget build(BuildContext context) {
+          return MaterialApp(
+            title: 'Bảng nhiệm vụ thích ứng',
+            theme: buildAppTheme(Brightness.light),
+            darkTheme: buildAppTheme(Brightness.dark),
+            themeMode: _themeMode,
+            home: TaskBoardScreen(
+              themeMode: _themeMode,
+              onCycleThemeMode: _cycleThemeMode,
+            ),
+          );
+        }
+      }
+
+      class TaskBoardScreen extends StatefulWidget {
+        const TaskBoardScreen({
+          super.key,
+          required this.themeMode,
+          required this.onCycleThemeMode,
+        });
+
+        final ThemeMode themeMode;
+        final VoidCallback onCycleThemeMode;
+
+        @override
+        State<TaskBoardScreen> createState() => _TaskBoardScreenState();
+      }
+
+      class _TaskBoardScreenState extends State<TaskBoardScreen> {
+        int _navIndex = 0;
+        int _selectedIndex = 0;
+
+        static const _destinations = <({String label, IconData icon})>[
+          (label: 'Hôm nay', icon: Icons.today_outlined),
+          (label: 'Tất cả', icon: Icons.list_alt_outlined),
+          (label: 'Đã xong', icon: Icons.check_circle_outline),
+        ];
+
+        List<TaskItem> get _tasks => _navIndex == 2
+            ? sampleTasks.where((t) => t.status == TaskStatus.done).toList()
+            : sampleTasks;
+
+        @override
+        Widget build(BuildContext context) {
+          final windowWidth = MediaQuery.sizeOf(context).width;
+          final useRail = windowWidth >= AppBreakpoints.medium;
+          final showTwoPanes = windowWidth >= AppBreakpoints.expanded;
+
+          final tasks = _tasks;
+          final selected = tasks.isEmpty
+              ? null
+              : tasks[_selectedIndex.clamp(0, tasks.length - 1)];
+
+          final listPane = _TaskListPane(
+            tasks: tasks,
+            selectedId: showTwoPanes ? selected?.id : null,
+            onSelect: (index) {
+              setState(() => _selectedIndex = index);
+              if (!showTwoPanes) {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => Scaffold(
+                      appBar: AppBar(title: Text(tasks[index].id)),
+                      body: TaskDetailPane(task: tasks[index]),
+                    ),
+                  ),
+                );
+              }
+            },
+          );
+
+          final content = showTwoPanes
+              ? Row(
+                  children: [
+                    SizedBox(width: 320, child: listPane),
+                    const VerticalDivider(width: 1),
+                    Expanded(
+                      child: selected == null
+                          ? const Center(child: Text('Không có nhiệm vụ nào.'))
+                          : TaskDetailPane(task: selected),
+                    ),
+                  ],
+                )
+              : listPane;
+
+          return Scaffold(
+            appBar: AppBar(
+              title: const Text('Bảng nhiệm vụ'),
+              actions: [
+                IconButton(
+                  tooltip: 'Đổi chế độ sáng/tối (${widget.themeMode.name})',
+                  onPressed: widget.onCycleThemeMode,
+                  icon: Icon(switch (widget.themeMode) {
+                    ThemeMode.system => Icons.brightness_auto_outlined,
+                    ThemeMode.light => Icons.light_mode_outlined,
+                    ThemeMode.dark => Icons.dark_mode_outlined,
+                  }),
+                ),
+              ],
+            ),
+            bottomNavigationBar: useRail
+                ? null
+                : NavigationBar(
+                    selectedIndex: _navIndex,
+                    onDestinationSelected: (i) =>
+                        setState(() { _navIndex = i; _selectedIndex = 0; }),
+                    destinations: [
+                      for (final d in _destinations)
+                        NavigationDestination(icon: Icon(d.icon), label: d.label),
+                    ],
+                  ),
+            body: useRail
+                ? Row(
+                    children: [
+                      NavigationRail(
+                        selectedIndex: _navIndex,
+                        labelType: NavigationRailLabelType.all,
+                        onDestinationSelected: (i) =>
+                            setState(() { _navIndex = i; _selectedIndex = 0; }),
+                        destinations: [
+                          for (final d in _destinations)
+                            NavigationRailDestination(
+                              icon: Icon(d.icon),
+                              label: Text(d.label),
+                            ),
+                        ],
+                      ),
+                      const VerticalDivider(width: 1),
+                      Expanded(child: content),
+                    ],
+                  )
+                : content,
+          );
+        }
+      }
+
+      class _TaskListPane extends StatelessWidget {
+        const _TaskListPane({
+          required this.tasks,
+          required this.selectedId,
+          required this.onSelect,
+        });
+
+        final List<TaskItem> tasks;
+        final String? selectedId;
+        final ValueChanged<int> onSelect;
+
+        @override
+        Widget build(BuildContext context) {
+          final scheme = Theme.of(context).colorScheme;
+          final textTheme = Theme.of(context).textTheme;
+
+          return ListView.separated(
+            padding: const EdgeInsets.all(16),
+            itemCount: tasks.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 12),
+            itemBuilder: (context, index) {
+              final task = tasks[index];
+              final isSelected = task.id == selectedId;
+              return Card(
+                color: isSelected
+                    ? scheme.secondaryContainer
+                    : scheme.surfaceContainerLow,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => onSelect(index),
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(task.id, style: textTheme.labelMedium),
+                            TaskStatusBadge(status: task.status),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          task.title,
+                          style: textTheme.titleMedium?.copyWith(
+                            color: isSelected
+                                ? scheme.onSecondaryContainer
+                                : scheme.onSurface,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${task.assignee} • ${task.dueLabel}',
+                          style: textTheme.bodySmall?.copyWith(
+                            color: isSelected
+                                ? scheme.onSecondaryContainer
+                                : scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          );
+        }
+      }
+
+      class TaskDetailPane extends StatelessWidget {
+        const TaskDetailPane({super.key, required this.task});
+        final TaskItem task;
+
+        @override
+        Widget build(BuildContext context) {
+          final scheme = Theme.of(context).colorScheme;
+          final textTheme = Theme.of(context).textTheme;
+
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              final widePane = constraints.maxWidth >= AppBreakpoints.detailWidePane;
+              final assigneeCard = _MetaCard(label: 'Phụ trách', value: task.assignee);
+              final dueCard = _MetaCard(label: 'Hạn xử lý', value: task.dueLabel);
+
+              return SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(task.id, style: textTheme.labelLarge),
+                        TaskStatusBadge(status: task.status),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Text(task.title, style: textTheme.headlineSmall),
+                    const SizedBox(height: 12),
+                    Text(
+                      task.summary,
+                      style: textTheme.bodyLarge?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    if (widePane)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: assigneeCard),
+                          const SizedBox(width: 12),
+                          Expanded(child: dueCard),
+                        ],
+                      )
+                    else
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          assigneeCard,
+                          const SizedBox(height: 12),
+                          dueCard,
+                        ],
+                      ),
+                  ],
+                ),
+              );
+            },
+          );
+        }
+      }
+
+      class _MetaCard extends StatelessWidget {
+        const _MetaCard({required this.label, required this.value});
+        final String label, value;
+
+        @override
+        Widget build(BuildContext context) {
+          final scheme = Theme.of(context).colorScheme;
+          final textTheme = Theme.of(context).textTheme;
+          return Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: textTheme.labelMedium?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(value, style: textTheme.titleMedium),
+                ],
+              ),
+            ),
+          );
+        }
+      }
+
+      class TaskStatusBadge extends StatelessWidget {
+        const TaskStatusBadge({super.key, required this.status});
+        final TaskStatus status;
+
+        @override
+        Widget build(BuildContext context) {
+          final scheme = Theme.of(context).colorScheme;
+          final extra =
+              Theme.of(context).extension<TaskStatusColors>() ??
+              TaskStatusColors.light;
+
+          final (label, bg, fg) = switch (status) {
+            TaskStatus.overdue => ('Quá hạn', scheme.errorContainer, scheme.onErrorContainer),
+            TaskStatus.inProgress => ('Đang làm', extra.inProgressBg, extra.inProgressFg),
+            TaskStatus.done => ('Hoàn thành', extra.doneBg, extra.doneFg),
+          };
+
+          return Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              label,
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(color: fg),
+            ),
+          );
+        }
+      }
+steps:
+  - id: theme-builder
+    snapshot: main
+    title: Dùng chung một hàm buildAppTheme cho light và dark
+    description: ColorScheme.fromSeed tự tạo bảng màu tương phản theo brightness, còn CardThemeData và ThemeExtension TaskStatusColors đảm bảo thẻ và nhãn trạng thái đồng bộ giữa hai chế độ.
+    ranges: [[98, 120]]
+  - id: theme-mode
+    snapshot: main
+    title: Cấp cả theme, darkTheme và themeMode cho MaterialApp
+    description: Mặc định theo hệ thống (ThemeMode.system) và cho phép người dùng xoay vòng sang sáng hoặc tối mà không cần khởi động lại ứng dụng.
+    ranges: [[150, 162]]
+  - id: window-breakpoints
+    snapshot: main
+    title: Dùng MediaQuery.sizeOf ở tầng khung màn hình
+    description: Đo bề rộng toàn cửa sổ để quyết định bật NavigationRail từ 600 dp và bật chế độ 2 cột Master–Detail từ 840 dp. Ở chế độ 1 cột, chạm vào nhiệm vụ sẽ mở trang chi tiết riêng.
+    ranges: [[195, 197], [222, 234]]
+  - id: nav-shell
+    snapshot: main
+    title: Chia sẻ cùng danh sách đích cho NavigationBar và NavigationRail
+    description: Danh sách _destinations khai báo một lần duy nhất. Tùy theo useRail, Scaffold đặt NavigationBar ở đáy hoặc đặt NavigationRail bên trái cùng VerticalDivider.
+    ranges: [[251, 282]]
+  - id: local-layout-builder
+    snapshot: main
+    title: Dùng LayoutBuilder bên trong TaskDetailPane
+    description: Đo constraints.maxWidth thực tế của riêng ô chi tiết (>= 520 dp) để xếp hai thẻ Phụ trách và Hạn xử lý nằm ngang hay xếp dọc, không phụ thuộc bề rộng toàn cửa sổ.
+    ranges: [[368, 373], [398, 415]]
+  - id: status-badge
+    snapshot: main
+    title: Kết hợp ColorScheme chuẩn với ThemeExtension cho nhãn trạng thái
+    description: Nhãn Quá hạn lấy trực tiếp cặp errorContainer/onErrorContainer của Material 3; nhãn Đang làm và Hoàn thành đọc từ TaskStatusColors để tự đổi màu theo theme.
+    ranges: [[458, 468]]
+```
+
+<Callout type="info" title="Về dòng import package:material_ui/material_ui.dart">
+  Từ Flutter 3.47 trở đi (ví dụ trong bài đã kiểm chứng trên Flutter 3.50.1 và Dart 3.14.0), dự án mới tạo bằng `flutter create` import `package:material_ui/material_ui.dart`. Nếu máy bạn đang dùng Flutter bản cũ hơn, hãy đổi dòng đầu thành `import 'package:flutter/material.dart';` — toàn bộ mã mẫu và test phía dưới vẫn chạy y hệt.
+</Callout>
+
+## Lỗi dễ gặp khi làm theme và bố cục thích ứng
+
+Khi áp dụng vào màn hình thật, đa số lỗi không nằm ở cú pháp mà đến từ vài giả định quen tay:
+
+- **Chỉ kiểm tra chế độ sáng nên bỏ sót chữ bị chìm trong dark mode:** Một `TextStyle(color: Colors.black87)` hay nền thẻ `Colors.grey[100]` nhìn rất ổn ở light mode nhưng biến mất ngay khi người dùng bật dark mode. Hãy tra màu từ `Theme.of(context).colorScheme` hoặc `ThemeExtension`, và bật chuyển nhanh light/dark ngay trong quá trình làm giao diện.
+- **Dùng `MediaQuery.of(context)` để lấy mỗi bề rộng màn hình:** Như đã phân tích ở trên, cách viết này khiến màn hình rebuild thừa mỗi khi bàn phím ảo trượt lên/xuống (`viewInsets` đổi), dễ làm giật animation hoặc mất trạng thái cuộn. Đổi sang `MediaQuery.sizeOf(context)` (và các hàm chuyên biệt tương ứng như `paddingOf`, `textScalerOf`).
+- **Dùng `MediaQuery.sizeOf` bên trong widget con nằm trong bố cục nhiều cột:** Khi widget con (như `TaskDetailPane`, một ô trong `GridView` hay nội dung trong `Dialog`) đọc bề rộng toàn cửa sổ thay vì constraints của chính nó, nó sẽ tính sai số cột và gây tràn ngang. Hãy đặt `LayoutBuilder` bên trong các widget con có thể thay đổi không gian chứa.
+- **Ép khóa chiều dọc hoặc rẽ nhánh theo `OrientationBuilder` / loại thiết bị:** Khóa `DeviceOrientation.portraitUp` hay kiểm tra `MediaQuery.orientationOf(context) == Orientation.landscape` để đoán "màn hình rộng" đều sai trên máy gập, cửa sổ chia đôi hoặc cửa sổ desktop hình vuông. Hãy dựa trên bề rộng thực tế bằng `dp`.
+- **Đặt chiều cao cố định hoặc chặn phóng đại chữ:** Viết `SizedBox(height: 56)` cho một thẻ chứa chữ hoặc cố ép `TextScaler.noScaling` để "khỏi vỡ layout" sẽ làm hỏng trải nghiệm người dùng thị lực kém đang bật cỡ chữ `150%–200%`. Thay vào đó, hãy dùng `ConstrainedBox(constraints: const BoxConstraints(minHeight: 56))`, cho phép chữ xuống dòng, bọc các nhóm nhãn ngang bằng `Wrap` hoặc `Flexible`, và đảm bảo vùng nội dung cuộn được.
+
+<Callout type="warn" title="Đừng chặn TextScaler trên toàn ứng dụng">
+  Một số dự án từng bọc toàn bộ `MaterialApp.builder` bằng `TextScaler.noScaling` để né lỗi overflow. Cách này làm vô hiệu hóa cài đặt trợ năng (accessibility) của hệ điều hành và khiến người dùng không đọc nổi chữ nhỏ. Nếu có một thành phần cực kỳ nhạy cảm với không gian (như thanh số đếm nhỏ), hãy dùng `MediaQuery.withClampedTextScaling(maxScaleFactor: ...)` cục bộ cho đúng vùng đó thay vì khóa cả app.
+</Callout>
+
+## Tự kiểm tra trên màn hình hẹp, rộng và cỡ chữ lớn
+
+Đừng đợi tới khi gửi bản build cho QA mới phát hiện vỡ bố cục. Bạn có thể kiểm chứng nhanh ngay trên máy theo ba bước dưới đây.
+
+### Kiểm tra nhanh bằng đổi kích thước cửa sổ và cỡ chữ hệ thống
+
+<Steps>
+<Step>
+
+#### Kiểm tra kéo giãn bề rộng liên tục
+
+Chạy ví dụ bằng `flutter run -d chrome` (hoặc `-d linux` / `-d macos` / `-d windows` tùy máy bạn) rồi kéo mép cửa sổ đi qua ba ngưỡng: dưới `600 dp` (thấy `NavigationBar` ở đáy), giữa `600–839 dp` (đổi sang `NavigationRail` bên trái, vẫn 1 cột), từ `840 dp` trở lên (hiện 2 cột danh sách + chi tiết), và vượt `1000 dp` (hai thẻ *Phụ trách* và *Hạn xử lý* trong ô chi tiết tự chuyển từ xếp dọc sang nằm ngang).
+
+</Step>
+<Step>
+
+#### Kiểm tra tương phản sáng và tối ở mọi kích thước
+
+Bấm nút đổi `ThemeMode` trên `AppBar` để xoay qua `system → light → dark` ở cả chế độ 1 cột và 2 cột. Quan sát riêng thẻ đang được chọn trong danh sách (`secondaryContainer`) và ba nhãn trạng thái (*Đang làm*, *Quá hạn*, *Hoàn thành*) xem chữ có nổi rõ khỏi nền ở cả hai chế độ hay không.
+
+</Step>
+<Step>
+
+#### Kiểm tra cỡ chữ lớn và màn hình hẹp
+
+Trên máy ảo Android hoặc iOS, vào phần cài đặt Accessibility tăng cỡ chữ hệ thống lên `150%` hoặc `200%`, đồng thời thử xoay ngang màn hình. Nếu dùng Chrome/Desktop, bạn có thể bật **Flutter DevTools → Widget Inspector** hoặc viết trực tiếp widget test với `textScaleFactorTestValue = 2.0` ở bước sau để ép cỡ chữ lên `200%` trên khung hẹp `320 x 640 dp`.
+
+</Step>
+</Steps>
+
+### Khóa lại hành vi bằng bộ widget test tự động
+
+Kéo tay trên trình duyệt giúp bạn cảm nhận trực quan, nhưng dễ quên kiểm tra lại sau mỗi lần sửa giao diện. Tệp `test/widget_test.dart` dưới đây tự động khóa chặt cả 6 tình huống quan trọng: hẹp, trung bình, rộng `860 dp` (ô chi tiết vẫn hẹp), rộng `1000 dp` (ô chi tiết đủ rộng), chế độ tối (`ColorScheme` + `TaskStatusColors`), và khung hẹp `320 x 640 dp` kèm cỡ chữ `2.0x`.
+
+<Callout type="warn" title="Bẫy khi test cỡ chữ lớn với MaterialApp">
+  Nếu bạn bọc `MaterialApp` bên trong một widget `MediaQuery(data: MediaQueryData(textScaler: TextScaler.linear(2.0)), child: TaskBoardApp())`, `MaterialApp` sẽ tự dựng lại `MediaQuery.fromView` từ cấu hình gốc của cửa sổ và **ghi đè** giá trị bạn truyền ngoài. Để phóng đại chữ thật sự trong widget test, hãy đặt `tester.platformDispatcher.textScaleFactorTestValue = 2.0` (và nhớ xóa lại bằng `clearTextScaleFactorTestValue()` trong `addTearDown`).
+</Callout>
+
+```dart
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:task_adaptive_demo/main.dart';
+
+void main() {
+  Future<void> pumpBoard(
+    WidgetTester tester,
+    Size logicalSize, {
+    ThemeMode themeMode = ThemeMode.light,
+    double textScale = 1.0,
+  }) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = logicalSize;
+    tester.platformDispatcher.textScaleFactorTestValue = textScale;
+    addTearDown(() {
+      tester.view.reset();
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+    });
+
+    await tester.pumpWidget(TaskBoardApp(initialThemeMode: themeMode));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('màn hình hẹp (390 dp) dùng NavigationBar và bố cục 1 cột', (
+    tester,
+  ) async {
+    await pumpBoard(tester, const Size(390, 844));
+
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.byType(NavigationRail), findsNothing);
+    expect(find.byType(TaskDetailPane), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('màn hình trung bình (700 dp) dùng NavigationRail nhưng vẫn 1 cột', (
+    tester,
+  ) async {
+    await pumpBoard(tester, const Size(700, 900));
+
+    expect(find.byType(NavigationRail), findsOneWidget);
+    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.byType(TaskDetailPane), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('cửa sổ 860 dp bật 2 cột nhưng ô chi tiết hẹp nên xếp thẻ metadata dọc', (
+    tester,
+  ) async {
+    await pumpBoard(tester, const Size(860, 800));
+
+    expect(find.byType(NavigationRail), findsOneWidget);
+    expect(find.byType(TaskDetailPane), findsOneWidget);
+
+    final detailSize = tester.getSize(find.byType(TaskDetailPane));
+    expect(detailSize.width, lessThan(AppBreakpoints.detailWidePane));
+
+    final assigneePos = tester.getTopLeft(find.text('Phụ trách'));
+    final duePos = tester.getTopLeft(find.text('Hạn xử lý'));
+    expect(duePos.dy, greaterThan(assigneePos.dy));
+  });
+
+  testWidgets('cửa sổ 1000 dp đủ rộng để LayoutBuilder xếp 2 thẻ metadata ngang hàng', (
+    tester,
+  ) async {
+    await pumpBoard(tester, const Size(1000, 800));
+
+    final detailSize = tester.getSize(find.byType(TaskDetailPane));
+    expect(detailSize.width, greaterThanOrEqualTo(AppBreakpoints.detailWidePane));
+
+    final assigneePos = tester.getTopLeft(find.text('Phụ trách'));
+    final duePos = tester.getTopLeft(find.text('Hạn xử lý'));
+    expect(duePos.dy, equals(assigneePos.dy));
+    expect(duePos.dx, greaterThan(assigneePos.dx));
+  });
+
+  testWidgets('chế độ tối cập nhật cả ColorScheme lẫn TaskStatusColors', (
+    tester,
+  ) async {
+    await pumpBoard(
+      tester,
+      const Size(960, 800),
+      themeMode: ThemeMode.dark,
+    );
+
+    final context = tester.element(find.byType(TaskDetailPane));
+    final theme = Theme.of(context);
+    final statusColors = theme.extension<TaskStatusColors>();
+
+    expect(theme.brightness, Brightness.dark);
+    expect(statusColors?.doneBg, TaskStatusColors.dark.doneBg);
+    expect(statusColors?.inProgressBg, TaskStatusColors.dark.inProgressBg);
+  });
+
+  testWidgets('màn hình hẹp 320 dp kèm cỡ chữ 2.0x không bị overflow', (
+    tester,
+  ) async {
+    await pumpBoard(
+      tester,
+      const Size(320, 640),
+      textScale: 2.0,
+    );
+
+    final screenCtx = tester.element(find.byType(TaskBoardScreen));
+    expect(MediaQuery.textScalerOf(screenCtx).scale(16), 32.0);
+
+    await tester.tap(find.text('T-101'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(TaskDetailPane), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}
+```
+
+Thay `task_adaptive_demo` bằng tên gói `name:` trong `pubspec.yaml` của bạn, sau đó chạy `flutter analyze` và `flutter test`. Để kiểm chứng test thật sự bắt được lỗi, bạn hãy thử sửa tạm `Wrap` trong `TaskDetailPane` thành `Row` rồi chạy lại test `320 dp` kèm cỡ chữ `2.0x` — hoặc thử thay `LayoutBuilder` bằng `MediaQuery.sizeOf` rồi xem test `860 dp` lập tức báo sai vị trí thẻ metadata.
+
+### Danh sách rà soát trước khi xong màn hình
+
+| Hạng mục kiểm tra | Dấu hiệu đạt |
+| --- | --- |
+| Chế độ sáng và tối | Không còn màu chữ/nền hardcode; màu riêng đi qua `ThemeExtension` có `lerp` |
+| Ngưỡng hẹp (`320–390 dp`) | Không tràn ngang, nút bấm dễ chạm, điều hướng không chiếm chỗ nội dung |
+| Ngưỡng trung bình và rộng (`600 dp`, `840 dp`, `1000 dp`) | Chuyển bố cục mượt theo chỗ có sẵn; nội dung không kéo giãn quá rộng khó đọc |
+| Widget con trong bố cục nhiều cột | Dùng `LayoutBuilder` đo constraints cục bộ thay vì `MediaQuery.sizeOf` |
+| Cỡ chữ lớn (`1.5x–2.0x`) | Không có `RenderFlex overflowed`, không cắt mất nhãn quan trọng, cuộn được khi vượt chiều cao |
+
+## Tài liệu tham khảo và bước tiếp theo
+
+- [Use themes to share colors and font styles (Flutter Docs)](https://docs.flutter.dev/cookbook/design/themes)
+- [General approach to adaptive apps (Flutter Docs)](https://docs.flutter.dev/ui/adaptive-responsive/general)
+- [Best practices for adaptive design (Flutter Docs)](https://docs.flutter.dev/ui/adaptive-responsive/best-practices)
+- Tham chiếu API: [`ColorScheme.fromSeed`](https://api.flutter.dev/flutter/material/ColorScheme/ColorScheme.fromSeed.html), [`ThemeExtension`](https://api.flutter.dev/flutter/material/ThemeExtension-class.html), [`MediaQuery.sizeOf`](https://api.flutter.dev/flutter/widgets/MediaQuery/sizeOf.html), [`LayoutBuilder`](https://api.flutter.dev/flutter/widgets/LayoutBuilder-class.html)
+
+<Cards>
+  <Card
+    title="Constraints và bố cục"
+    href="/docs/giao-dien/constraints-va-layout/"
+    description="Hiểu cơ chế truyền BoxConstraints đứng sau LayoutBuilder, Row, Column và Flex."
+  />
+  <Card
+    title="Animation"
+    href="/docs/giao-dien/animation/"
+    description="Chọn animation ngầm định hoặc controller khi chuyển trạng thái và giao diện."
+  />
+  <Card
+    title="Web và Desktop"
+    href="/docs/da-nen-tang/web-va-desktop/"
+    description="Xử lý cửa sổ co giãn, con trỏ chuột, phím tắt và đặc thù màn hình lớn."
+  />
+  <Card
+    title="Accessibility và đa ngôn ngữ"
+    href="/docs/kiem-thu-va-phat-hanh/accessibility-va-i18n/"
+    description="Đi sâu vào độ tương phản, cỡ chữ lớn, trình đọc màn hình và chuỗi đa ngôn ngữ."
+  />
+</Cards>

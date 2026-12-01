@@ -3,8 +3,996 @@ title: "Accessibility và bản địa hóa"
 description: "Kiểm tra semantics, điều hướng bàn phím, phóng chữ và nội dung đa ngôn ngữ."
 ---
 
-Kiểm tra semantics, điều hướng bàn phím, phóng chữ và nội dung đa ngôn ngữ.
-
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+<Callout type="info" title="Phạm vi và môi trường kiểm chứng">
+  Bài này dùng màn hình **Bảng nhiệm vụ** làm ví dụ xuyên suốt để hướng dẫn bạn hoàn thiện accessibility (trợ năng) và internationalization/localization (quốc tế hóa và bản địa hóa) trước khi phát hành. Toàn bộ cấu hình `l10n.yaml`, bộ file ARB (`en`, `vi`, `ar`), mã nguồn màn hình và 6 widget test trong bài đã được kiểm chứng thực tế bằng `flutter gen-l10n`, `flutter analyze` và `flutter test -r expanded` trên **Flutter 3.50.1** / **Dart 3.14.0** (với `material_ui` 1.11.1).
 </Callout>
+
+## Mục lục
+
+- [Vì sao màn hình chạy mượt vẫn bị từ chối khi kiểm tra thực tế?](#vì-sao-màn-hình-chạy-mượt-vẫn-bị-từ-chối-khi-kiểm-tra-thực-tế)
+- [Cây Semantics và cách screen reader đọc màn hình nhiệm vụ](#cây-semantics-và-cách-screen-reader-đọc-màn-hình-nhiệm-vụ)
+  - [Gộp, loại trừ và gắn vai trò đúng với Semantics](#gộp-loại-trừ-và-gắn-vai-trò-đúng-với-semantics)
+  - [Sửa thẻ nhiệm vụ từ khó đọc sang thân thiện với screen reader](#sửa-thẻ-nhiệm-vụ-từ-khó-đọc-sang-thân-thiện-với-screen-reader)
+- [Điều hướng bàn phím, phóng chữ và độ tương phản](#điều-hướng-bàn-phím-phóng-chữ-và-độ-tương-phản)
+  - [Thứ tự focus và phím tắt cho bàn phím ngoài, web và desktop](#thứ-tự-focus-và-phím-tắt-cho-bàn-phím-ngoài-web-và-desktop)
+  - [Phóng chữ bằng TextScaler mà không vỡ bố cục](#phóng-chữ-bằng-textscaler-mà-không-vỡ-bố-cục)
+  - [Ngưỡng tương phản màu và kích thước vùng chạm](#ngưỡng-tương-phản-màu-và-kích-thước-vùng-chạm)
+- [Bản địa hóa với pipeline gen_l10n hiện hành, ARB, plural và RTL](#bản-địa-hóa-với-pipeline-gen_l10n-hiện-hành-arb-plural-và-rtl)
+  - [Cấu hình gen_l10n hiện hành và bỏ hẳn synthetic-package cũ](#cấu-hình-gen_l10n-hiện-hành-và-bỏ-hẳn-synthetic-package-cũ)
+  - [Viết file ARB với placeholder, plural, select và định dạng ngày](#viết-file-arb-với-placeholder-plural-select-và-định-dạng-ngày)
+  - [Nạp locale vào MaterialApp và xử lý bố cục RTL](#nạp-locale-vào-materialapp-và-xử-lý-bố-cục-rtl)
+- [Ví dụ tổng hợp: màn hình Bảng nhiệm vụ đạt chuẩn accessibility và đa ngôn ngữ](#ví-dụ-tổng-hợp-màn-hình-bảng-nhiệm-vụ-đạt-chuẩn-accessibility-và-đa-ngôn-ngữ)
+- [Khóa chất lượng bằng widget test tự động](#khóa-chất-lượng-bằng-widget-test-tự-động)
+- [Lỗi dễ gặp khi làm accessibility và bản địa hóa](#lỗi-dễ-gặp-khi-làm-accessibility-và-bản-địa-hóa)
+- [Checklist kiểm tra thực tế trước khi phát hành](#checklist-kiểm-tra-thực-tế-trước-khi-phát-hành)
+- [Tài liệu tham khảo và bước tiếp theo](#tài-liệu-tham-khảo-và-bước-tiếp-theo)
+
+## Vì sao màn hình chạy mượt vẫn bị từ chối khi kiểm tra thực tế?
+
+Hãy hình dung bạn vừa hoàn thành màn hình **Bảng nhiệm vụ** với danh sách công việc, bộ lọc và nút xóa. Trên máy phát triển của bạn, mọi thứ hiển thị gọn gàng và pass hết unit test logic. Nhưng ngay khi chuyển sang vòng rà soát trước phát hành, bốn vấn đề lần lượt lộ ra:
+
+- Một người dùng bật TalkBack hoặc VoiceOver vuốt qua thẻ nhiệm vụ và chỉ nghe thấy "nút, nút không có nhãn", không biết thẻ đó đã hoàn thành hay chưa.
+- Trên web và desktop, người dùng bấm phím `Tab` để duyệt giao diện thì con trỏ focus nhảy lộn xộn rồi biến mất hẳn ở thẻ tự vẽ bằng `GestureDetector`.
+- Một người thị lực kém tăng cỡ chữ hệ thống lên `200%`, khiến hàng chứa mã nhiệm vụ và hạn chót bị tràn ngang (`RenderFlex overflowed`).
+- Khi sản phẩm mở rộng sang tiếng Anh và tiếng Ả Rập (viết từ phải sang trái — **RTL**, *Right-to-Left*), toàn bộ chuỗi tiếng Việt ghép cứng kiểu `'$count nhiệm vụ'` sai ngữ pháp số nhiều, còn `EdgeInsets.only(left: 16)` làm giao diện bị lệch hẳn sang một bên.
+
+Điểm chung của **accessibility** (khả năng tiếp cận cho người dùng dùng công nghệ hỗ trợ hoặc cài đặt hệ thống đặc thù) và **internationalization / localization** (thiết kế ứng dụng để dịch và thích ứng theo ngôn ngữ, vùng miền) nằm ở một nguyên tắc: **tách ý nghĩa khỏi cách vẽ cố định**. Khi màn hình mô tả rõ vai trò, trạng thái, thứ tự đọc và dùng tài nguyên ngôn ngữ tách rời, nó tự đứng vững trước nhiều thiết bị và thói quen sử dụng khác nhau.
+
+Trong bài này, bạn sẽ đi từ gốc đến ngọn trên cùng một màn hình **Bảng nhiệm vụ**: chỉnh cây semantics cho screen reader, kiểm soát focus/bàn phím, chịu được phóng chữ `200%` và độ tương phản WCAG, thiết lập đúng pipeline `gen_l10n` hiện hành (không dùng synthetic package đã bị gỡ bỏ), rồi khóa lại bằng bộ widget test và checklist kiểm tra thực tế.
+
+## Cây Semantics và cách screen reader đọc màn hình nhiệm vụ
+
+Màn hình Flutter được vẽ trực tiếp lên canvas đồ họa, nên **screen reader** (trình đọc màn hình như TalkBack trên Android, VoiceOver trên iOS/macOS, NVDA/Narrator trên Windows hay cây ARIA trên trình duyệt) không thể "nhìn" pixel để đoán nút nào là nút xóa. Thay vào đó, Flutter duy trì một cấu trúc song song gọi là **Semantics tree** (cây ngữ nghĩa). Mỗi nút trong cây này — `SemanticsNode` — mô tả vai trò (nút bấm, tiêu đề, ô nhập liệu), nhãn đọc (`label`), trạng thái (`checked`, `selected`, `enabled`) và hành động hỗ trợ (`tap`, `focus`).
+
+Sơ đồ dưới đây cho thấy mối liên hệ giữa mã widget bạn viết và câu đọc mà screen reader phát ra cho người dùng.
+
+```d2 title="Từ Widget tree đến câu đọc của screen reader"
+direction: right
+
+widget: "Widget tree\n(Card, InkWell, IconButton)"
+render: "RenderObject tree\n(Layout & Paint)"
+semantics: "Semantics tree\n(SemanticsNode: label, role, state, actions)"
+
+controls: "Widget điều chỉnh ngữ nghĩa" {
+  merge: "Semantics / MergeSemantics\nGộp nhiều text thành một lần vuốt"
+  exclude: "ExcludeSemantics\nẨn icon trang trí gây nhiễu"
+  live: "Semantics(liveRegion: true)\nBáo thay đổi trạng thái tự động"
+}
+
+bridge: "Platform Accessibility Bridge" {
+  mobile: "TalkBack (Android)\nVoiceOver (iOS / macOS)"
+  desktop: "NVDA / Narrator (Windows)\nAT-SPI / Orca (Linux)"
+  web: "DOM / ARIA tree (Web)"
+}
+
+widget -> render: "Tính kích thước & vẽ"
+render -> semantics: "Sinh SemanticsNode"
+controls -> semantics: "Gộp, lọc, bổ sung metadata"
+semantics -> bridge: "Đồng bộ khi assistive tech bật"
+```
+
+Một chi tiết đáng lưu ý để tránh tối ưu sai chỗ: trên mobile và desktop, Flutter chỉ dựng cây Semantics khi hệ điều hành báo có công nghệ hỗ trợ đang bật (hoặc khi bạn bật `SemanticsBinding.instance.ensureSemantics()` trong test hay chế độ debug). Trên web, nút ẩn hỗ trợ accessibility cho phép trình duyệt kích hoạt cây Semantics khi screen reader truy cập. Vì vậy, việc bổ sung `Semantics` đúng chỗ không làm chậm frame render của người dùng bình thường.
+
+### Gộp, loại trừ và gắn vai trò đúng với Semantics
+
+Sai lầm phổ biến nhất khi mới làm accessibility là bọc mọi widget bằng `Semantics(...)` một cách máy móc. Mình khuyên bạn đi theo thứ tự ưu tiên sau:
+
+1. **Tận dụng widget Material/Cupertino chuẩn trước.** `Checkbox`, `Switch`, `FilterChip`, `TextButton`, `IconButton` (khi có `tooltip`) hay `AppBar` đã tự khai báo vai trò, hành động nhấn và trạng thái focus. Bạn chỉ cần truyền đủ nhãn văn bản hoặc `tooltip` có nghĩa.
+2. **Dùng `Semantics(container: true, ...)` kết hợp `ExcludeSemantics` (hoặc `MergeSemantics`) cho thẻ phức hợp.** Trên một thẻ nhiệm vụ có icon trạng thái, tiêu đề, mã `TASK-101`, nhãn ưu tiên và ngày hạn. Nếu để mặc định, người dùng TalkBack phải vuốt 4–5 lần mới đi hết một thẻ. Khi bọc vùng nhấn bằng `Semantics(container: true, button: true, checked: task.completed, label: summary, hint: ...)` và bọc nội dung hiển thị bên trong bằng `ExcludeSemantics`, screen reader gộp cả thẻ thành một mục gọn gàng, đọc một mạch tên, mã, mức ưu tiên và trạng thái hoàn thành.
+3. **Ẩn thành phần thuần trang trí bằng `ExcludeSemantics`.** Biểu tượng mũi tên `Icons.chevron_right` hay chấm màu trạng thái đã được mô tả bằng chữ ở bên cạnh thì không cần screen reader đọc thêm.
+4. **Đánh dấu tiêu đề vùng bằng `Semantics(header: true)` (hoặc `headingLevel` từ `1` đến `6` khi cần phân cấp rõ trên web/desktop).** Nhờ đó người dùng screen reader có thể nhảy nhanh giữa các nhóm nội dung thay vì vuốt tuần tự từ đầu trang.
+5. **Thông báo thay đổi động bằng `Semantics(liveRegion: true)` thay vì gọi lệnh đọc thủ công.** Khi người dùng chạm hoàn thành một nhiệm vụ và số việc còn lại đổi từ 2 xuống 1, vùng `liveRegion: true` tự báo cập nhật cho screen reader.
+
+<Callout type="warn" title="Không dùng SemanticsService.announce đã bị deprecated">
+  Từ Flutter 3.35 trở đi, `SemanticsService.announce(...)` đã bị đánh dấu deprecated vì không tương thích với ứng dụng nhiều cửa sổ (multi-window). Nếu có tình huống đặc biệt mà trạng thái UI không thay đổi (ví dụ đọc cảnh báo từ khung ngắm camera), hãy kiểm tra `MediaQuery.supportsAnnounceOf(context)` trước rồi gọi `SemanticsService.sendAnnouncement(View.of(context), message, textDirection)`. Trên Android, bản thân nền tảng cũng đã deprecate `announceForAccessibility` vì nó ngắt ngang hàng đợi đọc của TalkBack, nên mặc định hãy ưu tiên `Semantics(liveRegion: true)` hoặc cập nhật `label` trực tiếp trên widget.
+</Callout>
+
+### Sửa thẻ nhiệm vụ từ khó đọc sang thân thiện với screen reader
+
+So sánh dưới đây cho thấy một `TaskCard` thường gặp trong dự án thực tế và phiên bản đã sửa. Ở bản cũ, `GestureDetector` không có phản hồi focus bàn phím, không có trạng thái `checked`, nút xóa không có `tooltip` và thiếu kích thước vùng chạm tối thiểu `48×48 dp`, còn `EdgeInsets.only(left: 12)` sẽ lệch khi sang RTL. Ở bản sau, `InkWell` nằm trong `Semantics(container: true, button: true, checked: ...)` vừa nhận được focus/Enter/Space từ bàn phím, vừa đọc một câu tổng hợp duy nhất; nút xóa tách riêng với `tooltip` mô tả đích danh nhiệm vụ nào sẽ bị xóa.
+
+```code-diff
+title: Nâng cấp TaskCard cho screen reader, bàn phím và RTL
+language: dart
+view: split
+before:
+  label: Trước (khó dùng với screen reader & RTL)
+  code: |-
+    GestureDetector(
+      onTap: onToggle,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 12, top: 8, right: 8, bottom: 8),
+        child: Row(
+          children: [
+            Icon(task.completed ? Icons.check_circle : Icons.circle_outlined),
+            const SizedBox(width: 12),
+            Expanded(child: Text(task.title)),
+            GestureDetector(
+              onTap: onDelete,
+              child: const Icon(Icons.delete_outline, size: 20),
+            ),
+          ],
+        ),
+      ),
+    )
+after:
+  label: Sau (gộp semantics, đủ vùng chạm 48dp, hỗ trợ focus và RTL)
+  code: |-
+    Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Semantics(
+            container: true,
+            button: true,
+            checked: task.completed,
+            label: summary,
+            hint: l10n.toggleTaskHint,
+            child: InkWell(
+              onTap: onToggle,
+              child: Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(12, 12, 8, 12),
+                child: ExcludeSemantics(
+                  child: Row(
+                    children: [
+                      Icon(task.completed ? Icons.check_circle : Icons.radio_button_unchecked),
+                      const SizedBox(width: 12),
+                      Expanded(child: Text(task.title, textAlign: TextAlign.start)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        IconButton(
+          tooltip: l10n.deleteTaskTooltip(task.title),
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          onPressed: onDelete,
+          icon: const Icon(Icons.delete_outline),
+        ),
+      ],
+    )
+```
+
+Lưu ý tại sao nút xóa (`IconButton`) được đặt **ngoài** khối `Semantics(container: true)` của thẻ nhiệm vụ: mỗi vùng có hành động nhấn độc lập cần là một `SemanticsNode` riêng biệt. Nếu bạn nhét nút xóa vào trong khối đã gắn `ExcludeSemantics` hoặc gộp chung một nút, người dùng screen reader sẽ mất khả năng kích hoạt hành động xóa độc lập.
+
+## Điều hướng bàn phím, phóng chữ và độ tương phản
+
+Accessibility không chỉ dành cho người khiếm thị dùng screen reader. Một tỷ lệ lớn người dùng làm việc trên web/desktop bằng bàn phím, dùng bàn phím Bluetooth trên máy tính bảng, hoặc cần cỡ chữ lớn và độ tương phản rõ khi nhìn màn hình ngoài trời.
+
+### Thứ tự focus và phím tắt cho bàn phím ngoài, web và desktop
+
+Mặc định, Flutter duyệt focus khi bạn bấm `Tab` / `Shift+Tab` theo `ReadingOrderTraversalPolicy` — tức đi theo hướng đọc từ đầu dòng đến cuối dòng, từ trên xuống dưới. Chính sách mặc định này hoạt động khá ổn cho bố cục đơn giản, nhưng ngay khi màn hình có thanh lọc, cột phụ hoặc nhóm nút xếp trong `Wrap`, thứ tự `Tab` rất dễ nhảy bất ngờ.
+
+Để kiểm soát dứt khoát thứ tự duyệt trên màn hình nhiệm vụ, bạn bọc vùng nội dung trong `FocusTraversalGroup(policy: OrderedTraversalPolicy())` rồi gắn `FocusTraversalOrder(order: NumericFocusOrder(1))` cho bộ lọc và `NumericFocusOrder(2)`, `3`, ... cho từng thẻ nhiệm vụ. Khi người dùng bấm `Tab`, focus đi đúng trình tự từ thanh công cụ, sang bộ lọc, rồi lần lượt xuống từng nhiệm vụ.
+
+Bên cạnh phím `Tab`, ứng dụng chạy trên web hoặc desktop nên có vài phím tắt cơ bản (ví dụ `Ctrl+N` để thêm nhiệm vụ, `Ctrl+F` để bật/tắt lọc). `CallbackShortcuts` kết hợp với `SingleActivator` là lựa chọn gọn nhất khi hành động gắn trực tiếp với màn hình hiện tại:
+
+```dart
+CallbackShortcuts(
+  bindings: <ShortcutActivator, VoidCallback>{
+    const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
+        _addSampleTask(l10n),
+    const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
+        setState(() => _pendingOnly = !_pendingOnly),
+  },
+  child: Focus(
+    autofocus: true,
+    child: Scaffold(/* ... */),
+  ),
+)
+```
+
+Vì sao cần bọc `Focus(autofocus: true)` bên trong `CallbackShortcuts`? Phím tắt trong Flutter chỉ kích hoạt khi một node con bên trong cây `CallbackShortcuts` đang giữ focus. Nếu màn hình mới mở chưa có ô nào nhận focus, người dùng bấm `Ctrl+N` sẽ không thấy phản hồi gì. Còn với ứng dụng lớn cần tách riêng ý định (intent) khỏi nơi xử lý để tái sử dụng ở nhiều màn hình, bạn có thể chuyển sang cặp `Shortcuts` + `Actions` — nhưng với một màn hình đơn lẻ, `CallbackShortcuts` dễ đọc và ít boilerplate hơn.
+
+Một nguyên tắc nhỏ nhưng hay bị bỏ qua: **đừng xóa hiệu ứng viền focus (`focusColor` / overlay của `InkWell` và nút Material)**. Nếu thiết kế yêu cầu tùy biến trạng thái focus, hãy thay bằng viền tương phản rõ (`OutlineInputBorder` hoặc `DecoratedBox` theo `onFocusChange` của `FocusableActionDetector`) thay vì tắt hẳn.
+
+### Phóng chữ bằng TextScaler mà không vỡ bố cục
+
+Trước đây, nhiều đoạn mã Flutter đọc `MediaQuery.textScaleFactorOf(context)` — một hệ số nhân tuyến tính duy nhất. API này đã bị deprecated và thay bằng `MediaQuery.textScalerOf(context)` trả về `TextScaler`.
+
+Lý do thay đổi rất thực tế: từ Android 14 trở lên, hệ điều hành áp dụng **non-linear font scaling** (phóng chữ phi tuyến). Chữ nội dung nhỏ `14 sp` được phóng mạnh để dễ đọc, trong khi tiêu đề vốn đã rất lớn `32 sp` chỉ phóng nhẹ để không chiếm hết cả màn hình. Một con số `double` đơn lẻ không biểu diễn được quy tắc này, còn `TextScaler.scale(fontSize)` tự tính đúng kích thước đích cho từng cỡ chữ.
+
+Vậy có nên khóa cứng `TextScaler.noScaling` hoặc kẹp `clamp(maxScaleFactor: 1.2)` ở cấp `MaterialApp` để "đỡ vỡ UI" không? **Không.** Làm vậy chẳng khác nào vô hiệu hóa cài đặt hệ thống của người dùng thị lực kém. Mình khuyên bạn xử lý từ cấu trúc layout:
+
+- **Tránh gán chiều cao cố định (`height: 56`) cho hàng hoặc thẻ chứa chữ.** Thay vào đó dùng `ConstrainedBox(constraints: BoxConstraints(minHeight: 56))` hoặc để `Padding` tự giãn theo nội dung.
+- **Dùng `Wrap` thay cho `Row` ở những hàng có nhiều cụm thông tin phụ.** Trên thẻ nhiệm vụ, mã `TASK-101`, nhãn mức ưu tiên và ngày hạn nằm trong `Wrap(spacing: 8, runSpacing: 6)`. Ở cỡ chữ `100%`, ba cụm này nằm gọn trên một hàng; ở cỡ chữ `200%` trên màn hình hẹp `360 dp`, chúng tự xuống hàng gọn gàng mà không báo `RenderFlex overflowed`.
+- **Luôn đặt `Text` dài bên trong `Expanded` hoặc `Flexible`** khi nằm cạnh icon trong `Row`, để văn bản được phép xuống dòng thay vì đâm xuyên ra ngoài cạnh màn hình.
+- Chỉ cân nhắc `MediaQuery.withClampedTextScaling(maxScaleFactor: 1.5, child: ...)` ở một vài vùng siêu chật mang tính khung cố định (như thanh tab cực hẹp đã có giải pháp thay thế hoặc tooltip), tuyệt đối không bọc toàn ứng dụng.
+
+### Ngưỡng tương phản màu và kích thước vùng chạm
+
+Hai yếu tố hình học và màu sắc này có ngưỡng đo định lượng rõ ràng, bạn không cần ước lượng bằng mắt thường:
+
+| Hạng mục | Ngưỡng tối thiểu (chuẩn tham chiếu) | Cách áp dụng thực tế trong Flutter |
+| --- | --- | --- |
+| Văn bản thường (`< 18 pt` thường hoặc `< 14 pt` đậm) | Tỷ lệ tương phản **>= 4.5:1** (WCAG 2.1 AA) | Dùng cặp màu `colorScheme.surface` / `onSurface`, `errorContainer` / `onErrorContainer` từ `ColorScheme.fromSeed`; kiểm chứng bằng `textContrastGuideline`. |
+| Văn bản lớn (`>= 18 pt` thường hoặc `>= 14 pt` đậm) và thành phần UI (viền input, icon thao tác) | Tỷ lệ tương phản **>= 3.0:1** (WCAG 2.1 AA) | Đảm bảo viền `FilterChip`, `Checkbox`, icon hành động không quá mờ ở cả Light mode lẫn Dark mode. |
+| Vùng chạm trên Android / Material | **>= 48×48 dp** (`kMinInteractiveDimension`) | Giữ `MaterialTapTargetSize.padded` cho nút chuẩn; đặt `constraints: BoxConstraints(minWidth: 48, minHeight: 48)` cho `IconButton` đặt sát mép. |
+| Vùng chạm trên iOS / HIG | **>= 44×44 pt** (`kMinInteractiveDimensionCupertino`) | Đạt ngưỡng `48×48 dp` đồng thời thỏa luôn yêu cầu `44×44 pt` của iOS. |
+
+Lưu ý một điểm dễ sót khi dùng chung mã cho mobile và desktop: trên desktop, Material thường đặt mật độ gọn hơn (`VisualDensity.adaptivePlatformDensity`) khiến một số nút thu nhỏ vùng đệm. Đặt rõ `constraints: const BoxConstraints(minWidth: 48, minHeight: 48)` ở những `IconButton` quan trọng giúp cả mobile lẫn touch-laptop dễ bấm hơn mà không làm to hình vẽ icon bên trong.
+
+## Bản địa hóa với pipeline gen_l10n hiện hành, ARB, plural và RTL
+
+Khi giao diện đã có cấu trúc ngữ nghĩa sạch, bước tiếp theo là tách toàn bộ văn bản hiển thị — bao gồm cả chuỗi `label`, `hint`, `tooltip` dành cho screen reader — ra khỏi mã Dart. Nếu bạn chỉ dịch chữ hiện trên màn hình mà quên dịch `tooltip` hay `Semantics.label`, người dùng tiếng Anh hoặc tiếng Ả Rập bật screen reader sẽ nghe lẫn lộn hai ngôn ngữ.
+
+### Cấu hình gen_l10n hiện hành và bỏ hẳn synthetic-package cũ
+
+Nhiều bài hướng dẫn cũ trên mạng vẫn chỉ bạn import `package:flutter_gen/gen_l10n/app_localizations.dart` dựa trên cơ chế **synthetic package** (sinh mã ẩn trong `.dart_tool/flutter_gen`). Cơ chế đó **đã bị gỡ bỏ** khỏi Flutter.
+
+Khi kiểm chứng trực tiếp trên Flutter 3.50.1:
+
+- Nếu bạn khai báo `synthetic-package: true` trong `l10n.yaml`, lệnh `flutter gen-l10n` báo lỗi và dừng ngay: `Cannot enable "synthetic-package", this feature has been removed. See http://flutter.dev/to/flutter-gen-deprecation.`
+- Nếu bạn giữ `synthetic-package: false`, công cụ sẽ in cảnh báo yêu cầu xóa bỏ dòng này vì nó không còn tác dụng.
+
+Pipeline `gen_l10n` hiện hành đơn giản và minh bạch hơn nhiều: công cụ sinh thẳng các file Dart vào thư mục mã nguồn của dự án (`output-dir`, mặc định trùng với `arb-dir` là `lib/l10n`), để bạn import như một file Dart bình thường trong dự án.
+
+```d2 title="Pipeline gen_l10n hiện hành không dùng synthetic package"
+direction: right
+
+inputs: "Nguồn khai báo trong repo" {
+  pubspec: "pubspec.yaml\nflutter_localizations + intl\nflutter: generate: true"
+  config: "l10n.yaml\narb-dir: lib/l10n\n(không khai báo synthetic-package)"
+  arbs: "lib/l10n/\napp_en.arb (template)\napp_vi.arb · app_ar.arb"
+}
+
+tool: "flutter gen-l10n\n(tự chạy khi flutter run / test)"
+
+generated: "Mã nguồn Dart sinh trực tiếp trong lib/l10n/" {
+  base: "app_localizations.dart"
+  locales: "app_localizations_en.dart\napp_localizations_vi.dart\napp_localizations_ar.dart"
+}
+
+app: "MaterialApp & Widget\nimport 'l10n/app_localizations.dart'\nAppLocalizations.of(context)"
+
+inputs -> tool: "Đọc cấu hình & file ARB"
+tool -> generated: "Sinh class có kiểu an toàn"
+generated -> app: "Import trực tiếp (không qua flutter_gen)"
+```
+
+Để bật pipeline này, bạn cần hai file cấu hình sau ở thư mục gốc dự án.
+
+Đầu tiên là phần liên quan đến bản địa hóa trong `pubspec.yaml`:
+
+```yaml
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  intl: any
+  material_ui: ^1.1.0
+
+flutter:
+  uses-material-design: true
+  generate: true
+```
+
+Dòng `intl: any` cho phép Flutter tự chốt đúng phiên bản `intl` khớp với `flutter_localizations` trong SDK (trên Flutter 3.50.1 là `intl 0.20.3`), tránh xung đột phiên bản. Dòng `generate: true` bảo công cụ build của Flutter tự gọi `gen_l10n` khi bạn chạy `flutter run` hoặc `flutter test`.
+
+Tiếp theo là file `l10n.yaml` nằm cạnh `pubspec.yaml`:
+
+```yaml
+arb-dir: lib/l10n
+template-arb-file: app_en.arb
+output-localization-file: app_localizations.dart
+output-class: AppLocalizations
+untranslated-messages-file: l10n_untranslated.json
+nullable-getter: false
+```
+
+Giải thích ngắn gọn các tùy chọn đáng dùng nhất ở đây:
+
+- `template-arb-file: app_en.arb`: file chuẩn khai báo toàn bộ khóa (key) và metadata (`@key`). Nếu file ngôn ngữ khác dịch thiếu khóa, Flutter tự fallback về file mẫu thay vì crash.
+- `untranslated-messages-file: l10n_untranslated.json`: liệt kê các khóa chưa dịch theo từng locale thành file JSON, rất tiện để đưa vào kiểm tra CI trước khi release.
+- `nullable-getter: false`: khiến `AppLocalizations.of(context)` trả về `AppLocalizations` (không nullable), đỡ phải viết dấu `!` lặp lại khắp giao diện. Chỉ bật tùy chọn này khi bạn chắc chắn mọi widget gọi `AppLocalizations.of(context)` đều nằm dưới `MaterialApp` đã khai báo đủ `localizationsDelegates`.
+- Không đặt `output-dir` thì mã sinh ra nằm ngay trong `lib/l10n/`. Nếu team thích tách riêng mã sinh tự động khỏi file `.arb` (ví dụ để quy định trong `.gitignore` hoặc review PR dễ hơn), bạn chỉ cần thêm `output-dir: lib/l10n/generated` và đổi đường dẫn import tương ứng.
+
+### Viết file ARB với placeholder, plural, select và định dạng ngày
+
+**ARB** (*Application Resource Bundle*) là định dạng JSON mà `gen_l10n` đọc để sinh ra các phương thức Dart có kiểm tra kiểu lúc biên dịch. Thay vì ghép chuỗi thủ công kiểu `'$count ' + l10n.taskWord`, bạn khai báo trực tiếp cú pháp **ICU MessageFormat** (chuẩn định dạng thông điệp đa ngôn ngữ) cho số nhiều (`plural`), phân nhánh (`select`) và định dạng ngày/số (`DateTime`, `int`).
+
+Chuyển qua ba tab dưới đây để xem cách cùng một bộ khóa cho màn hình **Bảng nhiệm vụ** được viết cho tiếng Anh (`en`, file template), tiếng Việt (`vi`) và tiếng Ả Rập (`ar`).
+
+<Tabs items={['app_en.arb (template)', 'app_vi.arb', 'app_ar.arb']}>
+  <Tab value="app_en.arb (template)">
+```json
+{
+  "@@locale": "en",
+  "appTitle": "Task Board",
+  "@appTitle": {
+    "description": "Application title shown in the app bar and OS task switcher."
+  },
+  "pendingTasksCount": "{count, plural, =0{No pending tasks} =1{1 pending task} other{{count} pending tasks}}",
+  "@pendingTasksCount": {
+    "description": "Summary of incomplete tasks shown in the screen header.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "compact"
+      }
+    }
+  },
+  "filterPendingOnly": "Pending only",
+  "@filterPendingOnly": {
+    "description": "Filter chip label to hide completed tasks."
+  },
+  "priorityLabel": "{level, select, high{High priority} medium{Medium priority} other{Normal priority}}",
+  "@priorityLabel": {
+    "description": "Task priority badge text.",
+    "placeholders": {
+      "level": { "type": "String" }
+    }
+  },
+  "dueDateLabel": "Due {date}",
+  "@dueDateLabel": {
+    "description": "Formatted task due date.",
+    "placeholders": {
+      "date": {
+        "type": "DateTime",
+        "format": "yMMMd"
+      }
+    }
+  },
+  "statusDone": "Completed",
+  "@statusDone": { "description": "Semantic state when a task is completed." },
+  "statusTodo": "Not completed",
+  "@statusTodo": { "description": "Semantic state when a task is still pending." },
+  "taskSemanticsSummary": "{title}, code {code}, {priority}, {status}",
+  "@taskSemanticsSummary": {
+    "description": "Combined screen reader summary for a task card.",
+    "placeholders": {
+      "title": { "type": "String" },
+      "code": { "type": "String" },
+      "priority": { "type": "String" },
+      "status": { "type": "String" }
+    }
+  },
+  "toggleTaskHint": "Double tap to toggle completion",
+  "@toggleTaskHint": { "description": "Screen reader hint on a task item." },
+  "deleteTaskTooltip": "Delete task {title}",
+  "@deleteTaskTooltip": {
+    "description": "Tooltip and semantic label for the delete button.",
+    "placeholders": {
+      "title": { "type": "String" }
+    }
+  },
+  "addTaskTooltip": "Add new task",
+  "@addTaskTooltip": { "description": "Tooltip for the add task action." },
+  "switchLanguageTooltip": "Switch language",
+  "@switchLanguageTooltip": { "description": "Tooltip for the language selector menu." },
+  "statusAnnouncement": "{title}: {status}. {summary}",
+  "@statusAnnouncement": {
+    "description": "Live region message announced after updating a task.",
+    "placeholders": {
+      "title": { "type": "String" },
+      "status": { "type": "String" },
+      "summary": { "type": "String" }
+    }
+  }
+}
+```
+  </Tab>
+  <Tab value="app_vi.arb">
+```json
+{
+  "@@locale": "vi",
+  "appTitle": "Bảng nhiệm vụ",
+  "pendingTasksCount": "{count, plural, =0{Không còn nhiệm vụ chờ xử lý} other{Còn {count} nhiệm vụ chờ xử lý}}",
+  "filterPendingOnly": "Chỉ hiện việc chưa xong",
+  "priorityLabel": "{level, select, high{Ưu tiên cao} medium{Ưu tiên trung bình} other{Ưu tiên thường}}",
+  "dueDateLabel": "Hạn {date}",
+  "statusDone": "Đã hoàn thành",
+  "statusTodo": "Chưa hoàn thành",
+  "taskSemanticsSummary": "{title}, mã {code}, {priority}, {status}",
+  "toggleTaskHint": "Chạm hai lần để đổi trạng thái hoàn thành",
+  "deleteTaskTooltip": "Xóa nhiệm vụ {title}",
+  "addTaskTooltip": "Thêm nhiệm vụ mới",
+  "switchLanguageTooltip": "Đổi ngôn ngữ",
+  "statusAnnouncement": "{title}: {status}. {summary}"
+}
+```
+  </Tab>
+  <Tab value="app_ar.arb">
+```json
+{
+  "@@locale": "ar",
+  "appTitle": "لوحة المهام",
+  "pendingTasksCount": "{count, plural, =0{لا توجد مهام معلّقة} =1{مهمة واحدة معلّقة} =2{مهمتان معلّقتان} few{{count} مهام معلّقة} many{{count} مهمة معلّقة} other{{count} مهمة معلّقة}}",
+  "filterPendingOnly": "المهام غير المكتملة فقط",
+  "priorityLabel": "{level, select, high{أولوية عالية} medium{أولوية متوسطة} other{أولوية عادية}}",
+  "dueDateLabel": "الموعد {date}",
+  "statusDone": "مكتملة",
+  "statusTodo": "غير مكتملة",
+  "taskSemanticsSummary": "{title}، الرمز {code}، {priority}، {status}",
+  "toggleTaskHint": "انقر مرتين لتبديل حالة الإكمال",
+  "deleteTaskTooltip": "حذف المهمة {title}",
+  "addTaskTooltip": "إضافة مهمة جديدة",
+  "switchLanguageTooltip": "تغيير اللغة",
+  "statusAnnouncement": "{title}: {status}. {summary}"
+}
+```
+  </Tab>
+</Tabs>
+
+Hãy để ý khóa `pendingTasksCount` ở ba ngôn ngữ: tiếng Việt chỉ cần phân biệt `=0` và `other`; tiếng Anh tách `=0`, `=1`, `other`; còn tiếng Ả Rập có tới 6 dạng ngữ pháp số nhiều theo chuẩn CLDR (`=0`, `=1`, `=2`, `few`, `many`, `other`) — ví dụ với 2 nhiệm vụ, tiếng Ả Rập dùng dạng số đôi `"مهمتان معلّقتان"` mà không lặp lại chữ số `2`. Nếu bạn viết `if (count == 1) ... else ...` trong mã Dart, quy tắc ngữ pháp tiếng Ả Rập hay nhiều ngôn ngữ Slavic sẽ sai ngay lập tức.
+
+Tương tự, với `dueDateLabel`, khai báo `"type": "DateTime"` và `"format": "yMMMd"` khiến `gen_l10n` tự gọi `intl.DateFormat.yMMMd(localeName).format(date)`. Nhờ vậy cùng một đối tượng `DateTime(2026, 12, 10)` sẽ tự hiển thị theo thói quen ngày-tháng-năm của từng locale mà không cần hardcode `'dd/MM/yyyy'`.
+
+### Nạp locale vào MaterialApp và xử lý bố cục RTL
+
+Sau khi chạy `flutter gen-l10n`, bạn import trực tiếp `lib/l10n/app_localizations.dart` và nối delegate vào `MaterialApp`.
+
+<Callout type="warn" title="Lưu ý quan trọng khi dùng package:material_ui trên Flutter 3.47+ (đã kiểm chứng trên 3.50.1)">
+  Dự án mới tạo bằng `flutter create` trên Flutter 3.47+ dùng `import 'package:material_ui/material_ui.dart';`. Ở phiên bản Flutter 3.50.1, file `app_localizations.dart` do `gen_l10n` sinh ra vẫn trỏ `AppLocalizations.localizationsDelegates` về `GlobalMaterialLocalizations` cũ của `package:flutter_localizations`, nên nếu truyền thẳng `AppLocalizations.localizationsDelegates` vào `MaterialApp` của `material_ui`, app sẽ báo lỗi runtime `No MaterialLocalizations found`. Cách khắc phục chính xác là truyền:
+  `localizationsDelegates: const [AppLocalizations.delegate, ...GlobalMaterialLocalizations.delegates]` (trong đó `GlobalMaterialLocalizations` lấy từ `package:material_ui/material_ui.dart`). Nếu dự án của bạn đang dùng Flutter bản cũ hơn với `import 'package:flutter/material.dart';`, bạn truyền thẳng `AppLocalizations.localizationsDelegates` như bình thường.
+</Callout>
+
+Dùng `onGenerateTitle` thay cho `title` cố định để tiêu đề ứng dụng trong trình chuyển tác vụ của hệ điều hành cũng đổi theo ngôn ngữ đang chọn:
+
+```dart
+MaterialApp(
+  locale: _locale,
+  localizationsDelegates: const [
+    AppLocalizations.delegate,
+    ...GlobalMaterialLocalizations.delegates,
+  ],
+  supportedLocales: AppLocalizations.supportedLocales,
+  onGenerateTitle: (context) => AppLocalizations.of(context).appTitle,
+  // ...
+)
+```
+
+Khi `locale` là `null`, Flutter tự đối chiếu danh sách ngôn ngữ ưu tiên của thiết bị với `supportedLocales` (ưu tiên khớp cả ngôn ngữ + script + quốc gia, sau đó hạ dần xuống ngôn ngữ chính, cuối cùng rơi về phần tử đầu tiên của `supportedLocales` — có thể điều chỉnh thứ tự ưu tiên bằng `preferred-supported-locales` trong `l10n.yaml` hoặc `localeListResolutionCallback`). Khi bạn truyền giá trị cụ thể vào `locale: _locale` như ví dụ trên, người dùng có thể đổi ngôn ngữ ngay trong ứng dụng mà không cần đổi cài đặt toàn máy.
+
+Với **RTL (Right-to-Left)**, điều tuyệt vời là `GlobalWidgetsLocalizations.delegate` đã tự đặt `Directionality` của toàn cây widget thành `TextDirection.rtl` ngay khi locale đổi sang `Locale('ar')` hoặc `Locale('he')`. `AppBar`, `Row`, `ListTile`, `NavigationBar` tự động đảo chiều. Phần việc của bạn là **không phá hỏng cơ chế tự đảo chiều đó** bằng các API cố định theo vật lý (trái/phải):
+
+| Tránh dùng (cố định trái/phải, lệch khi sang RTL) | Nên dùng (tự đảo theo `Directionality`) | Ghi chú khi áp dụng |
+| --- | --- | --- |
+| `EdgeInsets.only(left: 16, right: 8)` | `EdgeInsetsDirectional.only(start: 16, end: 8)` hoặc `.fromSTEB(16, 12, 8, 12)` | `start` là trái ở LTR và là phải ở RTL. |
+| `Alignment.centerLeft` | `AlignmentDirectional.centerStart` | Nhất quán cho nhãn, avatar và badge neo đầu dòng. |
+| `Positioned(left: 12)` | `PositionedDirectional(start: 12)` | Bắt buộc dùng khi đặt overlay trong `Stack`. |
+| `BorderRadius.only(topLeft: ...)` | `BorderRadiusDirectional.only(topStart: ...).resolve(Directionality.of(context))` | `InkWell.borderRadius` nhận `BorderRadius`, nên cần `.resolve(...)` từ `BorderRadiusDirectional`. |
+| `TextAlign.left` | `TextAlign.start` | Đảm bảo văn bản căn theo hướng ngôn ngữ hiện hành. |
+| Tự xoay thủ công mọi icon | Dùng icon có sẵn `matchTextDirection: true` như `Icons.chevron_right`, `Icons.arrow_back` | Không đảo icon không mang hướng đọc như đồng hồ, dấu tích `Icons.check_circle`, biểu tượng xóa. |
+
+Còn một bẫy rất thực tế với **BiDi (Bidirectional text — văn bản hai chiều)**: ngay trong giao diện tiếng Ả Rập RTL, các mã định danh kỹ thuật như `TASK-101`, URL, email hay số điện thoại vẫn phải đọc theo thứ tự từ trái sang phải (LTR). Nếu thả `TASK-101` trực tiếp trong chuỗi RTL, dấu gạch nối và chữ số có thể bị thuật toán BiDi đảo vị trí thành `101-TASK`. Giải pháp gọn nhất là bọc riêng token mã nhiệm vụ bằng `Directionality(textDirection: TextDirection.ltr, child: Text(task.code))` khi hiển thị độc lập (hoặc dùng ký tự cô lập Unicode LRI/PDI khi nhúng trong một câu dài).
+
+## Ví dụ tổng hợp: màn hình Bảng nhiệm vụ đạt chuẩn accessibility và đa ngôn ngữ
+
+Khung dưới đây dẫn bạn đi qua từng điểm mấu chốt trong `lib/main.dart` của màn hình **Bảng nhiệm vụ** — bản mã nguồn đầy đủ đã được biên dịch và chạy qua toàn bộ 6 widget test trên Flutter 3.50.1.
+
+```code-walkthrough
+title: Các điểm quyết định về accessibility và i18n trong TaskBoardScreen
+language: dart
+snapshots:
+  - id: screen
+    title: lib/main.dart (TaskBoardApp & TaskBoardScreen)
+    code: |-
+      import 'package:flutter/services.dart';
+      import 'package:material_ui/material_ui.dart';
+
+      import 'l10n/app_localizations.dart';
+
+      class TaskBoardApp extends StatefulWidget {
+        const TaskBoardApp({super.key, this.initialLocale = const Locale('vi')});
+        final Locale initialLocale;
+
+        @override
+        State<TaskBoardApp> createState() => _TaskBoardAppState();
+      }
+
+      class _TaskBoardAppState extends State<TaskBoardApp> {
+        late Locale _locale = widget.initialLocale;
+
+        @override
+        Widget build(BuildContext context) {
+          return MaterialApp(
+            locale: _locale,
+            localizationsDelegates: const [
+              AppLocalizations.delegate,
+              ...GlobalMaterialLocalizations.delegates,
+            ],
+            supportedLocales: AppLocalizations.supportedLocales,
+            onGenerateTitle: (context) => AppLocalizations.of(context).appTitle,
+            theme: ThemeData(
+              colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF0F4C81)),
+              useMaterial3: true,
+            ),
+            home: TaskBoardScreen(
+              currentLocale: _locale,
+              onLocaleChanged: (next) => setState(() => _locale = next),
+            ),
+          );
+        }
+      }
+  - id: shortcuts-and-body
+    title: lib/main.dart (Focus, Shortcuts, Header & LiveRegion)
+    code: |-
+      return CallbackShortcuts(
+        bindings: <ShortcutActivator, VoidCallback>{
+          const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
+              _addSampleTask(l10n),
+          const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
+              setState(() => _pendingOnly = !_pendingOnly),
+        },
+        child: Focus(
+          autofocus: true,
+          child: Scaffold(
+            appBar: AppBar(
+              title: Text(l10n.appTitle),
+              actions: [
+                PopupMenuButton<Locale>(
+                  tooltip: l10n.switchLanguageTooltip,
+                  icon: const Icon(Icons.language),
+                  initialValue: widget.currentLocale,
+                  onSelected: widget.onLocaleChanged,
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: Locale('vi'), child: Text('Tiếng Việt')),
+                    PopupMenuItem(value: Locale('en'), child: Text('English')),
+                    PopupMenuItem(value: Locale('ar'), child: Text('العربية')),
+                  ],
+                ),
+                IconButton(
+                  tooltip: l10n.addTaskTooltip,
+                  onPressed: () => _addSampleTask(l10n),
+                  icon: const Icon(Icons.add),
+                ),
+              ],
+            ),
+            body: FocusTraversalGroup(
+              policy: OrderedTraversalPolicy(),
+              child: ListView(
+                padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 16, 24),
+                children: [
+                  FocusTraversalOrder(
+                    order: const NumericFocusOrder(1),
+                    child: Wrap(
+                      spacing: 12,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Semantics(
+                          header: true,
+                          child: Text(
+                            l10n.pendingTasksCount(_pendingCount),
+                            style: theme.textTheme.titleMedium,
+                          ),
+                        ),
+                        FilterChip(
+                          label: Text(l10n.filterPendingOnly),
+                          selected: _pendingOnly,
+                          onSelected: (value) =>
+                              setState(() => _pendingOnly = value),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_liveAnnouncement.isNotEmpty)
+                    Semantics(
+                      liveRegion: true,
+                      child: Padding(
+                        padding: const EdgeInsetsDirectional.only(top: 8),
+                        child: Text(
+                          _liveAnnouncement,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+  - id: task-card
+    title: "lib/main.dart (TaskCard: Semantics, Wrap 200%, BiDi & 48dp target)"
+    code: |-
+      return Card(
+        margin: EdgeInsets.zero,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Semantics(
+                container: true,
+                button: true,
+                checked: task.completed,
+                label: summary,
+                hint: l10n.toggleTaskHint,
+                child: InkWell(
+                  borderRadius: const BorderRadiusDirectional.only(
+                    topStart: Radius.circular(12),
+                    bottomStart: Radius.circular(12),
+                  ).resolve(Directionality.of(context)),
+                  onTap: onToggle,
+                  child: Padding(
+                    padding: const EdgeInsetsDirectional.fromSTEB(12, 12, 8, 12),
+                    child: ExcludeSemantics(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(
+                            task.completed
+                                ? Icons.check_circle
+                                : Icons.radio_button_unchecked,
+                            color: task.completed
+                                ? scheme.primary
+                                : scheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(task.title, textAlign: TextAlign.start),
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    Directionality(
+                                      textDirection: TextDirection.ltr,
+                                      child: Text(task.code),
+                                    ),
+                                    DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        color: badgeBg,
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Padding(
+                                        padding: const EdgeInsetsDirectional.symmetric(
+                                          horizontal: 8,
+                                          vertical: 3,
+                                        ),
+                                        child: Text(
+                                          priorityText,
+                                          style: theme.textTheme.labelMedium
+                                              ?.copyWith(color: badgeFg),
+                                        ),
+                                      ),
+                                    ),
+                                    Text(l10n.dueDateLabel(task.dueDate)),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: l10n.deleteTaskTooltip(task.title),
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              onPressed: onDelete,
+              icon: const Icon(Icons.delete_outline),
+            ),
+          ],
+        ),
+      );
+steps:
+  - id: delegates
+    snapshot: screen
+    title: 1. Import trực tiếp và nạp localization delegates
+    description: Import app_localizations.dart ngay từ lib/l10n (không dùng flutter_gen), kết hợp AppLocalizations.delegate với GlobalMaterialLocalizations.delegates của material_ui và dùng onGenerateTitle để tiêu đề đổi theo locale.
+    ranges: [[4, 4], [20, 26]]
+  - id: shortcuts
+    snapshot: shortcuts-and-body
+    title: 2. Gắn phím tắt Ctrl+N / Ctrl+F với Focus autofocus
+    description: "CallbackShortcuts bắt phím tắt trên desktop/web; Focus(autofocus: true) đảm bảo màn hình nhận được phím tắt ngay khi mở mà không cần click chuột trước."
+    ranges: [[1, 9]]
+  - id: traversal-header
+    snapshot: shortcuts-and-body
+    title: 3. Khóa thứ tự Tab, bọc Wrap cho phóng chữ 200% và gắn header
+    description: "OrderedTraversalPolicy cố định thứ tự phím Tab; Wrap cho phép tiêu đề và FilterChip tự xuống dòng khi phóng chữ 200%; Semantics(header: true) giúp screen reader nhảy nhanh tới phần đầu danh sách."
+    ranges: [[32, 60]]
+  - id: live-region
+    snapshot: shortcuts-and-body
+    title: 4. Dùng liveRegion báo cập nhật trạng thái tự động
+    description: "Mỗi khi hoàn thành, xóa hoặc thêm nhiệm vụ, _liveAnnouncement cập nhật và Semantics(liveRegion: true) tự phát thông báo lịch sự cho screen reader mà không cần gọi announce thủ công."
+    ranges: [[61, 73]]
+  - id: card-semantics-rtl
+    snapshot: task-card
+    title: 5. Gộp semantics thẻ, giữ LTR cho mã TASK và đảm bảo nút xóa 48dp
+    description: "Semantics(container: true, button: true, checked: ...) cùng ExcludeSemantics gom toàn bộ nội dung thẻ thành một mục đọc mạch lạc; Directionality(textDirection: TextDirection.ltr) bảo vệ mã TASK-101 khỏi bị đảo trong RTL; IconButton đặt ngoài với tooltip riêng và tối thiểu 48x48 dp."
+    ranges: [[7, 21], [40, 48], [81, 86]]
+```
+
+<Callout type="idea" title="Lưu ý về iOS khi thêm ngôn ngữ mới">
+  Trên iOS, ngoài khai báo `supportedLocales` trong Dart, bạn cần bổ sung danh sách mã ngôn ngữ tương ứng vào `CFBundleLocalizations` trong `ios/Runner/Info.plist` (hoặc cấu hình mục Localizations trong Xcode). Nếu thiếu bước này, hệ điều hành iOS có thể không cho phép app nhận đúng locale người dùng đã chọn ở phần cài đặt hệ thống.
+</Callout>
+
+## Khóa chất lượng bằng widget test tự động
+
+Kiểm tra thủ công bằng TalkBack hay VoiceOver là bắt buộc trước khi release, nhưng rất khó lặp lại sau mỗi commit. Bộ widget test dưới đây dùng các công cụ có sẵn trong `flutter_test` để chặn hồi quy (regression) ngay trong CI cho 5 mảng: **accessibility guidelines**, **semantics gộp & trạng thái**, **phím tắt & thứ tự focus**, **phóng chữ 200% ở màn hình hẹp**, và **đa ngôn ngữ (plural + RTL + BiDi)**.
+
+```dart
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:task_a11y_i18n_demo/main.dart';
+
+void main() {
+  testWidgets('Đạt các accessibility guidelines cơ bản của Flutter',
+      (tester) async {
+    final SemanticsHandle handle = tester.ensureSemantics();
+    try {
+      await tester.pumpWidget(const TaskBoardApp());
+      await tester.pumpAndSettle();
+
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
+    } finally {
+      handle.dispose();
+    }
+  });
+
+  testWidgets('Thẻ nhiệm vụ gộp semantics và cập nhật liveRegion khi hoàn thành',
+      (tester) async {
+    final SemanticsHandle handle = tester.ensureSemantics();
+    try {
+      await tester.pumpWidget(const TaskBoardApp());
+      await tester.pumpAndSettle();
+
+      final pendingCard = find.bySemanticsLabel(
+        'Kiểm tra Semantics trên thẻ nhiệm vụ, mã TASK-101, Ưu tiên cao, Chưa hoàn thành',
+      );
+      expect(pendingCard, findsOneWidget);
+      expect(
+        tester.getSemantics(pendingCard),
+        matchesSemantics(
+          label:
+              'Kiểm tra Semantics trên thẻ nhiệm vụ, mã TASK-101, Ưu tiên cao, Chưa hoàn thành',
+          hint: 'Chạm hai lần để đổi trạng thái hoàn thành',
+          isButton: true,
+          hasCheckedState: true,
+          isChecked: false,
+          hasTapAction: true,
+          hasFocusAction: true,
+          isFocusable: true,
+        ),
+      );
+
+      await tester.tap(pendingCard);
+      await tester.pumpAndSettle();
+
+      final doneCard = find.bySemanticsLabel(
+        'Kiểm tra Semantics trên thẻ nhiệm vụ, mã TASK-101, Ưu tiên cao, Đã hoàn thành',
+      );
+      expect(doneCard, findsOneWidget);
+      expect(
+        tester.getSemantics(doneCard),
+        matchesSemantics(
+          label:
+              'Kiểm tra Semantics trên thẻ nhiệm vụ, mã TASK-101, Ưu tiên cao, Đã hoàn thành',
+          hint: 'Chạm hai lần để đổi trạng thái hoàn thành',
+          isButton: true,
+          hasCheckedState: true,
+          isChecked: true,
+          hasTapAction: true,
+          hasFocusAction: true,
+          isFocusable: true,
+        ),
+      );
+
+      expect(
+        find.text(
+          'Kiểm tra Semantics trên thẻ nhiệm vụ: Đã hoàn thành. Còn 1 nhiệm vụ chờ xử lý',
+        ),
+        findsOneWidget,
+      );
+    } finally {
+      handle.dispose();
+    }
+  });
+
+  testWidgets('Phím tắt Ctrl+N thêm nhiệm vụ và Ctrl+F bật lọc việc chưa xong',
+      (tester) async {
+    await tester.pumpWidget(const TaskBoardApp());
+    await tester.pumpAndSettle();
+
+    expect(find.text('Còn 2 nhiệm vụ chờ xử lý'), findsOneWidget);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    expect(find.text('TASK-104'), findsOneWidget);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    expect(find.text('TASK-103'), findsNothing);
+  });
+
+  testWidgets('Di chuyển focus theo thứ tự khai báo bằng phím Tab',
+      (tester) async {
+    await tester.pumpWidget(const TaskBoardApp());
+    await tester.pumpAndSettle();
+
+    for (var i = 0; i < 6; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      if (FocusManager.instance.primaryFocus?.context
+              ?.findAncestorWidgetOfExactType<FilterChip>() !=
+          null) {
+        break;
+      }
+    }
+
+    expect(
+      FocusManager.instance.primaryFocus?.context
+          ?.findAncestorWidgetOfExactType<FilterChip>(),
+      isNotNull,
+    );
+  });
+
+  testWidgets('Không overflow khi phóng chữ 200% trên màn hình hẹp 360x640',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+    addTearDown(() {
+      tester.view.reset();
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+    });
+
+    await tester.pumpWidget(const TaskBoardApp());
+    await tester.pumpAndSettle();
+
+    final BuildContext scaffoldContext = tester.element(find.byType(Scaffold));
+    expect(MediaQuery.textScalerOf(scaffoldContext).scale(16), 32.0);
+    expect(tester.takeException(), isNull);
+    expect(find.text('Còn 2 nhiệm vụ chờ xử lý'), findsOneWidget);
+  });
+
+  testWidgets('Đổi ngôn ngữ sang tiếng Anh và tiếng Ả Rập (RTL + plural)',
+      (tester) async {
+    await tester.pumpWidget(const TaskBoardApp(initialLocale: Locale('en')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Task Board'), findsOneWidget);
+    expect(find.text('2 pending tasks'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Switch language'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('العربية'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('لوحة المهام'), findsOneWidget);
+    expect(find.text('مهمتان معلّقتان'), findsOneWidget);
+
+    final BuildContext scaffoldContext = tester.element(find.byType(Scaffold));
+    expect(Directionality.of(scaffoldContext), TextDirection.rtl);
+
+    final BuildContext codeContext = tester.element(find.text('TASK-101'));
+    expect(Directionality.of(codeContext), TextDirection.ltr);
+  });
+}
+```
+
+Có hai chi tiết kỹ thuật quan trọng trong bộ test này mà nếu không chạy thực tế bạn rất dễ mắc bẫy:
+
+1. **Giải phóng `SemanticsHandle` trong khối `try / finally`, không chỉ đặt trong `addTearDown`.** Trong `flutter_test`, bước kiểm tra `_verifySemanticsHandlesWereDisposed` chạy ngay cuối thân `testWidgets`, *trước* khi `addTearDown` kịp chạy. Nếu bạn chỉ viết `addTearDown(handle.dispose)`, bài test sẽ báo lỗi `A SemanticsHandle was active at the end of the test`.
+2. **Giả lập phóng chữ `200%` ở cấp `tester.platformDispatcher.textScaleFactorTestValue = 2.0`** thay vì chỉ bọc `MediaQuery(...)` bên ngoài `MaterialApp`. Vì `MaterialApp` tự dựng một `MediaQuery.fromView` mới bên trong, một `MediaQuery` đặt ở bên ngoài có thể bị ghi đè khiến bài test "xanh giả" trong khi chữ thực tế vẫn ở mức `1.0x`. Câu kiểm chứng `expect(MediaQuery.textScalerOf(scaffoldContext).scale(16), 32.0)` xác nhận chữ đã thực sự phóng gấp đôi.
+
+Phiên lệnh dưới đây ghi lại kết quả kiểm chứng thực tế trên dự án mẫu tách biệt với Flutter 3.50.1 / Dart 3.14.0.
+
+```terminal-session
+title: Kiểm chứng gen_l10n, analyze và 6 widget test trên Flutter 3.50.1
+description: Kết quả quan sát thực tế khi chạy trong dự án mẫu tách biệt trên Flutter 3.50.1 / Dart 3.14.0.
+context:
+  kind: local
+  label: Flutter 3.50.1 / Dart 3.14.0
+  cwd: ~/task_a11y_i18n_demo
+steps:
+  - id: gen-l10n
+    title: Sinh mã bản địa hóa trực tiếp vào lib/l10n
+    command: flutter gen-l10n
+    outputs:
+      - stream: stdout
+        text: |-
+          Because l10n.yaml exists, the options defined there will be used instead.
+          To use the command line arguments, delete the l10n.yaml file in the Flutter project.
+    expected: Sinh đủ app_localizations.dart và 3 file locale (ar, en, vi) trong lib/l10n/ mà không có cảnh báo synthetic-package.
+    exitCode: 0
+  - id: analyze
+    title: Phân tích tĩnh mã nguồn
+    command: flutter analyze
+    outputs:
+      - stream: stdout
+        text: |-
+          Analyzing task_a11y_i18n_demo...
+
+             info • 'GlobalMaterialLocalizations' is deprecated and shouldn't be used. Use GlobalMaterialLocalizations from package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/l10n/app_localizations.dart:91:9 • deprecated_member_use
+             info • 'GlobalCupertinoLocalizations' is deprecated and shouldn't be used. Use GlobalCupertinoLocalizations from package:cupertino_ui/cupertino_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/l10n/app_localizations.dart:92:9 • deprecated_member_use
+
+          2 issues found.
+    expected: 0 lỗi trong lib/main.dart và test/accessibility_i18n_test.dart; 2 thông báo info còn lại nằm trong file tự sinh app_localizations.dart của Flutter 3.50.1.
+    exitCode: 0
+  - id: test
+    title: Chạy bộ widget test accessibility và i18n
+    command: flutter test -r expanded
+    outputs:
+      - stream: stdout
+        text: |-
+          00:00 +0: loading test/accessibility_i18n_test.dart
+          00:00 +0: Đạt các accessibility guidelines cơ bản của Flutter
+          00:00 +1: Thẻ nhiệm vụ gộp semantics và cập nhật liveRegion khi hoàn thành
+          00:00 +2: Phím tắt Ctrl+N thêm nhiệm vụ và Ctrl+F bật lọc việc chưa xong
+          00:01 +3: Di chuyển focus theo thứ tự khai báo bằng phím Tab
+          00:01 +4: Không overflow khi phóng chữ 200% trên màn hình hẹp 360x640
+          00:01 +5: Đổi ngôn ngữ sang tiếng Anh và tiếng Ả Rập (RTL + plural)
+          00:01 +6: All tests passed!
+    expected: Toàn bộ 6/6 widget test đều pass.
+    exitCode: 0
+```
+
+Cần giữ kỳ vọng thực tế về `textContrastGuideline`: bộ kiểm tra này lấy mẫu pixel quanh nút văn bản rồi tách đơn giản thành hai nhóm màu sáng/tối để tính tỷ lệ tương phản WCAG. Nó rất hữu ích để bắt nhanh lỗi chữ xám nhạt trên nền trắng, nhưng **không thay thế hoàn toàn** việc kiểm tra bằng mắt và công cụ hệ điều hành khi chữ đặt trên ảnh chụp, nền gradient phức tạp hoặc hiệu ứng mờ (blur).
+
+## Lỗi dễ gặp khi làm accessibility và bản địa hóa
+
+- **Dùng `GestureDetector` cho nút tự vẽ mà quên semantics, focus và vùng chạm:** Người dùng bàn phím không thể `Tab` tới, screen reader không biết đó là nút bấm, còn ngón tay dễ bấm trượt. Hãy dùng `InkWell`, `IconButton` hoặc `FocusableActionDetector` với vùng chạm tối thiểu `48×48 dp`.
+- **Kẹp `TextScaler` xuống `1.1` hoặc `TextScaler.noScaling` cho cả app:** Tránh được lỗi overflow trước mắt nhưng làm hỏng trải nghiệm của người thị lực kém. Hãy sửa layout bằng `Wrap`, `Expanded` và bỏ chiều cao cố định.
+- **Vẫn import `package:flutter_gen/gen_l10n/app_localizations.dart` hoặc bật `synthetic-package: true`:** Pipeline này đã bị gỡ trên Flutter mới. Xóa khóa `synthetic-package` khỏi `l10n.yaml` và import trực tiếp từ `lib/l10n/app_localizations.dart` (hoặc `output-dir` bạn cấu hình).
+- **Ghép chuỗi dịch thủ công thay vì dùng placeholder và ICU `plural`:** Các ngôn ngữ khác nhau có trật tự từ và số dạng số nhiều khác hẳn nhau (tiếng Anh phân biệt số ít/nhiều, tiếng Ả Rập có 6 dạng). Luôn đặt cả câu hoàn chỉnh kèm placeholder vào file `.arb`.
+- **Quên dịch `tooltip`, `Semantics.label`, `Semantics.hint` và `onGenerateTitle`:** Giao diện nhìn có vẻ đã dịch xong nhưng người dùng screen reader vẫn nghe tiếng Việt/Anh lẫn lộn.
+- **Dùng `EdgeInsets.only(left: ...)`, `Alignment.centerLeft`, `TextAlign.left`:** Giao diện vẫn ổn ở tiếng Việt/Anh nhưng lập tức lệch hàng khi chuyển sang tiếng Ả Rập hoặc Do Thái (RTL). Chuyển sang họ `*Directional` và `TextAlign.start`/`end` ngay từ đầu.
+- **Gọi `matchesSemantics` mà thiếu flag hoặc action mặc định của widget con:** `matchesSemantics` đối chiếu chặt toàn bộ cờ và hành động; ví dụ một `InkWell` tự đăng ký cả `tap` lẫn `focus`, nên test cần khai báo cả `hasTapAction: true` và `hasFocusAction: true` (hoặc kiểm tra cụ thể thuộc tính trên `SemanticsNode`).
+
+## Checklist kiểm tra thực tế trước khi phát hành
+
+Bộ widget test chặn được phần lớn lỗi cấu trúc, nhưng trước khi đưa bản build lên store hoặc production web, bạn nên chạy qua checklist thực tế này trên thiết bị thật và các công cụ phân tích của nền tảng:
+
+- [ ] **Bật `showSemanticsDebugger: true` trên `MaterialApp` (chỉ trong debug)** hoặc mở **Flutter DevTools → Widget Inspector** để nhìn trực quan từng khung `SemanticsNode`, chắc chắn không có nút vô danh, không bị tách vụn thẻ và không có icon trang trí thừa.
+- [ ] **Thử điều hướng nhắm mắt bằng TalkBack (Android) và VoiceOver (iOS):** Vuốt từ đầu đến cuối màn hình để kiểm tra thứ tự đọc có hợp lý không, mọi nút đều đọc rõ hành động + trạng thái (`Đã hoàn thành` / `Chưa hoàn thành`), và hộp thoại/menu đóng xong có trả focus về đúng nút mở hay không.
+- [ ] **Thử duyệt hoàn toàn bằng bàn phím trên web/desktop (hoặc bàn phím Bluetooth trên mobile):** Chỉ dùng `Tab`, `Shift+Tab`, `Enter`, `Space`, `Esc` và phím tắt đã khai báo. Viền focus phải luôn nhìn thấy rõ ở cả Light mode lẫn Dark mode, không rơi vào bẫy focus không thoát ra được.
+- [ ] **Bật cỡ chữ hệ thống `200%` (Android Display/Font size hoặc iOS Dynamic Type AX3–AX5):** Mở màn hình ở khung hẹp (`<= 360 dp`) kiểm tra không có `RenderFlex overflowed`, không cắt cụt thông tin quan trọng và nút hành động vẫn bấm được.
+- [ ] **Quét tự động bằng công cụ của từng nền tảng:** Chạy **Accessibility Scanner** trên Android, **Accessibility Inspector** trong Xcode (iOS/macOS) và **Chrome DevTools Lighthouse / Accessibility tree** trên web để rà độ tương phản màu và kích thước vùng chạm trên màn hình thật.
+- [ ] **Kiểm tra đa ngôn ngữ với chuỗi dài và giả lập ngôn ngữ dài hơn 30%–40%:** Tiếng Đức hay tiếng Việt thường dài hơn tiếng Anh đáng kể; đảm bảo tiêu đề `AppBar`, `FilterChip` và nhãn trạng thái không bị mất nghĩa khi chữ dài ra.
+- [ ] **Chuyển trực tiếp sang locale RTL (`ar` hoặc `he`) trên máy thật:** Kiểm tra bố cục tự đảo chiều hoàn chỉnh, icon có hướng (`arrow_back`, `chevron_right`) lật đúng chiều, còn icon trung tính không bị lật ngược, và các mã như `TASK-101`, số điện thoại, ngày giờ không bị đảo ký tự.
+- [ ] **Rà file `l10n_untranslated.json` trước khi cắt bản release:** Đảm bảo không còn khóa dịch nào bị bỏ trống ngoài ý muốn và `CFBundleLocalizations` trên iOS đã khớp đủ với `supportedLocales`.
+
+## Tài liệu tham khảo và bước tiếp theo
+
+- [Flutter Docs — Accessibility overview](https://docs.flutter.dev/ui/accessibility)
+- [Flutter Docs — Assistive technologies (TalkBack, VoiceOver, Web)](https://docs.flutter.dev/ui/accessibility/assistive-technologies)
+- [Flutter Docs — Accessibility testing (`flutter_test` guidelines)](https://docs.flutter.dev/ui/accessibility/accessibility-testing)
+- [Flutter Docs — Internationalizing Flutter apps (`gen_l10n`, ARB, RTL)](https://docs.flutter.dev/ui/internationalization)
+- [Flutter Breaking Change — Deprecate synthetic package generation in `gen_l10n`](https://docs.flutter.dev/release/breaking-changes/flutter-generate-i10n-source)
+- [Flutter API — `Semantics` widget](https://api.flutter.dev/flutter/widgets/Semantics-class.html) và [`TextScaler`](https://api.flutter.dev/flutter/painting/TextScaler-class.html)
+
+<Cards>
+  <Card
+    title="Unit, widget và integration test"
+    href="/docs/kiem-thu-va-phat-hanh/unit-widget-integration-test/"
+    description="Ôn lại cấu trúc widget test và cách tổ chức bộ kiểm thử nhiều lớp cho ứng dụng Flutter."
+  />
+  <Card
+    title="Flavors và CI"
+    href="/docs/kiem-thu-va-phat-hanh/flavors-va-ci/"
+    description="Đưa flutter gen-l10n, kiểm tra untranslated messages và bộ test accessibility vào pipeline CI tự động."
+  />
+  <Card
+    title="Theme và giao diện thích ứng"
+    href="/docs/giao-dien/theming-va-responsive/"
+    description="Kết hợp ColorScheme Material 3 và bố cục thích ứng làm nền tảng cho tương phản màu và phóng chữ."
+  />
+</Cards>

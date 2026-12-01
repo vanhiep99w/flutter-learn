@@ -3,24 +3,563 @@ title: "Cài Flutter SDK và chạy ứng dụng đầu tiên"
 description: "Chuẩn bị môi trường, kiểm tra bằng flutter doctor, rồi tạo và chạy ứng dụng trên thiết bị hoặc trình duyệt."
 ---
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Rất nhiều người mới chững lại ngay buổi đầu với Flutter không phải vì cú pháp Dart, mà vì hai chuyện rất đời thường: tải SDK về rồi gõ `flutter` nhưng terminal báo không nhận lệnh, hoặc chạy `flutter doctor` thấy vài dấu đỏ rồi nghĩ phải cài sạch Android Studio lẫn Xcode mới được viết dòng code đầu tiên.
+
+Tin tốt là bạn không cần chờ cài hết mọi công cụ nặng. Trong bài này, mình sẽ đi theo đường ngắn nhất để thấy ứng dụng chạy được trong vài phút: **cài Flutter SDK, cấu hình `PATH`, kiểm tra bằng `flutter doctor -v`, rồi tạo và chạy ứng dụng đầu tiên trên Chrome**. Trình duyệt Chrome có sẵn trên cả Windows, macOS và Linux nên luồng này chạy thông ngay mà không tốn hàng chục gigabyte giả lập. Khi mọi thứ đã thông suốt, bạn có thể rẽ tiếp sang nhánh Android hoặc iOS ngay ở nửa sau của bài.
+
+<Callout type="info" title="Chưa chọn nơi chạy đầu tiên?">
+  Nếu bạn còn phân vân giữa Chrome, Desktop, Android hay iOS cho máy hiện tại, xem trước bài [Chọn nền tảng đích](/docs/nen-tang/nen-tang-dich/) để chốt đúng một đích rồi quay lại đây.
 </Callout>
 
 ## Mục lục
 
+- [Lộ trình nhanh: chạy được trên Chrome trước](#lộ-trình-nhanh-chạy-được-trên-chrome-trước)
 - [Cài Flutter SDK](#cài-flutter-sdk)
+  - [Chọn cách cài và nơi đặt thư mục SDK](#chọn-cách-cài-và-nơi-đặt-thư-mục-sdk)
+  - [Thêm Flutter vào PATH theo hệ điều hành](#thêm-flutter-vào-path-theo-hệ-điều-hành)
 - [Kiểm tra môi trường với flutter doctor](#kiểm-tra-môi-trường-với-flutter-doctor)
+  - [Đọc đúng kết quả flutter doctor -v](#đọc-đúng-kết-quả-flutter-doctor--v)
+  - [Kiểm tra đích sẵn sàng bằng flutter devices](#kiểm-tra-đích-sẵn-sàng-bằng-flutter-devices)
 - [Chạy ứng dụng đầu tiên](#chạy-ứng-dụng-đầu-tiên)
+  - [Tạo dự án với flutter create](#tạo-dự-án-với-flutter-create)
+  - [Chạy trên Chrome với flutter run -d](#chạy-trên-chrome-với-flutter-run--d)
+  - [Thử hot reload và hot restart trên thực tế](#thử-hot-reload-và-hot-restart-trên-thực-tế)
+  - [Hot reload, hot restart và full restart theo target và phiên bản](#hot-reload-hot-restart-và-full-restart-theo-target-và-phiên-bản)
+- [Đường rẽ khi bạn muốn chạy trên Android hoặc iOS](#đường-rẽ-khi-bạn-muốn-chạy-trên-android-hoặc-ios)
+  - [Thiết lập nhánh Android](#thiết-lập-nhánh-android)
+  - [Thiết lập nhánh iOS trên macOS](#thiết-lập-nhánh-ios-trên-macos)
+- [Lỗi dễ gặp và cách xử lý nhanh](#lỗi-dễ-gặp-và-cách-xử-lý-nhanh)
+- [Tự kiểm sau khi cài đặt](#tự-kiểm-sau-khi-cài-đặt)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Lộ trình nhanh: chạy được trên Chrome trước
+
+Dù bạn dự định làm ứng dụng web hay mobile, phần khởi đầu luôn giống nhau: cài Flutter SDK, đưa thư mục `bin` vào biến môi trường `PATH`, rồi xác minh bằng `flutter doctor -v` và `flutter devices`. Khác biệt chỉ nằm ở nhánh đích bạn chọn ở bước sau.
+
+```d2 title="Lộ trình cài đặt Flutter từ SDK đến ứng dụng đầu tiên"
+direction: down
+
+core: Phần chung trên mọi máy {
+  sdk: Cài Flutter SDK\n(đã kèm Dart SDK)
+  path: Thêm flutter/bin vào PATH\nvà mở lại terminal
+  doctor: Chạy flutter doctor -v\nvà flutter devices
+  sdk -> path -> doctor
+}
+
+chrome: Nhánh nhanh: Chrome (Web) {
+  chrome_ready: Có sẵn Google Chrome\n(hoặc Edge trên Windows)
+  chrome_run: flutter create my_first_app\nflutter run -d chrome
+  chrome_ready -> chrome_run
+}
+
+android: Đường rẽ Android {
+  android_tools: Android Studio + SDK\n+ flutter doctor --android-licenses
+  android_dev: Emulator hoặc máy Android\n(USB / Wi-Fi debugging)
+  android_tools -> android_dev
+}
+
+ios: Đường rẽ iOS (chỉ macOS) {
+  ios_tools: Xcode + xcode-select\n+ runtime iOS Simulator
+  ios_dev: iOS Simulator hoặc iPhone\n(Developer Mode + Apple ID)
+  ios_tools -> ios_dev
+}
+
+core.doctor -> chrome.chrome_ready: Chạy ngay trong vài phút
+core.doctor -> android.android_tools: Khi cần kiểm thử Android
+core.doctor -> ios.ios_tools: Khi dùng máy Mac
+```
+
+Điểm cần nắm từ sơ đồ trên là bạn **chỉ cần hoàn tất phần chung cộng thêm đúng một nhánh**. Nếu hôm nay bạn chạy trên Chrome, các cảnh báo đỏ ở nhánh Android, iOS hay Desktop không chặn đường bạn học Flutter.
 
 ## Cài Flutter SDK
 
-Phần này sẽ hướng dẫn chuẩn bị SDK và công cụ cần thiết cho nền tảng đích đã chọn.
+Flutter SDK chứa toàn bộ framework, công cụ dòng lệnh `flutter`, công cụ biên dịch và **đóng gói sẵn Dart SDK**. Vì vậy, bạn không cần cài riêng Dart trước khi cài Flutter.
+
+### Chọn cách cài và nơi đặt thư mục SDK
+
+Theo [hướng dẫn cài đặt chính thức của Flutter](https://docs.flutter.dev/install), có hai cách chuẩn để lấy SDK bản `stable`:
+
+- **Cài tự động qua VS Code (khuyên dùng nếu mới bắt đầu):** cài [extension Flutter trong VS Code](https://docs.flutter.dev/install/with-vs-code) (extension Dart sẽ tự được cài kèm). Mở Command Palette (`Ctrl+Shift+P` trên Windows/Linux hoặc `Cmd+Shift+P` trên macOS), gõ `Flutter: New Project`, rồi chọn **Download SDK**. VS Code sẽ hỏi thư mục lưu, tải bản `stable` mới nhất và nhắc bạn thêm SDK vào `PATH`.
+- **Cài thủ công bằng file nén (khi không dùng VS Code hoặc muốn chủ động đường dẫn):** tải gói `stable` khớp hệ điều hành và kiến trúc CPU (ví dụ Apple Silicon ARM64 hay Intel trên Mac) từ [Flutter SDK archive](https://docs.flutter.dev/install/archive), sau đó giải nén theo [Install Flutter manually](https://docs.flutter.dev/install/manual).
+
+Trước khi cài thủ công, hãy chắc chắn máy đã có **Git** và vài tiện ích cơ bản mà `flutter` dùng để tải cache/công cụ:
+
+- **Windows:** cài [Git for Windows](https://git-scm.com/downloads/win) và dùng PowerShell hoặc Command Prompt.
+- **macOS:** nếu chưa có `git`, chạy `xcode-select --install` để cài Xcode command-line tools.
+- **Linux (Ubuntu/Debian):** cài các gói tiền đề bằng `sudo apt-get update && sudo apt-get install -y curl git unzip xz-utils zip libglu1-mesa`.
+
+<Callout type="warn" title="Không giải nén Flutter vào thư mục cần quyền Admin">
+  Đặt SDK vào thư mục thuộc quyền ghi của user hiện tại — ví dụ `%USERPROFILE%\develop\flutter` trên Windows hoặc `~/develop/flutter` trên macOS/Linux. Đừng đặt vào `C:\Program Files\` hay thư mục hệ thống chỉ đọc, vì `flutter` thường tự tải artifact vào thư mục `bin/cache` bên trong SDK và sẽ báo lỗi quyền khi chạy.
+</Callout>
+
+### Thêm Flutter vào PATH theo hệ điều hành
+
+**`PATH`** là biến môi trường liệt kê các thư mục mà terminal dò tìm mỗi khi bạn gõ tên một lệnh. Khi bạn thêm thư mục `flutter/bin` (chú ý phải có **`/bin`** ở cuối) vào `PATH`, cả hai lệnh `flutter` và `dart` sẽ chạy được ở mọi thư mục mà không cần gõ đường dẫn tuyệt đối.
+
+Chọn đúng hệ điều hành của bạn theo [hướng dẫn Add Flutter to your PATH](https://docs.flutter.dev/install/add-to-path) dưới đây. Các đường dẫn mẫu giả định bạn giải nén SDK vào thư mục `develop/flutter` trong thư mục người dùng — hãy thay bằng đường dẫn thật nếu bạn lưu ở chỗ khác.
+
+<Tabs items={['Windows', 'macOS', 'Linux']}>
+  <Tab value="Windows">
+    1. Nhấn `Win + Pause` (hoặc mở **Settings > System > About**), chọn **Advanced system settings > Environment Variables...**.
+    2. Trong phần **User variables**, chọn dòng **Path** rồi nhấn **Edit...** (nếu chưa có thì nhấn **New...** với tên `Path`).
+    3. Thêm dòng đường dẫn tới thư mục `bin` của Flutter, ví dụ:
+
+    ```text
+    %USERPROFILE%\develop\flutter\bin
+    ```
+
+    4. Chọn mục vừa thêm rồi nhấn **Move Up** lên đầu danh sách để lệnh `dart` đi kèm Flutter được ưu tiên nếu máy từng cài bản Dart cũ. Nhấn **OK** để đóng tất cả hộp thoại.
+    5. **Đóng hoàn toàn và mở lại** toàn bộ cửa sổ PowerShell, Command Prompt và IDE, rồi kiểm tra:
+
+    ```powershell
+    where.exe flutter dart
+    flutter --version
+    dart --version
+    ```
+  </Tab>
+  <Tab value="macOS">
+    macOS dùng Zsh làm shell mặc định. Thêm dòng `export` sau vào cuối tệp `~/.zprofile` (tạo mới nếu chưa tồn tại):
+
+    ```bash
+    export PATH="$HOME/develop/flutter/bin:$PATH"
+    ```
+
+    Lưu tệp, **đóng và mở lại** toàn bộ cửa sổ Terminal và IDE (hoặc chạy `source ~/.zprofile` trong phiên hiện tại), rồi xác nhận cả hai lệnh cùng trỏ vào thư mục Flutter vừa cài:
+
+    ```bash
+    which flutter dart
+    flutter --version
+    dart --version
+    ```
+  </Tab>
+  <Tab value="Linux">
+    Kiểm tra shell mặc định của bạn bằng `echo $SHELL`, rồi thêm đường dẫn `bin` vào tệp cấu hình tương ứng:
+
+    ```bash
+    # Với bash (mặc định trên Ubuntu)
+    echo 'export PATH="$HOME/develop/flutter/bin:$PATH"' >> ~/.bashrc
+
+    # Với zsh
+    echo 'export PATH="$HOME/develop/flutter/bin:$PATH"' >> ~/.zshenv
+
+    # Với fish
+    fish_add_path -U -p ~/develop/flutter/bin
+    ```
+
+    **Đóng và mở lại** toàn bộ cửa sổ terminal và IDE để phiên shell mới đọc lại cấu hình, sau đó kiểm tra:
+
+    ```bash
+    which flutter dart
+    flutter --version
+    dart --version
+    ```
+  </Tab>
+</Tabs>
+
+Lần chạy `flutter --version` đầu tiên có thể mất vài chục giây vì Flutter tải bộ công cụ Dart và engine cơ bản về cache. Khi cả `flutter --version` và `dart --version` đều in ra số phiên bản khớp nhau (và đường dẫn của `dart` nằm bên trong `flutter/bin`), bước cấu hình `PATH` đã xong.
 
 ## Kiểm tra môi trường với flutter doctor
 
-Phần này sẽ giải thích cách đọc kết quả của `flutter doctor` và nhận ra cảnh báo nào ảnh hưởng đến nền tảng bạn muốn chạy.
+Gõ `flutter` chạy được mới xác nhận CLI nằm đúng trên `PATH`. Để biết máy đã đủ công cụ biên dịch cho nền tảng đích chưa, bạn cần công cụ chẩn đoán tích hợp sẵn: `flutter doctor`.
+
+### Đọc đúng kết quả flutter doctor -v
+
+Chạy `flutter doctor` sẽ in bản tóm tắt từng nhóm công cụ. Tuy nhiên, mình khuyên bạn làm quen ngay với cờ **`-v`** (`flutter doctor -v`): phiên bản chi tiết này in luôn đường dẫn tuyệt đối của Flutter SDK, phiên bản Dart/DevTools, đường dẫn JDK mà Flutter đang dùng cho Android, vị trí trình duyệt Chrome và gợi ý câu lệnh sửa lỗi cụ thể. Khi gặp lỗi môi trường hoặc cần nhờ đồng nghiệp xem hộ, đầu ra của `flutter doctor -v` tiết kiệm rất nhiều thời gian đoán mò.
+
+Khi đọc báo cáo của `flutter doctor`, phân loại nhanh theo ba ký hiệu đầu dòng:
+
+| Ký hiệu | Ý nghĩa | Cách xử lý thực tế |
+| --- | --- | --- |
+| `[✓]` | Thành phần đã sẵn sàng | Không cần làm thêm gì cho nhóm này. |
+| `[!]` | Có cảnh báo hoặc thiếu một phần (ví dụ chưa ký giấy phép Android, có nhiều bản `adb`) | Xử lý nếu bạn đang phát triển cho nền tảng đó; thường đi kèm câu lệnh sửa ngay bên dưới. |
+| `[✗]` | Thiếu toolchain bắt buộc của nền tảng đó | **Chỉ cần sửa nếu đó là đích bạn định chạy.** Bỏ qua được nếu bạn đang chạy trên nền tảng khác. |
+
+Phiên lệnh dưới đây ghi nhận thực tế trên một máy **Ubuntu Linux cài Flutter 3.50.1 (Dart 3.14.0)**, đã thay thư mục người dùng thành `/home/dev`. Bạn hãy nhìn kỹ ba chỗ được chú thích trong kết quả `flutter doctor -v` và `flutter devices`:
+
+```terminal-session
+title: Kiểm tra phiên bản SDK, chẩn đoán với flutter doctor -v và xem thiết bị sẵn sàng
+description: Ghi nhận thực tế trên Ubuntu Linux (Flutter 3.50.1, Dart 3.14.0), đường dẫn home đã ẩn danh thành /home/dev. Kết quả trên Windows/macOS sẽ hiển thị đúng nhóm công cụ của hệ điều hành đó.
+context:
+  kind: local
+  label: Ubuntu Linux
+  cwd: /home/dev
+steps:
+  - id: versions
+    title: Xác nhận flutter và dart cùng chạy từ đúng SDK
+    command: flutter --version && dart --version
+    outputs:
+      - stream: stdout
+        text: |-
+          Flutter 3.50.1 • channel stable • https://github.com/flutter/flutter.git
+          Framework • revision ae9b586f34 (13 days ago) • 2026-11-18 17:01:07 -0800
+          Engine • hash 51379e6df48ea8ee7205623b90fe66491cad8df3 (revision 4d35714800) (13 days ago) • 2026-11-18 01:50:07.000Z
+          Tools • Dart 3.14.0 • DevTools 2.61.0
+          Dart SDK version: 3.14.0 (stable) (Wed Nov 4 16:28:39 2026 -0800) on "linux_x64"
+    expected: Thấy channel stable và phiên bản Dart khớp giữa hai lệnh.
+    exitCode: 0
+  - id: doctor-verbose
+    title: Chạy flutter doctor -v để đọc chi tiết từng nhóm công cụ
+    command: flutter doctor -v
+    outputs:
+      - stream: stdout
+        collapsed: true
+        text: |-
+          [✓] Flutter (Channel stable, 3.50.1, on Ubuntu 26.04.1 LTS 7.0.0-44-generic, locale en_US.UTF-8) [48ms]
+              • Flutter version 3.50.1 on channel stable at /home/dev/flutter
+              • Dart version 3.14.0
+              • DevTools version 2.61.0
+
+          [✓] Android toolchain - develop for Android devices (Android SDK version 36.0.0) [387ms]
+              • Android SDK at /home/dev/Android/Sdk
+              ! Multiple adb binaries found. This can cause conflicts and device detection issues:
+                  - /home/dev/Android/Sdk/platform-tools/adb
+                  - /usr/lib/android-sdk/platform-tools/adb
+              • Java binary at: /home/dev/.local/opt/android-studio/jbr/bin/java
+              • All Android licenses accepted.
+
+          [✓] Chrome - develop for the web [8ms]
+              • Chrome at google-chrome
+
+          [✗] Linux toolchain - develop for Linux desktop [12ms]
+              ✗ clang++ is required for Linux development.
+              ✗ CMake is required for Linux development.
+              ✗ ninja is required for Linux development.
+              ✗ pkg-config is required for Linux development.
+
+          [✓] Connected device (2 available) [75ms]
+              • Linux (desktop) • linux  • linux-x64      • Ubuntu 26.04.1 LTS 7.0.0-44-generic
+              • Chrome (web)    • chrome • web-javascript • Google Chrome 158.0.8127.88
+
+          [✓] Network resources [376ms]
+              • All expected network resources are available.
+
+          ! Doctor found issues in 1 category.
+        annotations:
+          - id: adb-warning
+            title: Cảnh báo hai bản adb khác nhau
+            description: Chỉ ảnh hưởng khi bạn kết nối thiết bị Android; nên dọn bớt một bản nếu adb hay mất kết nối.
+            ranges: [[8, 10]]
+          - id: chrome-ok
+            title: Đủ điều kiện chạy nhánh nhanh trên Chrome
+            description: Flutter, Chrome, Connected device và Network resources đều đạt [✓].
+            ranges: [[14, 15]]
+          - id: linux-missing
+            title: Dấu đỏ này KHÔNG chặn Chrome hay Android
+            description: Thiếu clang++/CMake/ninja chỉ ngăn build app Linux desktop.
+            ranges: [[17, 21]]
+    expected: Nhóm Flutter, Chrome (hoặc nền tảng đích bạn chọn) và Network resources đều là [✓].
+    exitCode: 0
+  - id: devices
+    title: Xem danh sách thiết bị/trình duyệt đang sẵn sàng nhận ứng dụng
+    command: flutter devices
+    outputs:
+      - stream: stdout
+        text: |-
+          Found 2 connected devices:
+            Linux (desktop) • linux  • linux-x64      • Ubuntu 26.04.1 LTS 7.0.0-44-generic
+            Chrome (web)    • chrome • web-javascript • Google Chrome 158.0.8127.88
+        annotations:
+          - id: chrome-device-id
+            title: Cột thứ hai là Device ID cho cờ -d
+            description: Truyền "chrome" vào lệnh flutter run -d chrome để chạy đúng trên trình duyệt này.
+            ranges: [[3, 3]]
+    expected: Thấy dòng Chrome (web) với ID "chrome" (hoặc ID thiết bị mobile đang cắm/mở).
+    exitCode: 0
+```
+
+Đọc ví dụ trên, bạn thấy ngay một bài học thực tế: dù dòng cuối báo `! Doctor found issues in 1 category.` vì thiếu bộ biên dịch C++ của Linux desktop, **máy này vẫn chạy ứng dụng Flutter trên Chrome (và cả Android) hoàn toàn bình thường**. Bạn chỉ cần bốn mục sau là `[✓]` để đi tiếp nhánh Chrome: `Flutter`, `Chrome`, `Connected device` và `Network resources`. Nếu muốn ẩn vĩnh viễn cảnh báo của một nền tảng chưa đụng tới (ví dụ Linux desktop), bạn có thể chạy `flutter config --no-enable-linux-desktop` và bật lại bằng `--enable-linux-desktop` sau này.
+
+### Kiểm tra đích sẵn sàng bằng flutter devices
+
+`flutter doctor -v` kiểm tra **bộ công cụ đã cài chưa**, còn `flutter devices` kiểm tra **đích nào đang mở và sẵn sàng chạy ngay lúc này**. Hai việc này khác nhau: bạn có thể cài đủ Android Studio (`[✓] Android toolchain`), nhưng nếu chưa mở Emulator hoặc chưa cắm điện thoại thì `flutter devices` vẫn chưa liệt kê thiết bị Android nào.
+
+Mỗi dòng trong `flutter devices` có bốn cột ngăn bởi dấu `•`:
+
+1. **Tên hiển thị:** ví dụ `Chrome (web)` hoặc `Pixel 9 (mobile)`.
+2. **Device ID:** chuỗi ngắn như `chrome`, `edge`, `emulator-5554`, hoặc mã thiết bị iOS/Android. Đây chính là giá trị bạn truyền cho cờ `-d` trong `flutter run -d <device_id>`.
+3. **Nền tảng và kiến trúc:** ví dụ `web-javascript`, `android-arm64`, `ios`.
+4. **Thông tin hệ điều hành hoặc phiên bản trình duyệt.**
+
+Nếu bạn đã tạo Android Emulator hoặc có iOS Simulator nhưng chưa khởi động nó, hãy chạy `flutter emulators` để xem danh sách thiết bị ảo đang có, rồi khởi động bằng `flutter emulators --launch <emulator_id>` trước khi chạy lại `flutter devices`.
 
 ## Chạy ứng dụng đầu tiên
 
-Phần này sẽ hướng dẫn tạo dự án, chọn thiết bị hoặc trình duyệt, rồi phân biệt hot reload với hot restart khi sửa ứng dụng.
+Đến đây, môi trường đã sẵn sàng. Hãy tạo một dự án mới ngoài các thư mục hệ thống (ví dụ trong `~/projects` hoặc `C:\Users\<ban>\projects`), chạy nó lên Chrome, rồi tự tay sửa một đoạn nhỏ để thấy cơ chế hot reload hoạt động.
+
+<Steps>
+<Step>
+
+### Tạo dự án với flutter create
+
+Mở terminal ở thư mục làm việc của bạn và chạy:
+
+```bash
+flutter create my_first_app
+cd my_first_app
+```
+
+Tên dự án Flutter phải tuân theo quy tắc tên package của Dart: **chữ thường, chữ số và dấu gạch dưới (`snake_case`)**, không dùng dấu gạch ngang và không bắt đầu bằng chữ số (`my-first-app` sẽ bị từ chối). Nếu muốn tên thư mục khác tên package, thêm cờ `--project-name ten_package`.
+
+Mặc định `flutter create my_first_app` sinh đủ khung thư mục cho cả 6 nền tảng (khoảng hơn 130 tệp trên Flutter 3.50). Nếu tuần đầu bạn chỉ muốn kho mã thật gọn cho web, chạy `flutter create --platforms=web my_first_app`; về sau muốn bổ sung Android hoặc iOS thì đứng ngay trong thư mục gốc dự án và chạy `flutter create --platforms=android,ios .` — mã Dart trong `lib/` giữ nguyên.
+
+Trước khi mở trình duyệt, bạn có thể chạy nhanh `flutter analyze` (kiểm tra tĩnh mã Dart) và `flutter test` (chạy bộ widget test mẫu) để xác nhận dự án mới tạo không có lỗi nào.
+
+</Step>
+<Step>
+
+### Chạy trên Chrome với flutter run -d
+
+Từ bên trong thư mục `my_first_app`, chạy ứng dụng trên Chrome bằng cờ `-d`:
+
+```bash
+flutter run -d chrome
+```
+
+Truyền rõ `-d chrome` tốt hơn chạy `flutter run` trống: khi máy có từ hai đích trở lên (như cả Desktop lẫn Chrome, hoặc cả Emulator lẫn điện thoại), cờ `-d` giúp lệnh chạy thẳng vào đúng đích mà không dừng hỏi hay mở nhầm cửa sổ khác.
+
+Một vài biến thể hữu ích theo [tài liệu web của Flutter](https://docs.flutter.dev/platform-integration/web/building):
+
+- Trên Windows, nếu không cài Chrome, bạn có thể dùng Microsoft Edge bằng `flutter run -d edge`.
+- Nếu muốn mở bằng trình duyệt tùy chọn hoặc chạy trên môi trường không tự bật cửa sổ Chrome, dùng `flutter run -d web-server` để nhận địa chỉ `http://localhost:<port>`. Lưu ý: `web-server` không tự gắn dịch vụ debug Chrome sẵn như `-d chrome` và cần Dart Debug extension nếu bạn muốn debug sâu trong trình duyệt.
+- Nếu muốn thử biên dịch sang WebAssembly trên trình duyệt hỗ trợ, thêm cờ `--wasm` (`flutter run -d chrome --wasm`).
+
+Phiên lệnh dưới đây tóm gọn chuỗi tạo dự án, tự kiểm bằng `flutter analyze`/`flutter test` (ghi nhận thực tế trên Flutter 3.50.1) và màn hình phím điều khiển tương tác khi `flutter run` đã khởi chạy xong:
+
+```terminal-session
+title: Tạo dự án mẫu, kiểm tra tĩnh/test và chạy trên web
+description: Bước create, analyze và test ghi nhận thực tế trên Ubuntu Linux (Flutter 3.50.1). Khối phím điều khiển của flutter run đối chiếu từ phiên chạy web trên cùng SDK; thời gian khởi chạy thực tế tùy cấu hình máy.
+context:
+  kind: local
+  label: Ubuntu Linux
+  cwd: /tmp/flutter-quickstart
+steps:
+  - id: create-app
+    title: Tạo dự án mẫu my_first_app
+    command: flutter create my_first_app
+    outputs:
+      - stream: stdout
+        text: |-
+          Creating project my_first_app...
+          Got dependencies in `my_first_app`.
+          Wrote 131 files.
+
+          All done!
+          In order to run your application, type:
+
+            $ cd my_first_app
+            $ flutter run
+
+          Your application code is in my_first_app/lib/main.dart.
+    expected: Sinh đủ thư mục dự án và tải xong dependencies trong pubspec.yaml.
+    exitCode: 0
+  - id: analyze-test
+    title: Xác nhận mã mẫu sạch lỗi và pass smoke test
+    context:
+      kind: local
+      label: Ubuntu Linux
+      cwd: /tmp/flutter-quickstart/my_first_app
+    command: flutter analyze && flutter test
+    outputs:
+      - stream: stdout
+        text: |-
+          Analyzing my_first_app...
+          No issues found! (ran in 1.7s)
+          00:00 +1: All tests passed!
+    expected: Không có cảnh báo analyzer và bài widget test mặc định pass.
+    exitCode: 0
+  - id: run-chrome
+    title: Khởi chạy ở debug mode trên Chrome
+    context:
+      kind: local
+      label: Ubuntu Linux
+      cwd: /tmp/flutter-quickstart/my_first_app
+    command: flutter run -d chrome
+    outputs:
+      - stream: stdout
+        text: |-
+          Launching lib/main.dart on Chrome in debug mode...
+          Waiting for connection from debug service on Chrome...
+
+          Flutter run key commands.
+          r Hot reload. 🔥🔥🔥
+          R Hot restart.
+          h List all available interactive commands.
+          d Detach (terminate "flutter run" but leave application running).
+          c Clear the screen
+          q Quit (terminate the application on the device).
+        annotations:
+          - id: hot-reload-keys
+            title: Hai phím quan trọng nhất khi lập trình bằng CLI
+            description: Nhấn r thường để hot reload (giữ state), nhấn R hoa để hot restart (khởi tạo lại state), nhấn q để dừng phiên chạy.
+            ranges: [[5, 6]]
+    expected: Cửa sổ Chrome mở ứng dụng đếm số (Counter) và terminal chờ phím r / R / q.
+```
+
+</Step>
+<Step>
+
+### Thử hot reload và hot restart trên thực tế
+
+Đừng tắt cửa sổ Chrome hay terminal vội — hãy làm một thí nghiệm 30 giây để thấy rõ sự khác biệt giữa `r` và `R`:
+
+1. Trên cửa sổ Chrome đang mở ứng dụng Counter, bấm nút **`+`** ở góc dưới bên phải 3 lần để số đếm tăng lên **`3`**.
+2. Mở tệp `lib/main.dart`, đổi màu chủ đạo từ `Colors.deepPurple` sang `Colors.teal` và đổi chuỗi tiêu đề thành `'Ứng dụng Flutter đầu tiên'`.
+
+```code-diff
+title: Thay đổi nhỏ trong lib/main.dart để thử hot reload
+language: dart
+view: inline
+before:
+  label: Bản mẫu ban đầu
+  code: |-
+    return MaterialApp(
+      title: 'Flutter Demo',
+      theme: ThemeData(
+        colorScheme: .fromSeed(seedColor: Colors.deepPurple),
+      ),
+      home: const MyHomePage(title: 'Flutter Demo Home Page'),
+    );
+after:
+  label: Sau khi đổi màu và tiêu đề
+  code: |-
+    return MaterialApp(
+      title: 'Flutter Demo',
+      theme: ThemeData(
+        colorScheme: .fromSeed(seedColor: Colors.teal),
+      ),
+      home: const MyHomePage(title: 'Ứng dụng Flutter đầu tiên'),
+    );
+```
+
+Lưu ý nhỏ về cú pháp: mẫu `flutter create` trên Flutter 3.50 (Dart 3.14) dùng cú pháp rút gọn `.fromSeed(...)` và `import 'package:material_ui/material_ui.dart';`. Nếu máy bạn đang cài bản Flutter cũ hơn, dòng tương ứng trong `lib/main.dart` sẽ viết đầy đủ là `ColorScheme.fromSeed(seedColor: Colors.deepPurple)` cùng `import 'package:flutter/material.dart';` — thí nghiệm bên dưới vẫn hoạt động y hệt.
+
+3. Lưu `lib/main.dart`, quay lại cửa sổ terminal đang chạy `flutter run` và nhấn phím **`r`** (chữ thường). Nếu chạy trực tiếp từ VS Code hoặc Android Studio, chỉ cần bấm Lưu (`Ctrl+S` / `Cmd+S`) là IDE tự kích hoạt hot reload. Quan sát Chrome: thanh tiêu đề đổi sang màu xanh ngọc với chữ mới trong chưa tới một giây, nhưng **con số trên màn hình vẫn là `3`**. State của ứng dụng được giữ nguyên.
+4. Tiếp theo, nhấn phím **`R`** (chữ hoa — hot restart) trong terminal. Giao diện vẫn giữ màu xanh ngọc và tiêu đề mới, nhưng **con số lập tức quay về `0`** vì Flutter vừa chạy lại toàn bộ ứng dụng Dart từ hàm `main()`.
+5. Khi hoàn tất, nhấn **`q`** để dừng ứng dụng và đóng phiên `flutter run`.
+
+</Step>
+</Steps>
+
+### Hot reload, hot restart và full restart theo target và phiên bản
+
+Biết lúc nào bấm `r`, lúc nào bấm `R` và lúc nào phải dừng chạy lại giúp bạn tránh một trong những bẫy tốn thời gian nhất khi học Flutter: sửa code đúng rồi nhưng màn hình không đổi nên tưởng mình viết sai.
+
+| Cơ chế | Cách kích hoạt | Điều gì xảy ra | State trong RAM | Khi nào dùng |
+| --- | --- | --- | --- | --- |
+| **Hot reload** | Nhấn `r` ở CLI (hoặc Save trong IDE) | Nạp mã Dart vừa sửa vào runtime rồi dựng lại cây widget (`build()`). Không chạy lại `main()` hay `initState()`. | **Giữ nguyên** | Đổi giao diện, màu sắc, text, bố cục, hoặc logic nằm trong `build()` và callback. |
+| **Hot restart** | Nhấn `R` ở CLI (hoặc nút Restart trong IDE) | Nạp mã Dart mới và khởi động lại app Dart từ đầu (`main()` và `initState()` chạy lại). | **Xóa về mặc định** | Đổi `main()`, `initState()`, biến toàn cục/`static`, hoặc muốn reset sạch state đang lệch. |
+| **Full restart** | Nhấn `q` rồi chạy lại `flutter run -d ...` | Biên dịch lại cả phần native và cài lại gói ứng dụng lên thiết bị. | **Xóa hoàn toàn** | Sửa mã Kotlin/Java/Swift/C++, sửa `AndroidManifest.xml`/`Info.plist`, hoặc thêm plugin có mã native. |
+
+Hành vi trên còn phụ thuộc vào **chế độ build**, **nền tảng đích** và **phiên bản Flutter SDK** bạn đang dùng:
+
+- **Chỉ có ở debug mode trên mọi nền tảng:** `flutter run` mặc định chạy ở chế độ `--debug`. Nếu bạn chạy `--profile` hoặc `--release`, Flutter biên dịch tối ưu hóa (AOT trên mobile/desktop, bundle tối ưu trên web) nên cả hot reload lẫn hot restart đều không khả dụng.
+- **Android, iOS và Desktop (Windows, macOS, Linux):** hỗ trợ đầy đủ **stateful hot reload (`r`)** và **hot restart (`R`)** trong debug mode.
+- **Web (Chrome, Edge):** theo [tài liệu web của Flutter](https://docs.flutter.dev/platform-integration/web/building), **stateful hot reload được bật mặc định trên web từ Flutter 3.35 trở đi**. Trước mốc đó (bản 3.32 thử nghiệm qua cờ `--web-experimental-hot-reload`, và các bản cũ hơn nữa), web chỉ hỗ trợ hot restart nên state sẽ reset mỗi lần tải lại. Nếu bạn chạy trên một dự án cũ kẹt ở Flutter dưới 3.35 và thấy số đếm quay về `0` khi bấm `r`, nguyên nhân là phiên bản SDK chứ không phải cấu hình máy bạn sai.
+
+Ngay cả khi đang ở debug mode trên bản Flutter mới nhất, theo [tài liệu Hot reload chính thức](https://docs.flutter.dev/tools/hot-reload), hot reload vẫn **không áp dụng được** (hoặc không hiện thay đổi) trong một số trường hợp quen thuộc:
+
+- Bạn sửa mã nằm trong `main()` hoặc `initState()` (vì `r` không gọi lại hai hàm này).
+- Bạn sửa giá trị khởi tạo của biến toàn cục hoặc trường `static` không phải `const` (Dart coi chúng là state đã khởi tạo).
+- Bạn đổi một `enum` thành `class` thường (hoặc ngược lại), hoặc đổi danh sách tham số kiểu generic như `class Box<T>` thành `class Box<T, V>`.
+- Bạn chỉnh sửa mã native, tệp cấu hình nền tảng hoặc vừa thêm plugin native mới trong `pubspec.yaml`.
+
+Nói gọn để dễ nhớ: **sửa giao diện trong `build()` thì bấm `r`; sửa khởi tạo hoặc thấy state cũ bị lệch thì bấm `R`; đụng vào phần native hoặc cài plugin mới thì bấm `q` rồi `flutter run` lại.**
+
+## Đường rẽ khi bạn muốn chạy trên Android hoặc iOS
+
+Chrome giúp bạn bắt đầu nhanh, nhưng sớm hay muộn bạn vẫn cần chạy trên điện thoại thật hoặc trình giả lập để kiểm tra bàn phím ảo, cử chỉ vuốt chạm và các plugin phần cứng. Bạn chỉ cần làm đúng nhánh ứng với nền tảng mình muốn kiểm thử.
+
+### Thiết lập nhánh Android
+
+Nhánh Android chạy được trên cả **Windows, macOS và Linux**. Các bước chuẩn theo [Set up Android development](https://docs.flutter.dev/platform-integration/android/setup):
+
+1. **Cài Android Studio bản stable:** tải từ [developer.android.com/studio](https://developer.android.com/studio). Nếu dùng Linux 64-bit, cài thêm các thư viện 32-bit mà tài liệu Android Studio yêu cầu cho bản phân phối của bạn.
+2. **Cài Android SDK và SDK Tools:** mở Android Studio, vào **More Actions > SDK Manager** (hoặc **Tools > SDK Manager** nếu đã mở sẵn dự án):
+   - Ở tab **SDK Platforms**: chọn bản Android API mà phiên bản Flutter hiện tại yêu cầu (tài liệu Flutter 3.50 dùng **API Level 36**).
+   - Ở tab **SDK Tools**: đánh dấu đủ **Android SDK Build-Tools**, **Android SDK Command-line Tools**, **Android Emulator**, **Android SDK Platform-Tools**, **CMake** và **NDK (Side by side)** rồi nhấn **Apply**.
+3. **Đồng ý giấy phép Android SDK:** mở terminal và chạy lệnh sau, đọc kỹ rồi gõ `y` cho các điều khoản cho đến khi thấy `All SDK package licenses accepted.`:
+
+```bash
+flutter doctor --android-licenses
+```
+
+4. **Chuẩn bị một đích chạy Android (chọn 1 trong 2):**
+   - **Điện thoại Android thật (nhẹ máy nhất):** bật **Developer options** và **USB debugging** (hoặc **Wireless debugging** trên Android mới) trong Cài đặt điện thoại. Trên Windows, cài thêm OEM USB driver của hãng máy nếu máy tính chưa nhận. Cắm cáp truyền dữ liệu vào máy và nhấn **Allow** khi điện thoại hỏi tin cậy máy tính.
+   - **Android Emulator:** bật tăng tốc ảo hóa (VM acceleration) trên máy tính, mở **Device Manager** trong Android Studio -> bấm dấu `+` (**Create Virtual Device**) -> chọn kích thước máy và system image khớp CPU (`x86_64` hoặc `ARM64`) -> bật **Hardware** ở mục Graphics acceleration rồi khởi chạy.
+5. **Xác nhận và chạy thử:** chạy `flutter doctor -v` để thấy `[✓] Android toolchain`, chạy `flutter devices` để lấy Device ID (ví dụ `emulator-5554` hoặc mã serial điện thoại), rồi chạy:
+
+```bash
+flutter run -d <android_device_id>
+```
+
+### Thiết lập nhánh iOS trên macOS
+
+Nhánh iOS **bắt buộc phải dùng máy macOS** vì toolchain biên dịch và ký ứng dụng thuộc về Xcode. Các bước chuẩn theo [Set up iOS development](https://docs.flutter.dev/platform-integration/ios/setup):
+
+1. **Cài Xcode mới nhất** từ Mac App Store hoặc cổng Apple Developer, sau đó mở Xcode ít nhất một lần để hoàn tất cài đặt thành phần phụ.
+2. **Cấu hình Xcode command-line tools, giấy phép và runtime iOS Simulator** trong Terminal:
+
+```bash
+sudo sh -c 'xcode-select -s /Applications/Xcode.app/Contents/Developer && xcodebuild -runFirstLaunch'
+sudo xcodebuild -license
+xcodebuild -downloadPlatform iOS
+```
+
+3. **Lưu ý về Swift Package Manager và CocoaPods:** từ **Flutter 3.44**, Flutter bật mặc định **Swift Package Manager (SwiftPM)** để quản lý phụ thuộc native iOS/macOS ([tài liệu SwiftPM cho lập trình viên app](https://docs.flutter.dev/packages-and-plugins/swift-package-manager/for-app-developers)). Dù vậy, nhiều plugin trên `pub.dev` vẫn duy trì tích hợp **CocoaPods**, nên nếu bạn dùng plugin chưa chuyển sang SwiftPM (hoặc `flutter doctor` yêu cầu), hãy cài thêm CocoaPods theo [hướng dẫn chính thức của CocoaPods](https://guides.cocoapods.org/using/getting-started.html#installation).
+4. **Chuẩn bị đích chạy iOS (chọn 1 trong 2):**
+   - **iOS Simulator (nhanh nhất khi mới học):** mở trình giả lập từ Terminal bằng `open -a Simulator` (lưu ý: từ Xcode 27, Apple đổi tên ứng dụng này thành Device Hub với lệnh `open -a DeviceHub`).
+   - **iPhone hoặc iPad thật:** cắm cáp USB vào máy Mac và chọn **Trust** trên thiết bị; bật **Developer Mode** trong **Settings > Privacy & Security > Developer Mode** rồi khởi động lại máy; mở dự án `ios/Runner.xcworkspace` trong Xcode để chọn tài khoản **Apple ID** ở mục Signing & Capabilities (tài khoản Apple Developer cá nhân miễn phí đủ để chạy thử cục bộ); cuối cùng vào **Settings > VPN & Device Management** trên iPhone để tin cậy chứng chỉ phát triển.
+5. **Xác nhận và chạy thử:** chạy `flutter doctor -v` để chắc mục `Xcode` đạt `[✓]`, lấy Device ID bằng `flutter devices`, rồi chạy:
+
+```bash
+flutter run -d <ios_device_id>
+```
+
+## Lỗi dễ gặp và cách xử lý nhanh
+
+Phần lớn lỗi ở buổi cài đặt rơi vào sáu tình huống dưới đây (tham khảo đầy đủ hơn tại [Troubleshooting installation](https://docs.flutter.dev/install/troubleshoot)):
+
+- **`flutter: command not found` hoặc `'flutter' is not recognized...`:** kiểm tra lại bạn đã thêm đúng thư mục **`flutter/bin`** (không phải thư mục `flutter` bên ngoài) vào `PATH` chưa, đúng tệp cấu hình của shell đang dùng chưa (`~/.bashrc` cho bash, `~/.zprofile` cho Zsh trên macOS), và nhớ **đóng mở lại toàn bộ cửa sổ terminal/IDE**.
+- **Lỗi thư mục bảo vệ trên Windows (`protected folder`):** xuất hiện khi giải nén Flutter vào `C:\Program Files\`. Di chuyển thư mục `flutter` sang `%USERPROFILE%\develop\flutter`, sửa lại `PATH` rồi mở lại terminal.
+- **`cmdline-tools component is missing` hoặc `Android license status unknown`:** mở Android Studio -> **SDK Manager > SDK Tools**, cài **Android SDK Command-line Tools (latest)**, sau đó chạy lại `flutter doctor --android-licenses`.
+- **Xung đột nhiều bản Java (JDK) hoặc nhiều bản `adb`:** nếu `flutter doctor --android-licenses` báo `UnsupportedClassVersionError`, máy đang gọi một bản JDK cũ hơn bản mà Android SDK cần. Chạy `flutter doctor -v` để xem mục `Java binary at:`, gỡ JDK thừa hoặc trỏ thẳng vào JDK đi kèm Android Studio bằng `flutter config --jdk-dir="<duong-dan-jdk>"`. Nếu thấy cảnh báo `Multiple adb binaries found`, hãy giữ một bộ `platform-tools` duy nhất trên `PATH` để tránh lỗi mất kết nối thiết bị bất chợt.
+- **`flutter devices` không thấy trình duyệt hoặc điện thoại:**
+  - *Không thấy Chrome:* kiểm tra Google Chrome đã cài chưa; nếu dùng Chromium hoặc đường dẫn cài riêng, đặt biến môi trường `CHROME_EXECUTABLE` trỏ tới tệp thực thi trình duyệt.
+  - *Không thấy Android Emulator:* `flutter devices` chỉ hiện emulator **đang chạy**; chạy `flutter emulators` để xem và mở trước.
+  - *Không thấy điện thoại Android:* kiểm tra **USB debugging**, màn hình xác nhận **Allow**, và đổi cáp USB hỗ trợ truyền dữ liệu (nhiều cáp sạc không có đường dữ liệu).
+  - *macOS báo `SocketException ... errno = 65` khi chạy trên máy thật:* vào **System Settings > Privacy & Security > Local Network** và bật quyền mạng nội bộ cho Terminal cùng IDE bạn dùng.
+- **Lỗi mạng `exit code: 69` hoặc lỗi TLS khi chạy `flutter pub get`:** kiểm tra kết nối tới `pub.dev`, tắt/chỉnh proxy hoặc VPN đang chặn chứng chỉ, rồi chạy `flutter doctor -v` để xem mục `Network resources`.
+
+Nếu bạn gặp lỗi sâu hơn ở tầng Gradle, CocoaPods hay xung đột phiên bản SDK trong quá trình build dự án thật, chuyển sang hướng dẫn chuyên sâu ở bài [Xử lý lỗi SDK và build](/docs/xu-ly-su-co/loi-sdk-va-build/).
+
+## Tự kiểm sau khi cài đặt
+
+Trước khi chuyển sang đọc cấu trúc tệp trong dự án, tự rà nhanh năm mốc sau:
+
+- [ ] Mở một cửa sổ terminal **mới hoàn toàn**, chạy `flutter --version` và `dart --version` đều trả về phiên bản hợp lệ (xác nhận `PATH` đã lưu bền vững).
+- [ ] Chạy `flutter doctor -v` và nhận biết rõ dấu `[✓]` nào bắt buộc cho đích bạn chọn, dấu `[✗]` nào của nền tảng khác có thể bỏ qua.
+- [ ] Chạy `flutter devices` thấy đúng trình duyệt Chrome (hoặc thiết bị Android/iOS đã cấu hình) và đọc được Device ID ở cột thứ hai.
+- [ ] Tạo được dự án mới bằng `flutter create my_first_app` và chạy lên màn hình bằng `flutter run -d <device_id>`.
+- [ ] Tự tay đổi một dòng giao diện trong `lib/main.dart`, thử nhấn `r` (thấy state bộ đếm giữ nguyên) rồi nhấn `R` (thấy bộ đếm quay về `0`).
+
+## Bước tiếp theo
+
+Ứng dụng đầu tiên đã chạy trên màn hình và bạn đã làm chủ vòng lặp sửa–lưu–reload. Bước kế tiếp là mở thư mục dự án vừa tạo để hiểu `lib/main.dart`, `pubspec.yaml` và các thư mục nền tảng tổ chức ra sao.
+
+<Cards>
+  <Card
+    title="Cấu trúc dự án và pubspec.yaml"
+    href="/docs/nen-tang/cau-truc-du-an/"
+    description="Đọc hiểu điểm vào lib/main.dart, cách khai báo dependencies và tài nguyên trong dự án vừa tạo."
+  />
+  <Card
+    title="Xử lý lỗi SDK và build"
+    href="/docs/xu-ly-su-co/loi-sdk-va-build/"
+    description="Tra cứu nhanh khi gặp lỗi PATH, Gradle, Android SDK, Xcode hoặc pub get trong dự án thật."
+  />
+  <Card
+    title="Chọn nền tảng đích"
+    href="/docs/nen-tang/nen-tang-dich/"
+    description="Xem lại quy tắc host OS, giới hạn plugin và thời điểm phù hợp để mở rộng sang mobile/desktop."
+  />
+</Cards>

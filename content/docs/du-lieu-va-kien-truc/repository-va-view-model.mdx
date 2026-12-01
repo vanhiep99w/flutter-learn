@@ -3,8 +3,1271 @@ title: "Repository và ViewModel"
 description: "Tách UI khỏi nguồn dữ liệu bằng repository, service và UI state."
 ---
 
-Tách UI khỏi nguồn dữ liệu bằng repository, service và UI state.
+Hình dung bạn vừa hoàn thiện xong tầng gọi API ở bài [HTTP và JSON](/docs/du-lieu-va-kien-truc/http-va-json/) và nhanh tay đặt thẳng lời gọi mạng, bước `jsonDecode`, cùng ba biến `_isLoading`, `_error`, `_tasks` vào trong `State` của màn hình danh sách việc cần làm. Lúc mới có mỗi danh sách đơn giản, mọi thứ chạy ổn. Nhưng chỉ cần thêm nút **Thử lại** khi mất mạng, thêm nút **Làm mới** mà không xóa trắng danh sách cũ, rồi muốn viết unit test cho luồng lỗi đó mà không cần dựng cả cây widget hay gọi máy chủ thật, toàn bộ màn hình lập tức dính chặt vào nhau.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Bài này tách màn hình danh sách việc cần làm đó thành bốn phần gọn gàng — **View**, **ViewModel**, **Repository** và **Service** — rồi đi trọn một luồng **load / retry / refresh** có **`FakeTaskRepository`** để kiểm thử trong vài mili-giây. Bạn cũng sẽ chốt rõ ba quy tắc nền tảng: ranh giới I/O nằm ở đâu, ai sở hữu và gọi `dispose()`, hướng phụ thuộc chạy theo chiều nào, và quan trọng không kém — khi nào nên dừng ở kiến trúc nhẹ hơn thay vì ép mọi màn hình nhỏ đều chia đủ bốn lớp.
+
+<Callout type="info" title="Phạm vi và môi trường kiểm chứng">
+  Bài này giả định bạn đã quen `StatefulWidget`, `ChangeNotifier` và `ListenableBuilder` ở bài [State chia sẻ](/docs/trang-thai-va-dieu-huong/state-chia-se/), cũng như cách tách lỗi HTTP/JSON ở bài [HTTP và JSON](/docs/du-lieu-va-kien-truc/http-va-json/). Toàn bộ mã nguồn và 9 bài unit/widget test trong trang đã được kiểm chứng cục bộ bằng `flutter analyze` (0 cảnh báo) và `flutter test -r expanded` trên **Flutter 3.50.1** và **Dart 3.14.0** mà không cần package bên thứ ba. Từ Flutter 3.47 trở đi, template `flutter create` dùng `import 'package:material_ui/material_ui.dart';`; nếu máy bạn dùng bản Flutter cũ hơn, chỉ cần đổi dòng đó thành `import 'package:flutter/material.dart';` — toàn bộ mã còn lại giữ nguyên.
 </Callout>
+
+## Mục lục
+
+- [Khi nào một màn hình bắt đầu cần tách lớp?](#khi-nào-một-màn-hình-bắt-đầu-cần-tách-lớp)
+- [Bốn vai trò, ranh giới I/O và hướng dependency](#bốn-vai-trò-ranh-giới-io-và-hướng-dependency)
+  - [Ranh giới I/O: dữ liệu thô dừng ở Service và Repository](#ranh-giới-io-dữ-liệu-thô-dừng-ở-service-và-repository)
+  - [Hướng dependency và quy tắc không đi tắt](#hướng-dependency-và-quy-tắc-không-đi-tắt)
+- [Cài đặt từng lớp cho danh sách việc cần làm](#cài-đặt-từng-lớp-cho-danh-sách-việc-cần-làm)
+  - [Domain model và lỗi nghiệp vụ](#domain-model-và-lỗi-nghiệp-vụ)
+  - [Service bọc I/O thô](#service-bọc-io-thô)
+  - [Repository làm nguồn sự thật và chuẩn hóa lỗi](#repository-làm-nguồn-sự-thật-và-chuẩn-hóa-lỗi)
+  - [Thiết kế UI state tường minh bằng sealed class](#thiết-kế-ui-state-tường-minh-bằng-sealed-class)
+  - [ViewModel điều phối load, retry và refresh](#viewmodel-điều-phối-load-retry-và-refresh)
+  - [View thuần hiển thị và màn hình sở hữu ViewModel](#view-thuần-hiển-thị-và-màn-hình-sở-hữu-viewmodel)
+- [Luồng load và retry đi qua bốn lớp như thế nào?](#luồng-load-và-retry-đi-qua-bốn-lớp-như-thế-nào)
+- [Ownership và dispose xuyên suốt bốn lớp](#ownership-và-dispose-xuyên-suốt-bốn-lớp)
+- [Kiểm thử luồng load và retry bằng FakeTaskRepository](#kiểm-thử-luồng-load-và-retry-bằng-faketaskrepository)
+- [Giữ kiến trúc vừa đủ thay vì áp luật cứng cho mọi ứng dụng](#giữ-kiến-trúc-vừa-đủ-thay-vì-áp-luật-cứng-cho-mọi-ứng-dụng)
+- [Lỗi dễ gặp khi áp dụng Repository và ViewModel](#lỗi-dễ-gặp-khi-áp-dụng-repository-và-viewmodel)
+- [Bước tự kiểm](#bước-tự-kiểm)
+  - [Chạy bộ 9 test mẫu trong thư mục tạm](#chạy-bộ-9-test-mẫu-trong-thư-mục-tạm)
+  - [Tự phá hai lớp bảo vệ để kiểm chứng bộ test](#tự-phá-hai-lớp-bảo-vệ-để-kiểm-chứng-bộ-test)
+  - [Mở rộng thêm một hành động người dùng qua đủ bốn lớp](#mở-rộng-thêm-một-hành-động-người-dùng-qua-đủ-bốn-lớp)
+- [Tài liệu tham khảo và bài tiếp theo](#tài-liệu-tham-khảo-và-bài-tiếp-theo)
+
+## Khi nào một màn hình bắt đầu cần tách lớp?
+
+Một `StatefulWidget` nhỏ tự gọi API và gọi `setState()` không phải lúc nào cũng là "code xấu" — với một màn hình thử nghiệm dùng một lần, đó thậm chí là cách nhanh nhất. Vấn đề chỉ thực sự xuất hiện khi màn hình bắt đầu có từ hai áp lực trở lên: bạn cần xử lý nhiều trạng thái bất đồng bộ (tải lần đầu, lỗi có nút thử lại, làm mới không mất dữ liệu cũ), bạn sắp thêm cache cục bộ hoặc đổi endpoint backend, hoặc bạn muốn viết unit test chạy nhanh cho logic màn hình.
+
+So sánh dưới đây đặt phiên bản gộp tất cả trong một `State` bên cạnh phiên bản đã tách `TaskListView` sang đọc trạng thái từ `TaskListViewModel`:
+
+```code-diff
+title: Tách logic tải dữ liệu và biến cờ rời ra khỏi widget hiển thị
+language: dart
+view: split
+before:
+  label: Trước — Gộp HTTP, JSON và state trong State
+  code: |-
+    class _TaskPageState extends State<TaskPage> {
+      bool _loading = true;
+      String? _error;
+      List<Task> _tasks = const [];
+
+      Future<void> _load() async {
+        setState(() {
+          _loading = true;
+          _error = null;
+        });
+        try {
+          final res = await widget.httpClient.get(
+            Uri.parse('https://tasks.example.invalid/api/v1/tasks'),
+          );
+          final map = jsonDecode(res.body) as Map<String, dynamic>;
+          final list = (map['items'] as List).map(Task.fromJson).toList();
+          if (!mounted) return;
+          setState(() {
+            _tasks = list;
+            _loading = false;
+          });
+        } catch (e) {
+          if (!mounted) return;
+          setState(() {
+            _error = 'Lỗi tải dữ liệu: $e';
+            _loading = false;
+          });
+        }
+      }
+    }
+after:
+  label: Sau — View chỉ vẽ TaskListUiState và gọi hành động
+  code: |-
+    class TaskListView extends StatelessWidget {
+      const TaskListView({super.key, required this.viewModel});
+
+      final TaskListViewModel viewModel;
+
+      @override
+      Widget build(BuildContext context) {
+        return ListenableBuilder(
+          listenable: viewModel,
+          builder: (context, _) => switch (viewModel.state) {
+            TaskListLoading() => const Center(
+                child: CircularProgressIndicator(),
+              ),
+            TaskListError(:final message, :final canRetry) => _ErrorPane(
+                message: message,
+                onRetry: canRetry ? viewModel.retry : null,
+              ),
+            TaskListLoaded(:final tasks) => _TaskItemsList(tasks: tasks),
+          },
+        );
+      }
+    }
+```
+
+Đánh đổi nhìn thấy ngay lập tức: bên trái ngắn gọn hơn nếu chỉ đếm số file, nhưng muốn kiểm tra nhánh lỗi mạng bạn phải dựng cả `MaterialApp`, giả lập `httpClient`, chờ widget vẽ xong rồi tìm text trên màn hình. Bên phải tăng thêm vài lớp nhỏ, đổi lại `TaskListView` trở thành hàm thuần biến `TaskListUiState` thành widget; bạn kiểm thử toàn bộ luồng `Loading -> Error -> Retry -> Loaded` trong vài mili-giây mà không cần đụng tới HTTP hay JSON.
+
+## Bốn vai trò, ranh giới I/O và hướng dependency
+
+[Hướng dẫn kiến trúc ứng dụng của Flutter](https://docs.flutter.dev/app-architecture/guide) chia ứng dụng thành hai tầng lớn là **UI layer** (tầng giao diện) và **Data layer** (tầng dữ liệu), mỗi tầng gồm hai thành phần có trách nhiệm tách biệt. Bạn có thể xem đây như mô hình một nhà bếp: **Service** là nhà cung cấp nguyên liệu giao thùng hàng thô từ bên ngoài vào, **Repository** là kho bếp kiểm tra chất lượng và sơ chế thành nguyên liệu sạch, **ViewModel** là đầu bếp chuẩn bị đĩa món ăn đúng trạng thái phục vụ, còn **View** là người bưng đĩa ra bàn và ghi nhận yêu cầu gọi thêm của khách. Phép so sánh này dừng lại ở việc minh họa ranh giới trách nhiệm — trong code thật, các lớp giao tiếp bằng lời gọi hàm và `Future`/`ChangeNotifier` đồng nhất, không có hàng đợi vật lý như quán ăn.
+
+| Thành phần | Tầng | Trách nhiệm chính | Được phép biết | Không được biết |
+| --- | --- | --- | --- | --- |
+| **View** (`TaskListView`, `TaskListScreen`) | UI | Vẽ giao diện từ `TaskListUiState`, chuyển thao tác chạm thành lệnh gọi `ViewModel`. | `ViewModel`, `TaskListUiState`, widget Flutter. | `Repository`, `Service`, DTO, HTTP, SQLite, JSON. |
+| **ViewModel** (`TaskListViewModel`) | UI | Giữ và cập nhật `TaskListUiState`, điều phối `load`/`retry`/`refresh`, chặn race condition và lỗi sau `dispose`. | Interface `TaskRepository`, domain model (`Task`, `TaskFailure`). | `BuildContext`, widget Flutter, `TaskApiService`, JSON, status code HTTP. |
+| **Repository** (`TaskRepository`, `RemoteTaskRepository`) | Data | Nguồn sự thật (source of truth) của dữ liệu nghiệp vụ; chuyển DTO sang domain model; chuẩn hóa lỗi kỹ thuật sang lỗi domain; điều phối cache và mạng khi cần. | `TaskApiService` (và local storage service nếu có), `TaskDto`, `Task`, `TaskFailure`. | `View`, `ViewModel`, `TaskListUiState`, `BuildContext`. |
+| **Service** (`TaskApiService`) | Data | Bọc I/O thô (gọi HTTP, đọc file, truy vấn SQLite, parse JSON sang DTO). Stateless — không giữ trạng thái màn hình. | Transport I/O (`http.Client` / `HttpTransport`), `TaskDto`, `dart:convert`. | `Repository`, `ViewModel`, `View`, quy tắc hiển thị UI. |
+
+Sơ đồ dưới đây thể hiện hai nguyên tắc quan trọng nhất của bố cục bốn lớp: **biên giới I/O** nằm hẳn bên trong Data layer, và **mọi mũi tên phụ thuộc đều đi một chiều từ trên xuống dưới** (riêng `RemoteTaskRepository` và `FakeTaskRepository` đều xoay ngược vào giao diện `TaskRepository` theo nguyên lý Dependency Inversion — đảo ngược phụ thuộc để tách lớp gọi khỏi lớp cài đặt cụ thể).
+
+```d2 title="Bốn lớp kiến trúc, ranh giới I/O và hướng phụ thuộc một chiều"
+direction: down
+
+ui: Tầng UI (UI Layer) {
+  screen: TaskListScreen\n(sở hữu và dispose ViewModel)
+  view: TaskListView\n(vẽ TaskListUiState, chỉ mượn ViewModel)
+  vm: TaskListViewModel\n(giữ TaskListUiState, điều phối load/retry/refresh)
+
+  screen -> view: Truyền viewModel
+  view -> vm: Gọi load / retry / refresh\nvà lắng nghe Listenable
+}
+
+contract: Ranh giới hợp đồng (Domain + Interface) {
+  repo_if: abstract interface class TaskRepository\n(fetchTasks -> Future<List<Task>>)
+}
+
+data: Tầng dữ liệu (Data Layer — Ranh giới I/O) {
+  remote_repo: RemoteTaskRepository\n(map TaskDto -> Task, chuẩn hóa TaskFailure)
+  service: TaskApiService\n(I/O thô: HTTP, timeout, jsonDecode -> TaskDto)
+  transport: HttpTransport / http.Client\n(tầng mạng ngoài cùng)
+
+  remote_repo -> service: Gọi fetchTaskDtos()
+  service -> transport: Gửi GET /api/v1/tasks
+}
+
+testing: Trong bộ test {
+  fake_repo: FakeTaskRepository\n(hàng đợi kịch bản trong RAM, không I/O)
+}
+
+ui.vm -> contract.repo_if: Phụ thuộc interface\n(field private _repository)
+data.remote_repo -> contract.repo_if: implements {
+  style.stroke-dash: 4
+}
+testing.fake_repo -> contract.repo_if: implements {
+  style.stroke-dash: 4
+}
+```
+
+### Ranh giới I/O: dữ liệu thô dừng ở Service và Repository
+
+**DTO** (*Data Transfer Object* — đối tượng biểu diễn đúng cấu trúc dữ liệu gửi qua dây mạng hoặc lưu dưới đĩa) là công cụ giúp bạn khóa chặt ranh giới I/O. Giả sử tuần sau backend đổi tên trường JSON từ `"done"` sang `"completed"`, hoặc trả thêm trường phân trang `"meta"`. Khi `TaskApiService` nhận JSON và giải mã thành `TaskDto`, rồi `RemoteTaskRepository` chuyển `TaskDto` sang domain model `Task`, sự thay đổi của backend chỉ chạm đúng hai file ở Data layer; toàn bộ `TaskListViewModel`, `TaskListView` và các bài test của UI không cần sửa một dòng nào.
+
+Tương tự với lỗi: `TimeoutException`, `http.ClientException`, `HttpStatusError(503)` hay `FormatException` là từ vựng của tầng truyền tải, không phải từ vựng của màn hình danh sách việc. `RemoteTaskRepository` dịch chúng thành một tập lỗi domain hẹp (`TaskFailure`) có sẵn thông tin ngữ nghĩa như `canRetry`. Nhờ vậy, sau này khi bạn thêm nguồn lưu trữ cục bộ bằng SQLite (xem bài [Lưu trữ cục bộ](/docs/du-lieu-va-kien-truc/luu-tru-cuc-bo/)) hoặc chiến lược đọc cache trước (xem bài [Cache và offline-first](/docs/du-lieu-va-kien-truc/cache-va-offline/)), `ViewModel` vẫn chỉ cần xử lý đúng một họ `TaskFailure`.
+
+### Hướng dependency và quy tắc không đi tắt
+
+Hãy kiểm tra nhanh ba dấu hiệu cho thấy hướng phụ thuộc đang sạch:
+
+1. **Data layer không bao giờ import UI layer:** mở bất kỳ file nào trong `lib/data/` hoặc `lib/domain/`, bạn không được thấy `material_ui.dart`, `flutter/widgets.dart`, `BuildContext` hay bất kỳ `ViewModel` nào.
+2. **View không đi tắt xuống Repository hay Service:** trong `TaskListViewModel`, field `_repository` phải là `private`. Nếu để `public` rồi từ nút bấm trên `TaskListView` gọi thẳng `viewModel.repository.fetchTasks()`, bạn bỏ qua luôn bước cập nhật `TaskListUiState`, bỏ qua lớp chặn request chồng chéo và biến `ViewModel` thành vật trang trí.
+3. **Thay cài đặt mà không sửa bên gọi:** vì `TaskListViewModel` chỉ nhận `abstract interface class TaskRepository` qua constructor, ở bản chạy thật bạn truyền `RemoteTaskRepository`, còn trong test bạn truyền `FakeTaskRepository`.
+
+## Cài đặt từng lớp cho danh sách việc cần làm
+
+Để bạn dễ theo dõi và tự chạy lại trên máy, toàn bộ ví dụ nằm gọn trong cấu trúc thư mục tách theo vai trò dưới đây (từ gốc dự án `task_arch_demo`):
+
+```text
+lib/
+  domain/
+    task.dart                    # Model Task và sealed class TaskFailure
+  data/
+    models/
+      task_dto.dart              # DTO bám sát schema JSON của API
+    services/
+      task_api_service.dart      # Bọc I/O thô: timeout, status code, jsonDecode
+    repositories/
+      task_repository.dart       # Interface TaskRepository + RemoteTaskRepository
+  ui/
+    task_list/
+      task_list_ui_state.dart    # sealed class TaskListUiState
+      task_list_view_model.dart  # ChangeNotifier điều phối load/retry/refresh
+      task_list_screen.dart      # TaskListScreen (sở hữu VM) + TaskListView (thuần vẽ)
+test/
+  fake_task_repository.dart      # FakeRepository theo hàng đợi kịch bản
+  task_list_architecture_test.dart
+```
+
+### Domain model và lỗi nghiệp vụ
+
+Ở `lib/domain/task.dart`, `Task` là đối tượng bất biến (immutable) chỉ chứa những trường ứng dụng thật sự dùng. Đi cùng nó là `sealed class TaskFailure` để trình biên dịch Dart kiểm tra đủ mọi nhánh lỗi khi cần, và gắn cờ `canRetry` ngay tại nguồn phân loại lỗi:
+
+```dart
+class Task {
+  const Task({
+    required this.id,
+    required this.title,
+    required this.done,
+  });
+
+  final String id;
+  final String title;
+  final bool done;
+
+  Task copyWith({String? title, bool? done}) => Task(
+        id: id,
+        title: title ?? this.title,
+        done: done ?? this.done,
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Task &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          title == other.title &&
+          done == other.done;
+
+  @override
+  int get hashCode => Object.hash(id, title, done);
+}
+
+sealed class TaskFailure implements Exception {
+  const TaskFailure(this.message, {required this.canRetry});
+
+  final String message;
+  final bool canRetry;
+
+  @override
+  String toString() => '$runtimeType: $message';
+}
+
+final class TaskNetworkFailure extends TaskFailure {
+  const TaskNetworkFailure([
+    super.message = 'Không thể kết nối máy chủ. Kiểm tra mạng rồi thử lại.',
+  ]) : super(canRetry: true);
+}
+
+final class TaskDataFailure extends TaskFailure {
+  const TaskDataFailure([
+    super.message = 'Dữ liệu danh sách việc không đúng định dạng.',
+  ]) : super(canRetry: false);
+}
+
+final class TaskUnexpectedFailure extends TaskFailure {
+  const TaskUnexpectedFailure([
+    super.message = 'Đã có lỗi xảy ra khi tải danh sách việc.',
+  ]) : super(canRetry: true);
+}
+```
+
+Để ý điểm khác biệt giữa `TaskNetworkFailure` (`canRetry: true`) và `TaskDataFailure` (`canRetry: false`): nếu backend trả sai kiểu dữ liệu hoặc request `400`/`422` không hợp lệ, bấm nút **Thử lại** nhiều lần cũng không thể tự sửa payload. Đưa quyết định `canRetry` vào tầng lỗi giúp `View` không phải tự đoán theo chuỗi thông báo lỗi.
+
+### Service bọc I/O thô
+
+Trước hết, `lib/data/models/task_dto.dart` chịu trách nhiệm kiểm tra từng trường JSON ngay tại cửa vào và ném `FormatException` nếu thiếu hoặc sai kiểu (tránh ném `TypeError` khi ép kiểu mù bằng `as`):
+
+```dart
+class TaskDto {
+  const TaskDto({
+    required this.id,
+    required this.title,
+    required this.isCompleted,
+  });
+
+  final String id;
+  final String title;
+  final bool isCompleted;
+
+  factory TaskDto.fromJson(Object? raw) {
+    if (raw is! Map<String, Object?>) {
+      throw const FormatException('Mỗi phần tử task phải là JSON object.');
+    }
+    final id = raw['id'];
+    final title = raw['title'];
+    final done = raw['done'];
+    if (id is! String || id.isEmpty) {
+      throw const FormatException('Thiếu hoặc sai kiểu trường "id".');
+    }
+    if (title is! String) {
+      throw const FormatException('Thiếu hoặc sai kiểu trường "title".');
+    }
+    if (done is! bool) {
+      throw const FormatException('Thiếu hoặc sai kiểu trường "done".');
+    }
+    return TaskDto(id: id, title: title, isCompleted: done);
+  }
+}
+```
+
+Tiếp theo, `lib/data/services/task_api_service.dart` chỉ làm đúng một việc: gọi tầng truyền tải HTTP với `timeout`, kiểm tra `statusCode`, rồi giải mã JSON thành `List<TaskDto>`. Ví dụ dưới đây định nghĩa giao diện `HttpTransport` siêu gọn để bạn chạy thử ngay bằng Flutter SDK thuần không cần cài thêm package; trong ứng dụng thật dùng `package:http`, bạn chỉ việc viết một adapter 5 dòng gọi `http.Client.get(uri)` và `utf8.decode(response.bodyBytes)` như đã xây ở bài [HTTP và JSON](/docs/du-lieu-va-kien-truc/http-va-json/).
+
+```dart
+import 'dart:async';
+import 'dart:convert';
+
+import '../models/task_dto.dart';
+
+class RawHttpResponse {
+  const RawHttpResponse({required this.statusCode, required this.body});
+
+  final int statusCode;
+  final String body;
+}
+
+abstract interface class HttpTransport {
+  Future<RawHttpResponse> get(Uri uri);
+  void close();
+}
+
+class TransportException implements Exception {
+  const TransportException(this.message);
+  final String message;
+
+  @override
+  String toString() => 'TransportException: $message';
+}
+
+class HttpStatusError implements Exception {
+  const HttpStatusError(this.statusCode);
+  final int statusCode;
+
+  @override
+  String toString() => 'HttpStatusError: HTTP $statusCode';
+}
+
+/// Service bọc I/O thô (HTTP + parse JSON sang DTO).
+/// Stateless: không giữ UI state và không biết tới BuildContext.
+class TaskApiService {
+  TaskApiService(
+    this._transport, {
+    required this.baseUri,
+    this.timeout = const Duration(seconds: 10),
+    this.ownsTransport = false,
+  });
+
+  final HttpTransport _transport;
+  final Uri baseUri;
+  final Duration timeout;
+  final bool ownsTransport;
+
+  Future<List<TaskDto>> fetchTaskDtos() async {
+    final uri = baseUri.resolve('api/v1/tasks');
+    final RawHttpResponse response;
+    try {
+      response = await _transport.get(uri).timeout(timeout);
+    } on TimeoutException catch (_, st) {
+      Error.throwWithStackTrace(
+        const TransportException('Quá thời gian chờ phản hồi.'),
+        st,
+      );
+    }
+
+    if (response.statusCode != 200) {
+      throw HttpStatusError(response.statusCode);
+    }
+
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, Object?>) {
+      throw const FormatException('JSON gốc phải là object chứa "items".');
+    }
+    final items = decoded['items'];
+    if (items is! List<Object?>) {
+      throw const FormatException('Trường "items" phải là mảng JSON.');
+    }
+    return items.map(TaskDto.fromJson).toList(growable: false);
+  }
+
+  void close() {
+    if (ownsTransport) {
+      _transport.close();
+    }
+  }
+}
+```
+
+Để ý cờ `ownsTransport`: mặc định là `false` vì thông thường tầng khởi tạo ứng dụng tạo một `http.Client` dùng chung cho nhiều service. Chỉ khi một service tự tạo và sở hữu transport riêng, nó mới bật `ownsTransport: true` để `close()` dọn tài nguyên đó.
+
+### Repository làm nguồn sự thật và chuẩn hóa lỗi
+
+Ở `lib/data/repositories/task_repository.dart`, ta khai báo hai thứ: hợp đồng `abstract interface class TaskRepository` (dùng từ khóa `abstract interface` của Dart 3 để các lớp khác buộc phải `implements` trọn hợp đồng chứ không kế thừa ngầm cài đặt), và bản cài đặt thật `RemoteTaskRepository`:
+
+```dart
+import '../../domain/task.dart';
+import '../services/task_api_service.dart';
+
+/// Giao diện dữ liệu cho tầng UI.
+/// ViewModel chỉ phụ thuộc vào contract này, không phụ thuộc cài đặt HTTP cụ thể.
+abstract interface class TaskRepository {
+  Future<List<Task>> fetchTasks();
+}
+
+/// Cài đặt thật: gọi TaskApiService, chuyển DTO -> Task và chuẩn hóa lỗi.
+class RemoteTaskRepository implements TaskRepository {
+  RemoteTaskRepository(this._apiService);
+
+  final TaskApiService _apiService;
+
+  @override
+  Future<List<Task>> fetchTasks() async {
+    try {
+      final dtos = await _apiService.fetchTaskDtos();
+      return List<Task>.unmodifiable(
+        dtos.map(
+          (dto) => Task(
+            id: dto.id,
+            title: dto.title,
+            done: dto.isCompleted,
+          ),
+        ),
+      );
+    } on TransportException catch (_, st) {
+      Error.throwWithStackTrace(const TaskNetworkFailure(), st);
+    } on HttpStatusError catch (e, st) {
+      final failure = e.statusCode >= 500 || e.statusCode == 429
+          ? TaskUnexpectedFailure(
+              'Máy chủ đang bận (HTTP ${e.statusCode}). Vui lòng thử lại.',
+            )
+          : TaskDataFailure(
+              'Yêu cầu không hợp lệ (HTTP ${e.statusCode}).',
+            );
+      Error.throwWithStackTrace(failure, st);
+    } on FormatException catch (_, st) {
+      Error.throwWithStackTrace(const TaskDataFailure(), st);
+    }
+  }
+}
+```
+
+Hai chi tiết nhỏ ở đây ngăn rất nhiều lỗi khó chịu về sau. Thứ nhất, `List<Task>.unmodifiable(...)` khóa cứng danh sách trả ra để không một widget hay `ViewModel` nào vô tình gọi `tasks.add(...)` làm biến đổi ngầm dữ liệu nguồn. Thứ hai, `Error.throwWithStackTrace` giữ lại stack trace gốc khi chuyển sang `TaskFailure`, nên lúc gỡ lỗi bạn vẫn lần ngược được đúng dòng bị vỡ trong `TaskApiService` hay `TaskDto.fromJson`.
+
+### Thiết kế UI state tường minh bằng sealed class
+
+Rất nhiều lỗi giao diện đến từ việc lưu trạng thái màn hình bằng ba biến rời nhau: `bool isLoading`, `String? error`, `List<Task> tasks`. Cách viết đó cho phép những tổ hợp vô lý cùng tồn tại — chẳng hạn `isLoading == true` nhưng `error` từ lần trước vẫn chưa xóa, hoặc `tasks` có dữ liệu nhưng màn hình lại vẽ đè trang lỗi toàn màn hình khi người dùng bấm làm mới.
+
+Thay vì tự nhớ xóa từng cờ, ta mô tả đúng ba trạng thái hợp lệ duy nhất bằng `sealed class` trong `lib/ui/task_list/task_list_ui_state.dart`:
+
+```dart
+import '../../domain/task.dart';
+
+sealed class TaskListUiState {
+  const TaskListUiState();
+}
+
+final class TaskListLoading extends TaskListUiState {
+  const TaskListLoading();
+}
+
+final class TaskListLoaded extends TaskListUiState {
+  const TaskListLoaded({
+    required this.tasks,
+    this.isRefreshing = false,
+    this.refreshErrorMessage,
+  });
+
+  final List<Task> tasks;
+  final bool isRefreshing;
+  final String? refreshErrorMessage;
+}
+
+final class TaskListError extends TaskListUiState {
+  const TaskListError({
+    required this.message,
+    required this.canRetry,
+  });
+
+  final String message;
+  final bool canRetry;
+}
+```
+
+Cấu trúc này tách rạch ròi hai kịch bản mà người dùng cảm nhận rất khác nhau:
+- **Tải lần đầu hoặc thử lại khi màn hình chưa có dữ liệu:** chuyển qua lại giữa `TaskListLoading`, `TaskListError` và `TaskListLoaded`.
+- **Làm mới khi màn hình đã có danh sách (`TaskListLoaded`):** giữ nguyên `tasks` trên màn hình, chỉ bật `isRefreshing: true` để hiện thanh tiến trình mỏng phía trên; nếu làm mới thất bại, danh sách cũ vẫn còn nguyên và chỉ gắn thêm `refreshErrorMessage` thay vì xóa trắng màn hình của người dùng.
+
+### ViewModel điều phối load, retry và refresh
+
+Bây giờ tới phần trung tâm: `lib/ui/task_list/task_list_view_model.dart`. `TaskListViewModel` kế thừa [`ChangeNotifier`](https://api.flutter.dev/flutter/foundation/ChangeNotifier-class.html) có sẵn trong `package:flutter/foundation.dart` (nhớ rằng `foundation.dart` không kéo theo widget hay `BuildContext`, nên lớp này vẫn kiểm thử thuần nhanh như Dart thường).
+
+```dart
+import 'package:flutter/foundation.dart';
+
+import '../../data/repositories/task_repository.dart';
+import '../../domain/task.dart';
+import 'task_list_ui_state.dart';
+
+class TaskListViewModel extends ChangeNotifier {
+  TaskListViewModel(this._repository);
+
+  final TaskRepository _repository;
+
+  TaskListUiState _state = const TaskListLoading();
+  TaskListUiState get state => _state;
+
+  int _requestId = 0;
+  bool _inFlight = false;
+  bool _isDisposed = false;
+
+  Future<void> load() => _fetch(isRefresh: false);
+
+  Future<void> retry() => _fetch(isRefresh: false);
+
+  Future<void> refresh() => _fetch(isRefresh: true);
+
+  Future<void> _fetch({required bool isRefresh}) async {
+    if (_isDisposed) return;
+    if (_inFlight && !isRefresh) return;
+
+    final currentRequest = ++_requestId;
+    _inFlight = true;
+
+    final previous = _state;
+    if (isRefresh && previous is TaskListLoaded) {
+      _setState(
+        TaskListLoaded(
+          tasks: previous.tasks,
+          isRefreshing: true,
+        ),
+      );
+    } else {
+      _setState(const TaskListLoading());
+    }
+
+    try {
+      final tasks = await _repository.fetchTasks();
+      if (_isDisposed || currentRequest != _requestId) return;
+      _setState(TaskListLoaded(tasks: List<Task>.unmodifiable(tasks)));
+    } on TaskFailure catch (failure) {
+      if (_isDisposed || currentRequest != _requestId) return;
+      _emitError(failure, isRefresh: isRefresh, previous: previous);
+    } catch (_) {
+      if (_isDisposed || currentRequest != _requestId) return;
+      _emitError(
+        const TaskUnexpectedFailure(),
+        isRefresh: isRefresh,
+        previous: previous,
+      );
+    } finally {
+      if (currentRequest == _requestId) {
+        _inFlight = false;
+      }
+    }
+  }
+
+  void _emitError(
+    TaskFailure failure, {
+    required bool isRefresh,
+    required TaskListUiState previous,
+  }) {
+    if (isRefresh && previous is TaskListLoaded) {
+      _setState(
+        TaskListLoaded(
+          tasks: previous.tasks,
+          isRefreshing: false,
+          refreshErrorMessage: failure.message,
+        ),
+      );
+    } else {
+      _setState(
+        TaskListError(
+          message: failure.message,
+          canRetry: failure.canRetry,
+        ),
+      );
+    }
+  }
+
+  void _setState(TaskListUiState next) {
+    if (_isDisposed) return;
+    _state = next;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _isDisposed = true;
+    super.dispose();
+  }
+}
+```
+
+Có ba lớp bảo vệ bất đồng bộ rất đáng để ý bên trong `_fetch`:
+
+1. **Chặn gọi lặp khi đang tải (`if (_inFlight && !isRefresh) return;`):** nếu người dùng chạm liên tục vào nút **Thử lại** khi yêu cầu trước vẫn đang chạy, `retry()` không bắn thêm request thừa. Ngược lại, `refresh()` được phép chạy một lượt mới và vô hiệu hóa lượt cũ.
+2. **Chặn phản hồi cũ đè dữ liệu mới (`currentRequest != _requestId`):** giả sử `load()` bị kẹt mạng 3 giây, trong lúc đó người dùng bấm `refresh()` và nhận dữ liệu mới sau 200 ms. Một giây sau `load()` ban đầu mới về tới; nhờ so sánh `currentRequest != _requestId`, kết quả cũ bị bỏ qua êm ái thay vì ghi đè lên danh sách mới.
+3. **Chặn `notifyListeners()` sau khi hủy (`_isDisposed`):** nếu người dùng thoát màn hình khi `fetchTasks()` chưa xong, `TaskListScreen.dispose()` sẽ gọi `_viewModel.dispose()`. Cờ `_isDisposed` bảo đảm khi `Future` hoàn tất muộn, `ViewModel` dừng ngay chứ không ném `FlutterError` vì gọi `notifyListeners()` trên đối tượng đã hủy.
+
+### View thuần hiển thị và màn hình sở hữu ViewModel
+
+Trong `lib/ui/task_list/task_list_screen.dart`, ta cố ý tách hai widget nhỏ để làm rõ ranh giới sở hữu vòng đời: `TaskListScreen` tạo và hủy `TaskListViewModel`, còn `TaskListView` chỉ mượn `viewModel` để vẽ giao diện qua [`ListenableBuilder`](https://api.flutter.dev/flutter/widgets/ListenableBuilder-class.html).
+
+```dart
+import 'package:material_ui/material_ui.dart';
+
+import '../../data/repositories/task_repository.dart';
+import 'task_list_ui_state.dart';
+import 'task_list_view_model.dart';
+
+/// Màn hình sở hữu vòng đời ViewModel: tạo trong initState, hủy trong dispose.
+/// Không đóng `repository` vì repository được tiêm từ tầng trên.
+class TaskListScreen extends StatefulWidget {
+  const TaskListScreen({
+    super.key,
+    required this.repository,
+  });
+
+  final TaskRepository repository;
+
+  @override
+  State<TaskListScreen> createState() => _TaskListScreenState();
+}
+
+class _TaskListScreenState extends State<TaskListScreen> {
+  late final TaskListViewModel _viewModel;
+
+  @override
+  void initState() {
+    super.initState();
+    _viewModel = TaskListViewModel(widget.repository)..load();
+  }
+
+  @override
+  void dispose() {
+    _viewModel.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return TaskListView(viewModel: _viewModel);
+  }
+}
+
+/// View thuần hiển thị: chỉ mượn `viewModel`, không sở hữu và không gọi dispose().
+class TaskListView extends StatelessWidget {
+  const TaskListView({
+    super.key,
+    required this.viewModel,
+  });
+
+  final TaskListViewModel viewModel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Việc cần làm'),
+        actions: [
+          IconButton(
+            tooltip: 'Làm mới',
+            icon: const Icon(Icons.refresh),
+            onPressed: viewModel.refresh,
+          ),
+        ],
+      ),
+      body: ListenableBuilder(
+        listenable: viewModel,
+        builder: (context, _) {
+          return switch (viewModel.state) {
+            TaskListLoading() => const Center(
+                child: CircularProgressIndicator(),
+              ),
+            TaskListError(:final message, :final canRetry) => Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(message, textAlign: TextAlign.center),
+                      if (canRetry) ...[
+                        const SizedBox(height: 12),
+                        FilledButton(
+                          onPressed: viewModel.retry,
+                          child: const Text('Thử lại'),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            TaskListLoaded(
+              :final tasks,
+              :final isRefreshing,
+              :final refreshErrorMessage,
+            ) =>
+              Column(
+                children: [
+                  if (isRefreshing) const LinearProgressIndicator(),
+                  if (refreshErrorMessage != null)
+                    MaterialBanner(
+                      content: Text(refreshErrorMessage),
+                      actions: [
+                        TextButton(
+                          onPressed: viewModel.refresh,
+                          child: const Text('Thử lại'),
+                        ),
+                      ],
+                    ),
+                  Expanded(
+                    child: tasks.isEmpty
+                        ? const Center(child: Text('Chưa có việc nào.'))
+                        : ListView.builder(
+                            itemCount: tasks.length,
+                            itemBuilder: (context, index) {
+                              final task = tasks[index];
+                              return ListTile(
+                                leading: Icon(
+                                  task.done
+                                      ? Icons.check_circle
+                                      : Icons.radio_button_unchecked,
+                                ),
+                                title: Text(task.title),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+          };
+        },
+      ),
+    );
+  }
+}
+```
+
+Vì `TaskListUiState` là `sealed class`, biểu thức `switch (viewModel.state)` trong `TaskListView` được trình biên dịch kiểm tra đầy đủ (exhaustive). Sau này nếu bạn thêm một trạng thái mới (chẳng hạn `TaskListUnauthorized`), trình phân tích tĩnh sẽ chỉ rõ ngay mọi màn hình chưa xử lý trạng thái đó.
+
+## Luồng load và retry đi qua bốn lớp như thế nào?
+
+Nhìn từng file riêng lẻ đôi khi khó hình dung dữ liệu và lỗi di chuyển ngược xuôi ra sao khi mạng chập chờn. Sơ đồ luồng tương tác dưới đây đặt hai kịch bản trên cùng bốn thành phần: **tải lần đầu thành công** và **lỗi mạng rồi người dùng bấm Thử lại**. Bạn có thể chuyển kịch bản hoặc bấm từng bước để xem chính xác mỗi lớp nhận gì và trả gì.
+
+```d2 mode=flow layout=dagre title="Luồng tải lần đầu và luồng lỗi mạng rồi Thử lại (Retry)"
+# @flow
+# scenarios:
+#   - id: initial-success
+#     label: Tải lần đầu thành công
+#     steps:
+#       - edge: "(user -> view)[0]"
+#         description: Người dùng mở màn hình danh sách việc cần làm; TaskListScreen khởi tạo ViewModel và kích hoạt tải lần đầu.
+#       - edge: "(view -> vm)[0]"
+#         description: Màn hình gọi viewModel.load().
+#       - edge: "(vm -> view)[0]"
+#         description: ViewModel đặt state là TaskListLoading và gọi notifyListeners() để View hiện vòng xoay tải.
+#       - edge: "(vm -> repo)[0]"
+#         description: ViewModel gọi _repository.fetchTasks() qua interface TaskRepository.
+#       - edge: "(repo -> service)[0]"
+#         description: RemoteTaskRepository ủy quyền cho TaskApiService.fetchTaskDtos() đọc I/O.
+#       - edge: "(service -> repo)[0]"
+#         description: TaskApiService nhận HTTP 200, kiểm tra JSON và trả về List<TaskDto>.
+#       - edge: "(repo -> vm)[0]"
+#         description: RemoteTaskRepository ánh xạ DTO sang List<Task> bất biến rồi trả cho ViewModel.
+#       - edge: "(vm -> view)[1]"
+#         description: ViewModel kiểm tra _isDisposed và _requestId, phát TaskListLoaded để View vẽ danh sách việc.
+#   - id: network-error-then-retry
+#     label: Lỗi mạng rồi bấm Thử lại
+#     steps:
+#       - edge: "(user -> view)[0]"
+#         description: Người dùng mở màn hình khi thiết bị đang mất kết nối.
+#       - edge: "(view -> vm)[0]"
+#         description: Màn hình gọi viewModel.load().
+#       - edge: "(vm -> view)[0]"
+#         description: ViewModel phát TaskListLoading.
+#       - edge: "(vm -> repo)[0]"
+#         description: ViewModel gọi _repository.fetchTasks().
+#       - edge: "(repo -> service)[0]"
+#         description: RemoteTaskRepository gọi TaskApiService.fetchTaskDtos().
+#       - edge: "(service -> repo)[1]"
+#         description: Tầng mạng quá thời gian chờ hoặc ngắt kết nối; Service ném TransportException.
+#       - edge: "(repo -> vm)[1]"
+#         description: RemoteTaskRepository chuẩn hóa lỗi thành TaskNetworkFailure với canRetry = true.
+#       - edge: "(vm -> view)[2]"
+#         description: "ViewModel phát TaskListError(canRetry: true); View hiện thông báo lỗi cùng nút Thử lại."
+#       - edge: "(user -> view)[1]"
+#         description: Người dùng bật lại mạng và bấm nút Thử lại trên màn hình.
+#       - edge: "(view -> vm)[1]"
+#         description: View gọi viewModel.retry() mà không tự chạm vào Repository hay Service.
+#       - edge: "(vm -> view)[0]"
+#         description: ViewModel phát lại TaskListLoading để thay màn hình lỗi bằng trạng thái đang tải.
+#       - edge: "(vm -> repo)[0]"
+#         description: ViewModel gọi lại _repository.fetchTasks() với _requestId mới.
+#       - edge: "(repo -> service)[0]"
+#         description: RemoteTaskRepository gọi lại TaskApiService.fetchTaskDtos().
+#       - edge: "(service -> repo)[0]"
+#         description: Kết nối thông suốt; Service trả List<TaskDto> hợp lệ.
+#       - edge: "(repo -> vm)[0]"
+#         description: RemoteTaskRepository trả về List<Task> bất biến.
+#       - edge: "(vm -> view)[1]"
+#         description: ViewModel phát TaskListLoaded; View hiển thị danh sách việc cần làm.
+# @endflow
+direction: right
+
+user: Người dùng
+view: TaskListView /\nTaskListScreen
+vm: TaskListViewModel
+repo: RemoteTaskRepository
+service: TaskApiService
+
+user -> view: Mở màn hình
+user -> view: Bấm Thử lại
+view -> vm: load()
+view -> vm: retry()
+vm -> repo: fetchTasks()
+repo -> service: fetchTaskDtos()
+service -> repo: List<TaskDto>
+service -> repo: TransportException
+repo -> vm: List<Task>
+repo -> vm: TaskNetworkFailure
+vm -> view: TaskListLoading
+vm -> view: TaskListLoaded
+vm -> view: TaskListError
+```
+
+Điểm cốt lõi nằm ở lượt lỗi rồi thử lại: `TransportException` hoàn toàn bị chặn lại ở biên giữa `Service` và `Repository`. Nhờ vậy, `ViewModel` không hề biết lỗi đó đến từ `http.Client`, Dio hay một bộ đọc file cục bộ; còn `View` thì chỉ biết một việc duy nhất — thấy `canRetry == true` thì hiện nút **Thử lại** gọi `viewModel.retry()`.
+
+## Ownership và dispose xuyên suốt bốn lớp
+
+Một câu hỏi thực tế hay làm vướng nhất khi tách bốn lớp là: *tạo các đối tượng này ở đâu, sống bao lâu, và ai chịu trách nhiệm gọi `dispose()` / `close()`?* Nếu không chốt rõ quyền sở hữu ngay từ đầu, ứng dụng rất dễ dính hai lỗi đối ngược nhau: rò rỉ listener/socket vì chẳng ai dọn, hoặc đóng nhầm một `Repository` hay `http.Client` đang được màn hình khác dùng chung.
+
+Quy tắc nhất quán xuyên suốt cả bốn lớp chỉ có một câu: **ai gọi constructor để tạo đối tượng thì người đó sở hữu và có trách nhiệm giải phóng nó; ai nhận đối tượng qua tham số constructor thì chỉ mượn dùng và không được phép `dispose()` / `close()`**.
+
+| Đối tượng | Ai tạo? | Vòng đời | Ai gọi `dispose()` / `close()`? |
+| --- | --- | --- | --- |
+| `HttpTransport` / `http.Client` | Tầng khởi tạo ứng dụng (composition root ở `main.dart` hoặc DI container) | Toàn ứng dụng (hoặc theo phiên đăng nhập) | Tầng khởi tạo ứng dụng khi tắt/đổi phiên |
+| `TaskApiService` | Tầng khởi tạo ứng dụng | Toàn ứng dụng | Tầng khởi tạo ứng dụng (`ownsTransport: false` khi dùng client chung) |
+| `RemoteTaskRepository` | Tầng khởi tạo ứng dụng | Toàn ứng dụng (để chia sẻ nguồn dữ liệu giữa nhiều màn hình) | Không cần hủy nếu stateless; nếu giữ cache/stream thì tầng khởi tạo đóng |
+| `TaskListViewModel` | `TaskListScreen` (trong `initState()`) — hoặc route/provider theo phạm vi màn hình | Theo vòng đời màn hình danh sách | `_TaskListScreenState.dispose()` (hoặc `ChangeNotifierProvider` / `autoDispose` nếu dùng thư viện) |
+| `TaskListView` | `TaskListScreen.build()` (hoặc bài widget test) | Theo cây widget | Không sở hữu `viewModel`, nên **không** gọi `viewModel.dispose()` |
+
+Hãy chú ý vì sao tách `TaskListScreen` và `TaskListView` lại có ích. Khi chạy thật, `TaskListScreen` tạo `_viewModel` trong `initState()` và dọn nó trong `dispose()` — hoàn toàn tách khỏi `widget.repository` vốn sống lâu hơn màn hình. Khi viết test hoặc nhúng danh sách vào một tab giữ trạng thái chung ở widget cha, bạn dùng trực tiếp `TaskListView(viewModel: vm)` và biết chắc việc tháo `TaskListView` khỏi cây sẽ không vô tình giết chết `vm` mà widget cha đang quản lý.
+
+<Callout type="warn" title="Cẩn thận khi widget cha truyền một repository khác vào TaskListScreen">
+  Trong `TaskListScreen` ở trên, `_viewModel` được khởi tạo một lần trong `initState()` với `widget.repository`. Nếu ứng dụng của bạn có trường hợp đổi hẳn đối tượng `repository` ngay trên cùng một màn hình (ví dụ chuyển tài khoản hoặc đổi workspace mà không đẩy route mới), hãy gắn một `ValueKey(workspaceId)` lên `TaskListScreen` để Flutter tạo mới hoàn toàn `State` và `ViewModel`, hoặc xử lý tái tạo/hủy `_viewModel` cũ trong `didUpdateWidget` như đã phân tích ở bài [StatefulWidget và vòng đời](/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/).
+</Callout>
+
+## Kiểm thử luồng load và retry bằng FakeTaskRepository
+
+Lợi ích rõ rệt nhất của việc tách bốn lớp nằm ngay ở bước viết test. [Tài liệu kiểm thử kiến trúc của Flutter](https://docs.flutter.dev/app-architecture/case-study/testing) khuyến nghị ưu tiên **fake** (một cài đặt thật nhưng chạy đơn giản trong bộ nhớ) thay vì dựa quá nhiều vào mock framework ghi lại từng lần gọi nội bộ. Lý do rất thực tế: fake kiểm tra hành vi qua đầu vào và đầu ra công khai của lớp, nên test ít vỡ vặt khi bạn tái cấu trúc chi tiết bên trong.
+
+Dưới đây là `test/fake_task_repository.dart` — chưa tới 30 dòng code nhưng đủ sức mô phỏng mọi kịch bản từ thành công, lỗi mạng, lỗi dữ liệu đến phản hồi chậm không theo thứ tự nhờ `Completer`:
+
+```dart
+import 'dart:async';
+import 'dart:collection';
+
+import 'package:task_arch_demo/data/repositories/task_repository.dart';
+import 'package:task_arch_demo/domain/task.dart';
+
+class FakeTaskRepository implements TaskRepository {
+  final Queue<Future<List<Task>> Function()> _handlers = Queue();
+  int fetchCount = 0;
+
+  void enqueueSuccess(List<Task> tasks) {
+    _handlers.add(() async => tasks);
+  }
+
+  void enqueueFailure(Object error) {
+    _handlers.add(() async => throw error);
+  }
+
+  void enqueueCompleter(Completer<List<Task>> completer) {
+    _handlers.add(() => completer.future);
+  }
+
+  @override
+  Future<List<Task>> fetchTasks() {
+    fetchCount++;
+    if (_handlers.isEmpty) {
+      throw StateError('FakeTaskRepository không còn kịch bản phản hồi nào.');
+    }
+    return _handlers.removeFirst()();
+  }
+}
+```
+
+Với `FakeTaskRepository` và một `StubHttpTransport` nhỏ, file `test/task_list_architecture_test.dart` kiểm tra độc lập cả ba lớp ranh giới:
+1. **Repository & Service:** ánh xạ DTO sang `Task`, khóa danh sách bất biến, dịch lỗi mạng và lỗi JSON sai kiểu sang `TaskFailure`, và kiểm tra cờ `ownsTransport` khi gọi `service.close()`.
+2. **ViewModel (unit test thuần không dựng widget):** chuỗi chuyển trạng thái `Loading -> Error -> Loading -> Loaded` khi retry, giữ danh sách cũ nếu refresh thất bại, bỏ qua kết quả về muộn sau `dispose()`, và hủy hiệu lực phản hồi cũ khi có `refresh()` mới hơn.
+3. **Screen & View (widget test):** hiện nút **Thử lại** khi lỗi mạng rồi bấm để tải thành công, và xác nhận `TaskListView` không tự `dispose()` một `ViewModel` mà nó chỉ mượn.
+
+```dart
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:task_arch_demo/data/repositories/task_repository.dart';
+import 'package:task_arch_demo/data/services/task_api_service.dart';
+import 'package:task_arch_demo/domain/task.dart';
+import 'package:task_arch_demo/ui/task_list/task_list_screen.dart';
+import 'package:task_arch_demo/ui/task_list/task_list_ui_state.dart';
+import 'package:task_arch_demo/ui/task_list/task_list_view_model.dart';
+
+import 'fake_task_repository.dart';
+
+class StubHttpTransport implements HttpTransport {
+  StubHttpTransport(this._handler);
+
+  final Future<RawHttpResponse> Function(Uri uri) _handler;
+  bool closed = false;
+
+  @override
+  Future<RawHttpResponse> get(Uri uri) => _handler(uri);
+
+  @override
+  void close() {
+    closed = true;
+  }
+}
+
+void main() {
+  group('TaskApiService & RemoteTaskRepository', () {
+    test('ánh xạ TaskDto sang domain Task khi Service trả 200 hợp lệ', () async {
+      final transport = StubHttpTransport((uri) async {
+        expect(uri.path, '/api/v1/tasks');
+        return const RawHttpResponse(
+          statusCode: 200,
+          body:
+              '{"items":[{"id":"t1","title":"Tách Repository","done":false}]}',
+        );
+      });
+      final service = TaskApiService(
+        transport,
+        baseUri: Uri.parse('https://tasks.example.invalid/'),
+      );
+      final repository = RemoteTaskRepository(service);
+
+      final tasks = await repository.fetchTasks();
+
+      expect(tasks, const [Task(id: 't1', title: 'Tách Repository', done: false)]);
+      expect(
+        () => tasks.add(const Task(id: 't2', title: 'X', done: true)),
+        throwsUnsupportedError,
+      );
+
+      service.close();
+      expect(transport.closed, isFalse);
+    });
+
+    test('chuyển TransportException thành TaskNetworkFailure có canRetry = true', () async {
+      final transport = StubHttpTransport(
+        (_) async => throw const TransportException('Mất kết nối'),
+      );
+      final service = TaskApiService(
+        transport,
+        baseUri: Uri.parse('https://tasks.example.invalid/'),
+        ownsTransport: true,
+      );
+      final repository = RemoteTaskRepository(service);
+
+      await expectLater(
+        repository.fetchTasks(),
+        throwsA(
+          isA<TaskNetworkFailure>().having((e) => e.canRetry, 'canRetry', isTrue),
+        ),
+      );
+
+      service.close();
+      expect(transport.closed, isTrue);
+    });
+
+    test('chuyển lỗi JSON sai kiểu thành TaskDataFailure có canRetry = false', () async {
+      final transport = StubHttpTransport(
+        (_) async => const RawHttpResponse(
+          statusCode: 200,
+          body: '{"items":[{"id":"t1","title":"Sai kiểu","done":"false"}]}',
+        ),
+      );
+      final service = TaskApiService(
+        transport,
+        baseUri: Uri.parse('https://tasks.example.invalid/'),
+      );
+      final repository = RemoteTaskRepository(service);
+
+      await expectLater(
+        repository.fetchTasks(),
+        throwsA(
+          isA<TaskDataFailure>().having((e) => e.canRetry, 'canRetry', isFalse),
+        ),
+      );
+    });
+  });
+
+  group('TaskListViewModel', () {
+    test('chuyển từ Loading -> Error rồi Retry thành Loaded', () async {
+      final fakeRepo = FakeTaskRepository()
+        ..enqueueFailure(const TaskNetworkFailure())
+        ..enqueueSuccess(const [
+          Task(id: 't1', title: 'Viết test cho ViewModel', done: false),
+        ]);
+
+      final vm = TaskListViewModel(fakeRepo);
+      addTearDown(vm.dispose);
+
+      final states = <TaskListUiState>[];
+      vm.addListener(() => states.add(vm.state));
+
+      await vm.load();
+      expect(vm.state, isA<TaskListError>());
+      expect((vm.state as TaskListError).canRetry, isTrue);
+
+      await vm.retry();
+      expect(vm.state, isA<TaskListLoaded>());
+      expect((vm.state as TaskListLoaded).tasks, hasLength(1));
+      expect(fakeRepo.fetchCount, 2);
+      expect(
+        states.map((s) => s.runtimeType).toList(),
+        [TaskListLoading, TaskListError, TaskListLoading, TaskListLoaded],
+      );
+    });
+
+    test('refresh thất bại vẫn giữ danh sách cũ và gắn refreshErrorMessage', () async {
+      final fakeRepo = FakeTaskRepository()
+        ..enqueueSuccess(const [
+          Task(id: 't1', title: 'Giữ dữ liệu cũ khi refresh lỗi', done: true),
+        ])
+        ..enqueueFailure(const TaskNetworkFailure());
+
+      final vm = TaskListViewModel(fakeRepo);
+      addTearDown(vm.dispose);
+
+      await vm.load();
+      await vm.refresh();
+
+      final state = vm.state as TaskListLoaded;
+      expect(state.tasks, hasLength(1));
+      expect(state.isRefreshing, isFalse);
+      expect(state.refreshErrorMessage, isNotNull);
+    });
+
+    test('bỏ qua kết quả về muộn sau khi ViewModel đã dispose', () async {
+      final completer = Completer<List<Task>>();
+      final fakeRepo = FakeTaskRepository()..enqueueCompleter(completer);
+
+      final vm = TaskListViewModel(fakeRepo);
+      var notifications = 0;
+      vm.addListener(() => notifications++);
+
+      final future = vm.load();
+      expect(notifications, 1);
+
+      vm.dispose();
+      completer.complete(const [Task(id: 't1', title: 'Trễ', done: false)]);
+      await future;
+
+      expect(notifications, 1);
+    });
+
+    test('refresh mới hủy hiệu lực phản hồi về muộn từ request cũ', () async {
+      final slowLoad = Completer<List<Task>>();
+      final fastRefresh = Completer<List<Task>>();
+      final fakeRepo = FakeTaskRepository()
+        ..enqueueCompleter(slowLoad)
+        ..enqueueCompleter(fastRefresh);
+
+      final vm = TaskListViewModel(fakeRepo);
+      addTearDown(vm.dispose);
+
+      final firstFuture = vm.load();
+      final secondFuture = vm.refresh();
+
+      fastRefresh.complete(
+        const [Task(id: 'new', title: 'Dữ liệu mới', done: false)],
+      );
+      await secondFuture;
+
+      slowLoad.complete(
+        const [Task(id: 'old', title: 'Dữ liệu cũ', done: false)],
+      );
+      await firstFuture;
+
+      final loaded = vm.state as TaskListLoaded;
+      expect(loaded.tasks.single.id, 'new');
+    });
+  });
+
+  group('TaskListScreen & TaskListView', () {
+    testWidgets('hiện lỗi mạng rồi bấm Thử lại để hiển thị danh sách việc', (tester) async {
+      final fakeRepo = FakeTaskRepository()
+        ..enqueueFailure(const TaskNetworkFailure())
+        ..enqueueSuccess(const [
+          Task(id: 't1', title: 'Kiểm thử luồng Retry', done: false),
+        ]);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TaskListScreen(repository: fakeRepo),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Thử lại'), findsOneWidget);
+
+      await tester.tap(find.text('Thử lại'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Kiểm thử luồng Retry'), findsOneWidget);
+      expect(fakeRepo.fetchCount, 2);
+    });
+
+    testWidgets('TaskListView chỉ mượn ViewModel nên unmount không làm dispose ViewModel', (tester) async {
+      final fakeRepo = FakeTaskRepository()
+        ..enqueueSuccess(const [
+          Task(id: 't1', title: 'Tải lần 1', done: false),
+        ])
+        ..enqueueSuccess(const [
+          Task(id: 't2', title: 'Tải lần 2 sau unmount', done: true),
+        ]);
+      final vm = TaskListViewModel(fakeRepo);
+      addTearDown(vm.dispose);
+
+      await vm.load();
+      await tester.pumpWidget(MaterialApp(home: TaskListView(viewModel: vm)));
+      expect(find.text('Tải lần 1'), findsOneWidget);
+
+      await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+
+      await vm.refresh();
+      expect((vm.state as TaskListLoaded).tasks.single.id, 't2');
+    });
+  });
+}
+```
+
+Phiên terminal dưới đây ghi lại kết quả chạy thực tế `flutter analyze` và `flutter test -r expanded` trên Flutter 3.50.1 và Dart 3.14.0 trong thư mục tạm độc lập:
+
+```terminal-session
+title: Kiểm tra phân tích tĩnh và chạy 9 bài unit/widget test với FakeTaskRepository
+context:
+  kind: local
+  label: Flutter 3.50.1 / Dart 3.14.0
+  cwd: ~/task_arch_demo
+steps:
+  - id: analyze
+    title: Phân tích tĩnh toàn bộ dự án mẫu
+    command: flutter analyze
+    outputs:
+      - stream: stdout
+        text: |-
+          Analyzing task_arch_demo...
+          No issues found! (ran in 0.8s)
+    expected: Không có lỗi biên dịch hay cảnh báo lint nào.
+    exitCode: 0
+  - id: test
+    title: Chạy 9 bài unit test và widget test
+    command: flutter test -r expanded
+    outputs:
+      - stream: stdout
+        text: |-
+          00:00 +0: loading test/task_list_architecture_test.dart
+          00:00 +0: TaskApiService & RemoteTaskRepository ánh xạ TaskDto sang domain Task khi Service trả 200 hợp lệ
+          00:00 +1: TaskApiService & RemoteTaskRepository chuyển TransportException thành TaskNetworkFailure có canRetry = true
+          00:00 +2: TaskApiService & RemoteTaskRepository chuyển lỗi JSON sai kiểu thành TaskDataFailure có canRetry = false
+          00:00 +3: TaskListViewModel chuyển từ Loading -> Error rồi Retry thành Loaded
+          00:00 +4: TaskListViewModel refresh thất bại vẫn giữ danh sách cũ và gắn refreshErrorMessage
+          00:00 +5: TaskListViewModel bỏ qua kết quả về muộn sau khi ViewModel đã dispose
+          00:00 +6: TaskListViewModel refresh mới hủy hiệu lực phản hồi về muộn từ request cũ
+          00:00 +7: TaskListScreen & TaskListView hiện lỗi mạng rồi bấm Thử lại để hiển thị danh sách việc
+          00:00 +8: TaskListScreen & TaskListView TaskListView chỉ mượn ViewModel nên unmount không làm dispose ViewModel
+          00:00 +9: All tests passed!
+    expected: Toàn bộ 9 bài test vượt qua nhanh chóng, không cần mạng hay máy chủ thật.
+    exitCode: 0
+```
+
+## Giữ kiến trúc vừa đủ thay vì áp luật cứng cho mọi ứng dụng
+
+Một cạm bẫy rất phổ biến sau khi học kiến trúc phân tầng là biến nó thành giáo điều: mọi màn hình, dù chỉ bật tắt một công tắc hoặc hiển thị trang giới thiệu, cũng bị ép tạo đủ `Dto`, `Service`, `Repository`, `UseCase`, `ViewModel`, `UiState` và `View`. Chính [tài liệu khuyến nghị kiến trúc của Flutter](https://docs.flutter.dev/app-architecture/recommendations) cũng nhấn mạnh ngay ở phần mở đầu rằng các mẫu này là **khuyến nghị để tùy chỉnh theo quy mô ứng dụng**, không phải luật cứng áp cho mọi dự án.
+
+Mặc định mình chọn cách tiếp cận **bắt đầu nhỏ và chỉ tách thêm lớp khi thấy lực kéo thực tế** — chẳng hạn xuất hiện nguồn dữ liệu thứ hai (cache + API), cần giả lập lỗi mạng để test, hoặc nhiều màn hình cùng đọc/ghi chung một loại dữ liệu. Bảng sau giúp bạn chọn mức tách vừa đủ cho từng loại tính năng:
+
+| Loại màn hình / tính năng | Mức tách vừa đủ | Vì sao không cần thêm lớp? |
+| --- | --- | --- |
+| Màn hình tĩnh, form cục bộ, tab chỉ dùng trong một widget | `StatefulWidget` + `setState()` | Không có I/O hay logic nghiệp vụ cần tái sử dụng; thêm `ViewModel` chỉ nhân đôi lượng mã. |
+| Cài đặt đơn giản đọc/ghi một khóa cục bộ (ví dụ chọn giao diện sáng/tối) | `View` + `ViewModel` (hoặc controller mỏng) + một lớp lưu trữ | Không có chuyển đổi DTO phức tạp hay nhiều nguồn dữ liệu; gộp nhẹ Service và Repository cho gọn. |
+| Tính năng gọi API có trạng thái tải/lỗi/retry, hoặc sắp thêm cache offline | Đủ 4 lớp: `View`, `ViewModel`, `Repository`, `Service` | Tách rõ biên giới I/O và `TaskRepository` interface để kiểm thử nhanh bằng `FakeRepository` và thêm cache sau này mà không sửa UI. |
+| Quy trình nghiệp vụ phức tạp lặp lại qua nhiều `ViewModel` (ví dụ ghép giỏ hàng, mã giảm giá và thanh toán) | Thêm một lớp `UseCase` / domain service **riêng cho tính năng đó** | Chỉ tách thêm khi thật sự có logic trùng lặp giữa nhiều `ViewModel`; tránh tạo `GetTasksUseCase` một dòng chỉ gọi lại `repository.fetchTasks()`. |
+
+Một điểm dễ gây nhầm lẫn nữa là đánh đồng "Repository và ViewModel" với một thư viện quản lý state duy nhất. Trong bài này, `TaskListViewModel` dùng `ChangeNotifier` có sẵn trong Flutter SDK để bạn không phải cài thêm gì. Nhưng ranh giới bốn lớp giữ nguyên y hệt nếu dự án của bạn chọn `AsyncNotifier` của Riverpod hay `Cubit`/`Bloc` của `flutter_bloc` — những thư viện đó chỉ thay cách `ViewModel` phát trạng thái và cách tiêm phụ thuộc, không thay thế vai trò của `Repository` hay `Service` (xem phân tích chi tiết ở bài [Chọn cách quản lý state](/docs/trang-thai-va-dieu-huong/chon-state-management/)).
+
+Nói ngắn gọn: hãy giữ **ranh giới giữa UI và I/O** thật rõ từ sớm, còn số lượng lớp trung gian thì chỉ tăng đúng lúc bài toán đòi hỏi.
+
+## Lỗi dễ gặp khi áp dụng Repository và ViewModel
+
+1. **Cho `View` gọi thẳng `Repository` hoặc `Service` cho nhanh:** Ban đầu chỉ là một nút xóa gọi `widget.repository.delete(id)` ngay trong `onPressed`, nhưng rất nhanh màn hình mất trạng thái đang tải, quên cập nhật danh sách hoặc nuốt mất lỗi. Hãy giữ `_repository` là trường private trong `ViewModel` để mọi thao tác dữ liệu của màn hình đi qua một cửa duy nhất.
+2. **Truyền `BuildContext` vào `ViewModel` hoặc `Repository`:** Đưa `context` vào `ViewModel` để gọi `ScaffoldMessenger.of(context).showSnackBar(...)` hay `Navigator.pop(context)` sau `await` phá hỏng hoàn toàn khả năng unit test thuần và dễ gây lỗi dùng `BuildContext` sau khi widget đã bị gỡ. Thay vào đó, `ViewModel` chỉ cập nhật trạng thái (như `refreshErrorMessage`) hoặc trả kết quả để `View` tự quyết định hiển thị.
+3. **Dùng nhiều biến cờ rời thay cho `sealed class` UI state:** Để riêng `isLoading`, `error` và `tasks` khiến bạn phải tự tay đặt lại từng biến ở mọi nhánh `try`/`catch`. Chỉ cần quên `error = null` ở một đường retry là người dùng vừa thấy danh sách vừa thấy thông báo lỗi cũ.
+4. **Quên chặn `notifyListeners()` sau `dispose()` và quên `_requestId`:** Mọi `ViewModel` có `await` đều có thể nhận phản hồi sau khi người dùng đã thoát màn hình hoặc sau khi một lần `refresh()` mới hơn đã hoàn tất. Luôn có cờ `_isDisposed` và mã `_requestId` tăng dần cho các thao tác bất đồng bộ có thể chạy chồng.
+5. **Đóng nhầm `Repository` hoặc `http.Client` dùng chung trong `State.dispose()`:** Màn hình chỉ nên `dispose()` những `ViewModel` mà chính nó tạo ra. Nếu một màn hình gọi `httpClient.close()` lên client được tiêm từ ngoài, toàn bộ các màn hình khác sẽ lập tức gặp lỗi kết nối đã đóng.
+6. **Tạo lớp trung gian rỗng cho đủ "bốn tầng":** Viết một `Repository` chỉ có mỗi dòng `return service.fetchTasks();` không chuyển đổi model, không chuẩn hóa lỗi, cũng không có kế hoạch fake hay thêm cache thì thực chất chỉ đang tăng chi phí đọc code. Nếu chưa cần ranh giới đó ở tính năng nhỏ, đừng ngại gộp lại và chỉ tách khi tín hiệu cần thiết xuất hiện.
+
+## Bước tự kiểm
+
+Bạn có thể tự xác nhận toàn bộ luồng bốn lớp và các bài test trên máy của mình trong khoảng mười phút theo ba bước sau:
+
+<Steps>
+<Step>
+
+### Chạy bộ 9 test mẫu trong thư mục tạm
+
+Tạo một dự án Flutter tạm ngoài dự án chính (`flutter create task_arch_demo`), chép 6 file trong `lib/` và 2 file trong `test/` ở trên vào đúng đường dẫn. Chạy `flutter analyze` và `flutter test -r expanded`. Kết quả đạt khi analyzer báo `No issues found!` và cả 9 bài test đều vượt qua.
+
+</Step>
+<Step>
+
+### Tự phá hai lớp bảo vệ để kiểm chứng bộ test
+
+Thử tạo hai thay đổi nhỏ rồi chạy lại `flutter test` để chắc chắn bộ test thực sự bắt được lỗi vòng đời:
+- Trong `TaskListViewModel._setState`, tạm xóa dòng `if (_isDisposed) return;` và dòng kiểm tra `_isDisposed` sau `await`. Chạy `flutter test` — bài test `bỏ qua kết quả về muộn sau khi ViewModel đã dispose` phải thất bại ngay (vì `ChangeNotifier` báo lỗi sử dụng sau `dispose` hoặc phát thêm thông báo).
+- Trong `TaskListViewModel._fetch`, tạm bỏ điều kiện `currentRequest != _requestId`. Chạy lại `flutter test` — bài test `refresh mới hủy hiệu lực phản hồi về muộn từ request cũ` sẽ thất bại vì dữ liệu cũ ghi đè dữ liệu mới.
+
+Hoàn tác cả hai thay đổi và xác nhận 9/9 test xanh trở lại.
+
+</Step>
+<Step>
+
+### Mở rộng thêm một hành động người dùng qua đủ bốn lớp
+
+Tự thêm thao tác đánh dấu hoàn thành `Future<Task> toggleTask(String id, {required bool done})` vào `TaskRepository`, `RemoteTaskRepository`, `FakeTaskRepository` và `TaskListViewModel`, rồi gắn sự kiện `onTap` lên `ListTile` trong `TaskListView`. Viết thêm hai unit test cho `TaskListViewModel`: một bài xác nhận `Task` đổi trạng thái `done` trong `TaskListLoaded`, và một bài giả lập lỗi từ `FakeTaskRepository` để kiểm tra màn hình không bị mất danh sách hiện có.
+
+</Step>
+</Steps>
+
+## Tài liệu tham khảo và bài tiếp theo
+
+Các nguồn chính thức để đối chiếu sâu hơn về kiến trúc MVVM trên Flutter, phân tầng UI/Data, dependency injection và chiến lược kiểm thử bằng fake:
+
+- [Guide to app architecture — docs.flutter.dev](https://docs.flutter.dev/app-architecture/guide)
+- [Architecture recommendations — docs.flutter.dev](https://docs.flutter.dev/app-architecture/recommendations)
+- [UI layer case study — docs.flutter.dev](https://docs.flutter.dev/app-architecture/case-study/ui-layer)
+- [Data layer case study — docs.flutter.dev](https://docs.flutter.dev/app-architecture/case-study/data-layer)
+- [Communicating between layers — docs.flutter.dev](https://docs.flutter.dev/app-architecture/case-study/dependency-injection)
+- [Testing each layer — docs.flutter.dev](https://docs.flutter.dev/app-architecture/case-study/testing)
+- [`ChangeNotifier` class — api.flutter.dev](https://api.flutter.dev/flutter/foundation/ChangeNotifier-class.html)
+- [`ListenableBuilder` class — api.flutter.dev](https://api.flutter.dev/flutter/widgets/ListenableBuilder-class.html)
+
+<Cards>
+  <Card
+    title="Cache và offline-first"
+    href="/docs/du-lieu-va-kien-truc/cache-va-offline/"
+    description="Mở rộng tầng Repository để trả dữ liệu từ cache trước, đồng bộ nền và xử lý dữ liệu cũ mà không đụng tới ViewModel."
+  />
+  <Card
+    title="HTTP và JSON"
+    href="/docs/du-lieu-va-kien-truc/http-va-json/"
+    description="Xem lại cách xây TaskApiClient với package:http, kiểm soát timeout, UTF-8 và phân loại lỗi ở tầng Service."
+  />
+  <Card
+    title="Lưu trữ cục bộ"
+    href="/docs/du-lieu-va-kien-truc/luu-tru-cuc-bo/"
+    description="Chọn preferences, file, SQLite hay kho bảo mật làm nguồn dữ liệu thứ hai phía sau Repository."
+  />
+  <Card
+    title="Chọn cách quản lý state"
+    href="/docs/trang-thai-va-dieu-huong/chon-state-management/"
+    description="So sánh ChangeNotifier, Provider, Riverpod và BLoC trên cùng ranh giới Repository và UI state."
+  />
+  <Card
+    title="Unit, widget và integration test"
+    href="/docs/kiem-thu-va-phat-hanh/unit-widget-integration-test/"
+    description="Chọn phạm vi kiểm thử phù hợp cho từng lớp từ unit test ViewModel đến widget và integration test."
+  />
+</Cards>

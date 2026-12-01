@@ -3,8 +3,625 @@ title: "Packages và plugins"
 description: "Đánh giá tương thích nền tảng và chọn plugin dựa trên phạm vi hỗ trợ."
 ---
 
-Đánh giá tương thích nền tảng và chọn plugin dựa trên phạm vi hỗ trợ.
+Ứng dụng của bạn cần mở một đường dẫn trình duyệt, chọn ảnh từ máy ảnh hoặc định dạng tiền tệ. Bạn lên [pub.dev](https://pub.dev) tìm thử và thấy ngay năm, sáu gói cùng giải quyết một bài toán. Chọn đại gói đứng đầu kết quả tìm kiếm hoặc gói có nhiều lượt tải nhất là cách nhanh nhất để kéo vào dự án một plugin đã ngừng bảo trì, thiếu bản cài đặt cho Web hoặc làm gãy bản build Xcode sau lần nâng cấp Flutter tiếp theo.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Bài này đưa ra một quy trình chọn dependency thực tế cho ứng dụng Flutter: phân biệt gói thuần Dart với Flutter plugin, đọc đúng phạm vi hỗ trợ nền tảng và chi phí cấu hình native, đánh giá license cùng tín hiệu bảo trì mà không bị đánh lừa bởi lượt tải, rồi quản lý phiên bản an toàn bằng `pubspec.lock`, `flutter pub add` và `flutter pub outdated`.
+
+<Callout type="info" title="Phạm vi bài này">
+  Các lệnh CLI, cây gói và đầu ra trong bài được chạy kiểm chứng trực tiếp trên **Flutter 3.50.1** (kèm **Dart 3.14.0**) trong một dự án mẫu tách biệt. Nếu bạn chưa quen cấu trúc `pubspec.yaml` hay cách phân biệt `dependencies` với `dev_dependencies`, hãy đọc trước [Cấu trúc dự án và pubspec.yaml](/docs/nen-tang/cau-truc-du-an/).
 </Callout>
+
+## Mục lục
+
+- [Trước khi cài thêm gói: có thật sự cần không](#trước-khi-cài-thêm-gói-có-thật-sự-cần-không)
+- [Phân biệt package Dart, Flutter plugin và FFI package](#phân-biệt-package-dart-flutter-plugin-và-ffi-package)
+  - [Kiến trúc federated plugin giải thích chuyện thêm một gói kéo theo bảy gói](#kiến-trúc-federated-plugin-giải-thích-chuyện-thêm-một-gói-kéo-theo-bảy-gói)
+- [Đọc phạm vi hỗ trợ nền tảng (platform support)](#đọc-phạm-vi-hỗ-trợ-nền-tảng-platform-support)
+  - [Nhãn nền tảng trên pub.dev mới chỉ là bước đầu](#nhãn-nền-tảng-trên-pubdev-mới-chỉ-là-bước-đầu)
+  - [Xử lý khi plugin thiếu một nền tảng đích của dự án](#xử-lý-khi-plugin-thiếu-một-nền-tảng-đích-của-dự-án)
+- [Kiểm tra quyền và cấu hình native trước khi chọn](#kiểm-tra-quyền-và-cấu-hình-native-trước-khi-chọn)
+- [Đánh giá độ tin cậy: tại sao tải nhiều không đồng nghĩa đáng tin](#đánh-giá-độ-tin-cậy-tại-sao-tải-nhiều-không-đồng-nghĩa-đáng-tin)
+  - [Hiểu đúng các chỉ số trên pub.dev](#hiểu-đúng-các-chỉ-số-trên-pubdev)
+  - [Kiểm tra license và tình trạng bảo trì](#kiểm-tra-license-và-tình-trạng-bảo-trì)
+- [Quản lý phiên bản với flutter pub add, pubspec.lock và flutter pub outdated](#quản-lý-phiên-bản-với-flutter-pub-add-pubspeclock-và-flutter-pub-outdated)
+  - [Thêm và xem trước ảnh hưởng bằng flutter pub add](#thêm-và-xem-trước-ảnh-hưởng-bằng-flutter-pub-add)
+  - [Giữ bản build đồng nhất bằng pubspec.lock](#giữ-bản-build-đồng-nhất-bằng-pubspeclock)
+  - [Đọc bảng flutter pub outdated và quyết định nâng cấp](#đọc-bảng-flutter-pub-outdated-và-quyết-định-nâng-cấp)
+- [Lỗi dễ gặp khi thêm và nâng cấp dependency](#lỗi-dễ-gặp-khi-thêm-và-nâng-cấp-dependency)
+- [Tự kiểm: quy trình chọn và thử một gói trong 5 phút](#tự-kiểm-quy-trình-chọn-và-thử-một-gói-trong-5-phút)
+  - [Soi gói trên pub.dev trước khi gõ lệnh](#soi-gói-trên-pubdev-trước-khi-gõ-lệnh)
+  - [Chạy thử với --dry-run để đo sức nặng cây gói](#chạy-thử-với---dry-run-để-đo-sức-nặng-cây-gói)
+  - [Cài đặt, soi cây gói và kiểm tra tệp sinh tự động](#cài-đặt-soi-cây-gói-và-kiểm-tra-tệp-sinh-tự-động)
+  - [Kiểm tra trạng thái nâng cấp và khóa lockfile](#kiểm-tra-trạng-thái-nâng-cấp-và-khóa-lockfile)
+  - [Dừng hẳn app, build lại và chạy kiểm tra tĩnh](#dừng-hẳn-app-build-lại-và-chạy-kiểm-tra-tĩnh)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Trước khi cài thêm gói: có thật sự cần không
+
+Mỗi gói bạn đưa vào `pubspec.yaml` không bao giờ đứng một mình. Nó mang theo cả các *transitive dependencies* (những gói bắc cầu mà bản thân thư viện đó phụ thuộc vào), kéo dài thời gian build và tạo thêm điểm dễ xung đột phiên bản mỗi khi bạn nâng cấp Flutter SDK. Với Flutter plugin chứa mã Kotlin, Swift hay C++, chi phí còn lớn hơn nữa vì bạn phải duy trì cả cấu hình Gradle, Xcode và quyền hệ thống.
+
+Mình thường áp dụng một ngưỡng thực dụng trước khi mở `pub.dev`:
+
+- **Tự viết trong dự án** nếu tính năng chỉ là vài chục dòng Dart thuần, không đụng tới API hệ điều hành hay giao thức phức tạp — ví dụ kiểm tra định dạng số điện thoại, cắt chuỗi, hoặc một widget khung viền đơn giản. Tự giữ đoạn mã nhỏ đó rẻ hơn nhiều so với việc phụ thuộc vào một tác giả bên ngoài cho hai mươi dòng logic.
+- **Nên dùng gói có sẵn** khi bài toán có nhiều góc khuất về chuẩn quốc tế, bảo mật hoặc tích hợp hệ điều hành — ví dụ phân tích múi giờ và định dạng ngày giờ (`intl`), gọi API hệ thống như mở trình duyệt (`url_launcher`), chụp ảnh (`image_picker`), đọc vị trí, hoặc lưu khóa bí mật vào Keychain/Keystore.
+
+Nói ngắn gọn: hãy coi mỗi dependency là một món nợ bảo trì có lãi suất. Chỉ vay khi giá trị nó mang lại lớn hơn hẳn chi phí tự viết và tự kiểm thử.
+
+## Phân biệt package Dart, Flutter plugin và FFI package
+
+Trên [pub.dev](https://pub.dev), nhiều người quen gọi chung mọi thứ là "thư viện" hay "plugin". Cách gọi đó dễ làm bạn bất ngờ khi một gói cài vào chạy ngay qua Hot Reload, còn gói khác lại bắt build lại cả Android lẫn iOS rồi báo lỗi quyền. Theo [tài liệu Developing packages & plugins của Flutter](https://docs.flutter.dev/packages-and-plugins/developing-packages), hệ sinh thái Dart/Flutter phân ra các loại gói dựa trên việc chúng có đụng tới Flutter framework hay mã native của hệ điều hành hay không.
+
+Sơ đồ dưới đây cho thấy đường đi từ mã Dart trong `lib/` xuống hệ điều hành khác nhau thế nào giữa ba nhóm chính:
+
+```d2 title="Đường đi từ mã Dart tới hệ điều hành theo từng loại gói"
+direction: right
+
+app: "Ứng dụng Flutter\n(lib/main.dart)"
+
+dart_pkg: "Dart package thuần\n(vd: http, path, intl)\nChỉ dùng mã Dart"
+flutter_pkg: "Dart package dùng Flutter\n(vd: go_router, material_ui)\nChỉ dùng widget/framework"
+
+plugin_group: "Federated Flutter plugin (vd: url_launcher)" {
+  facing: "App-facing package\nurl_launcher"
+  iface: "Platform interface\nurl_launcher_platform_interface"
+  impl: "Platform implementations\n_android, _ios, _web,\n_macos, _linux, _windows"
+  facing -> iface: "Gọi hợp đồng chung"
+  iface -> impl: "Chọn bản cài đặt\ntheo OS đang chạy"
+}
+
+ffi_pkg: "FFI package\n(dart:ffi)\nGọi trực tiếp C/C++/Rust"
+
+runtime: "Dart VM / JS / Wasm"
+os_api: "API hệ điều hành\n(Kotlin, Swift, Web API, Win32, GTK)"
+native_lib: "Thư viện native\n(.so, .dylib, .dll, .a)"
+
+app -> dart_pkg: "import Dart"
+dart_pkg -> runtime
+
+app -> flutter_pkg: "import Dart"
+flutter_pkg -> runtime
+
+app -> plugin_group.facing: "import Dart"
+plugin_group.impl -> os_api: "Platform channel /\nWeb interop"
+
+app -> ffi_pkg: "import Dart"
+ffi_pkg -> native_lib: "Gọi hàm native\nkhông qua channel"
+```
+
+Nhìn vào sơ đồ, bạn sẽ thấy ngay vì sao **chọn gói thuần Dart luôn nhẹ gánh hơn chọn plugin** nếu hai gói giải quyết được cùng một bài toán. Gói thuần Dart chạy ngay trên Dart VM, JavaScript hoặc WebAssembly mà không đụng tới lớp vỏ `android/` hay `ios/`. Ngược lại, Flutter plugin phải biên dịch thêm mã gốc của từng hệ điều hành và nối với Dart qua *platform channel* (kênh truyền thông điệp giữa mã Dart và mã native).
+
+Bảng dưới đây gom nhanh điểm khác nhau giữa bốn nhóm gói để bạn tra cứu khi mở một trang trên `pub.dev`:
+
+| Loại gói | Chứa mã native của OS? | Cần sửa `android/` / `ios/`? | Hot Reload sau khi thêm? | Chạy ngoài Flutter (Dart CLI/server)? | Ví dụ thật |
+| --- | --- | --- | --- | --- | --- |
+| **Dart package thuần** | Không | Không | Có (sau `flutter pub get`) | Có (nếu không phụ thuộc web-only) | `path`, `http`, `intl` |
+| **Dart package phụ thuộc Flutter** | Không | Không | Có (sau `flutter pub get`) | Không (cần Flutter SDK) | `go_router`, `material_ui` |
+| **Flutter plugin** | Có (Kotlin/Swift/C++/Web) | Thường có (quyền, SDK tối thiểu) | **Không** — phải stop & build lại | Không | `url_launcher`, `image_picker` |
+| **FFI package** | Có (C/C++/Rust qua `dart:ffi`) | Hiếm khi cần cấu hình quyền nếu chỉ là thư viện tính toán | **Không** — cần build lại native | Có (hoạt động cả với Dart standalone) | Gói sinh từ `flutter create --template=package_ffi` |
+
+Một chi tiết mới đáng lưu ý từ Flutter 3.38 trở đi: với các thư viện C/C++/Rust cần gọi trực tiếp mà không phải tương tác với UI hay vòng đời hệ điều hành, Flutter khuyến nghị dùng **FFI package** (`dart:ffi` — giao diện gọi hàm ngoại trực tiếp, bỏ qua chi phí mã hóa thông điệp qua platform channel). Tuy nhiên, khi cần API hệ thống như mở trình duyệt, xin quyền camera hay đọc cảm biến, **Flutter plugin** vẫn là lựa chọn phổ biến nhất.
+
+### Kiến trúc federated plugin giải thích chuyện thêm một gói kéo theo bảy gói
+
+Nếu bạn chạy `flutter pub add url_launcher` rồi mở `pubspec.lock`, bạn sẽ thấy xuất hiện thêm tới bảy gói mang tiền tố `url_launcher_` dù bạn chỉ khai báo một dòng duy nhất. Đó không phải là lỗi hay rác dependency, mà là kiến trúc **federated plugin** (plugin liên kết phân tách) được đội ngũ Flutter dùng cho hầu hết plugin đa nền tảng.
+
+Thay vì nhồi mã Android, iOS, Web, macOS, Windows và Linux vào chung một kho lớn, tác giả tách plugin làm ba lớp:
+
+1. **App-facing package (`url_launcher`):** Gói duy nhất bạn khai báo trong `pubspec.yaml` và `import` trong `lib/`.
+2. **Platform interface (`url_launcher_platform_interface`):** Hợp đồng trung gian định nghĩa các phương thức chung để mọi nền tảng nói cùng một ngôn ngữ.
+3. **Platform implementations (`url_launcher_android`, `url_launcher_ios`, `url_launcher_web`, `url_launcher_macos`, `url_launcher_linux`, `url_launcher_windows`):** Các gói cài đặt cụ thể cho từng hệ điều hành. Flutter tự ghi danh sách plugin cần biên dịch native vào file sinh tự động `.flutter-plugins-dependencies` khi bạn chạy `flutter pub get`.
+
+Nhờ tách rời như vậy, một lỗi chỉ xảy ra trên Android có thể được vá bằng bản phát hành mới của `url_launcher_android` mà không cần phá API của `url_launcher`. Ngược lại, khi đọc `pubspec.lock` hoặc danh sách bản cập nhật, bạn cần hiểu các gói con này thuộc cùng một hệ plugin, không nên tự ý khai báo trực tiếp chúng trong `pubspec.yaml` trừ khi tài liệu plugin yêu cầu rõ (chẳng hạn dùng một bản cài đặt thay thế do cộng đồng phát triển).
+
+<Callout type="warn" title="Thêm plugin phải build lại, không chỉ Hot Reload">
+  Hot Reload và Hot Restart chỉ nạp lại mã Dart, không biên dịch lại phần mã Kotlin, Swift hay C++ mới được plugin kéo vào. Sau khi chạy `flutter pub add` cho một Flutter plugin, hãy **dừng hẳn ứng dụng rồi chạy lại** (`flutter run`) để lớp vỏ native đăng ký plugin; nếu bỏ qua bước này, ứng dụng sẽ văng lỗi `MissingPluginException` ngay khi gọi hàm đầu tiên.
+</Callout>
+
+## Đọc phạm vi hỗ trợ nền tảng (platform support)
+
+Sai lầm phổ biến thứ nhất khi chọn gói là chỉ liếc xem nó làm được tính năng mình cần rồi cài ngay, quên kiểm tra ứng dụng của mình đang nhắm những hệ điều hành nào. Dự án chỉ chạy Android và iOS hôm nay, nhưng nếu lộ trình quý tới mở rộng sang Web hoặc macOS mà plugin cốt lõi không hỗ trợ, bạn sẽ phải viết lại cả lớp tích hợp.
+
+### Nhãn nền tảng trên pub.dev mới chỉ là bước đầu
+
+Trên đầu mỗi trang gói ở [pub.dev](https://pub.dev), bạn sẽ thấy hàng nhãn nền tảng: `Android`, `iOS`, `Linux`, `macOS`, `Web`, `Windows`, kèm nhãn SDK (`Dart` hoặc `Flutter`). Theo [tài liệu chấm điểm của pub.dev](https://pub.dev/help/scoring), hệ thống tự suy luận các nhãn này bằng cách phân tích đồ thị `import` (chẳng hạn gói nào `import 'dart:io'` không qua *conditional import* — cơ chế chọn file import theo nền tảng — sẽ không được gắn nhãn `Web`), hoặc đọc khai báo tường minh trong mục `flutter.plugin.platforms` và `platforms:` của gói đó.
+
+Đừng dừng ở hàng nhãn màu xanh đó. Trước khi chọn một plugin, bạn cần mở tab **README** và **Scores** để kiểm tra thêm ba lớp thông tin thực tế:
+
+1. **Phiên bản hệ điều hành tối thiểu:** Ví dụ với [`url_launcher`](https://pub.dev/packages/url_launcher), trang tài liệu chính thức ghi rõ bảng hỗ trợ là **Android SDK 24+**, **iOS 13.0+**, **macOS 10.15+**, **Windows 10+**, Linux và Web. Nếu ứng dụng của bạn đang phải hỗ trợ Android SDK 21 cho thiết bị cũ, bạn phát hiện được xung đột ngay trước khi cài.
+2. **Giới hạn hành vi trên từng nền tảng:** Gắn nhãn `Web` hay `Desktop` không đồng nghĩa mọi tính năng đều hoạt động y hệt mobile. Vẫn ở ví dụ `url_launcher`, giao thức `file:` chỉ chạy trên desktop (Windows, macOS, Linux), còn trên Web một số trình duyệt chặn mở tab mới nếu lệnh `launchUrl` không xuất phát trực tiếp từ thao tác bấm của người dùng.
+3. **Hỗ trợ toolchain hiện đại:** Trang **Scores** của pub.dev hiện kiểm tra hai tiêu chí ngày càng quan trọng: plugin hỗ trợ iOS/macOS có hỗ trợ **Swift Package Manager (SwiftPM)** hay chưa, và gói chạy Web có sẵn sàng cho **WebAssembly (Wasm)** hay không. Nếu dự án của bạn dự định biên dịch Flutter Web sang Wasm hoặc giảm phụ thuộc vào CocoaPods trên macOS/iOS, hai dấu hiệu này giúp bạn loại nhanh các gói đã cũ.
+
+### Xử lý khi plugin thiếu một nền tảng đích của dự án
+
+Giả sử ứng dụng của bạn nhắm Android, iOS và Web, nhưng plugin bạn cần chỉ hỗ trợ Android và iOS. Bạn có ba hướng đi rõ ràng, sắp theo thứ tự ưu tiên từ ít tốn công nhất:
+
+1. **Tìm gói thay thế hỗ trợ đủ tập nền tảng đích** bằng bộ lọc nền tảng trực tiếp trên pub.dev (ví dụ lọc đồng thời `sdk:flutter platform:android platform:ios platform:web`).
+2. **Bọc lời gọi plugin sau một lớp trung gian (wrapper) và xử lý fallback theo nền tảng:** Chỉ gọi plugin khi kiểm tra thấy đang chạy trên nền tảng hỗ trợ (dùng `kIsWeb` và `defaultTargetPlatform` từ `package:flutter/foundation.dart`), còn trên Web hoặc Desktop thì hiện phương án dự phòng phù hợp (ví dụ tải tệp thay vì mở camera native). Cách này giữ mã giao diện sạch và tránh văng `MissingPluginException` hoặc `UnsupportedError`.
+3. **Tự viết phần nền tảng còn thiếu:** Nếu tính năng là cốt lõi và không có gói nào đáp ứng, bạn có thể tự nối API native cho nền tảng bị thiếu qua [Platform channels](/docs/da-nen-tang/platform-channels/), hoặc triển khai thêm một gói platform implementation cho federated plugin đó.
+
+Mặc định, mình khuyên bạn **luôn bọc plugin quan trọng sau một lớp service/adapter nhỏ của riêng dự án** thay vì gọi trực tiếp rải rác ở hàng chục widget. Khi cần đổi plugin khác, thêm fallback cho Web, hoặc giả lập (mock) trong unit test, bạn chỉ phải sửa đúng một chỗ.
+
+## Kiểm tra quyền và cấu hình native trước khi chọn
+
+Với một Dart package thuần, thêm gói gần như chỉ tốn một lệnh `flutter pub add`. Với một Flutter plugin, dòng trong `pubspec.yaml` mới là nửa đầu câu chuyện — nửa còn lại nằm trong thư mục `android/`, `ios/`, `macos/` hoặc `web/`. Kiểm tra yêu cầu cấu hình native **trước khi quyết định chọn gói** giúp bạn tránh cảnh cài xong mới biết plugin đòi nâng `minSdk`, bật quyền nhạy cảm khiến App Store/Google Play hỏi lý do, hoặc đụng cấu hình build đang có.
+
+Khi đọc README của một plugin, hãy soi ngay bốn điểm sau:
+
+- **Quyền hệ thống bắt buộc:** Plugin cần thêm `<uses-permission>` trong `AndroidManifest.xml` hay khóa mô tả quyền (`NSCameraUsageDescription`, `NSLocationWhenInUseUsageDescription`, ...) trong `Info.plist` không? Nếu quyền đó không cần cho tính năng của bạn, hãy cân nhắc gói gọn hơn.
+- **Yêu cầu cấu hình hiển thị ứng dụng / scheme:** Từ Android 11 (API 30) trở lên, hệ điều hành giới hạn khả năng truy vấn ứng dụng khác cài trên máy; iOS cũng đòi khai báo trước các URL scheme bạn muốn kiểm tra.
+- **Yêu cầu chuỗi công cụ native:** Plugin có buộc phải đổi phiên bản Gradle, Kotlin, `minSdk`, iOS deployment target trong `ios/Podfile`, hoặc bật quyền sandbox trên macOS không?
+- **Khác biệt giữa khai báo tĩnh và xin quyền lúc chạy (runtime permission):** Ghi quyền vào manifest mới là điều kiện cần để hệ điều hành cho phép hỏi; phần luồng xin quyền và xử lý trường hợp người dùng bấm từ chối vẫn do ứng dụng của bạn đảm nhiệm (xem chi tiết tại [Quyền và vòng đời ứng dụng](/docs/da-nen-tang/quyen-va-vong-doi-app/)).
+
+Lấy chính [`url_launcher`](https://pub.dev/packages/url_launcher) làm ví dụ thực tế. Dù mở liên kết nghe rất đơn giản, tài liệu chính thức của gói này vẫn có các bước cấu hình native khác nhau cho từng nền tảng:
+
+<Tabs items={['Android', 'iOS', 'macOS', 'Web']}>
+  <Tab value="Android">
+    Nếu ứng dụng gọi `canLaunchUrl` để kiểm tra scheme như `tel` hay `sms`, hoặc kiểm tra `supportsLaunchMode(LaunchMode.inAppBrowserView)`, Android 11 (API 30) trở lên yêu cầu khai báo khối `<queries>` làm con trực tiếp của thẻ gốc `<manifest>` trong `android/app/src/main/AndroidManifest.xml`:
+
+    ```xml
+    <queries>
+      <intent>
+        <action android:name="android.intent.action.VIEW" />
+        <data android:scheme="sms" />
+      </intent>
+      <intent>
+        <action android:name="android.intent.action.VIEW" />
+        <data android:scheme="tel" />
+      </intent>
+      <intent>
+        <action android:name="android.support.customtabs.action.CustomTabsService" />
+      </intent>
+    </queries>
+    ```
+
+    Thiếu khối này, `canLaunchUrl` sẽ trả về `false` trên máy chạy Android 11+ dù thiết bị có cài sẵn ứng dụng gọi điện hay nhắn tin.
+  </Tab>
+  <Tab value="iOS">
+    Để `canLaunchUrl` kiểm tra được các scheme ngoài như `sms` hay `tel`, bạn phải khai báo `LSApplicationQueriesSchemes` trong `ios/Runner/Info.plist`:
+
+    ```xml
+    <key>LSApplicationQueriesSchemes</key>
+    <array>
+      <string>sms</string>
+      <string>tel</string>
+    </array>
+    ```
+
+    Ngoài ra, iOS Simulator không có sẵn ứng dụng Mail hay Phone mặc định, nên kiểm thử `mailto:` và `tel:` cần làm trên thiết bị thật thay vì kết luận plugin bị lỗi trên Simulator.
+  </Tab>
+  <Tab value="macOS">
+    Mở đường dẫn `https:` hoạt động bình thường, nhưng nếu bạn dùng scheme `file:` để mở tệp hoặc thư mục nằm ngoài vùng App Sandbox của ứng dụng, bạn phải cấu hình thêm [entitlements cho macOS](https://docs.flutter.dev/desktop#entitlements-and-the-app-sandbox) trong thư mục `macos/Runner/`.
+  </Tab>
+  <Tab value="Web">
+    Không cần sửa tệp manifest native, nhưng trình duyệt có cơ chế chặn cửa sổ bật lên (popup blocker): lệnh mở URL nên được gọi trực tiếp trong callback thao tác của người dùng (như `onPressed`) thay vì sau một chuỗi bất đồng bộ dài, và `canLaunchUrl` có thể trả `false` trong một số tình huống mà `launchUrl` vẫn hoạt động.
+  </Tab>
+</Tabs>
+
+Một lưu ý thực tế từ chính tài liệu `url_launcher`: thay vì chỉ dựa vào `canLaunchUrl` để tắt nút bấm, khi có thể hãy gọi `launchUrl` trực tiếp rồi xử lý kết quả `false` bằng phương án dự phòng (chẳng hạn mở biểu mẫu phản hồi trên web nếu máy không có ứng dụng email cho `mailto:`). Đọc kỹ trang tài liệu chính thức luôn tiết kiệm cho bạn hàng giờ sửa lỗi vặt trên từng thiết bị.
+
+## Đánh giá độ tin cậy: tại sao tải nhiều không đồng nghĩa đáng tin
+
+Khi đứng trước hai gói có chức năng na ná nhau, phản xạ tự nhiên là chọn gói nào có số lượt tải cao hơn hoặc điểm pub points tròn trĩnh hơn. Cách chọn theo một con số duy nhất như vậy rất dễ sập bẫy.
+
+### Hiểu đúng các chỉ số trên pub.dev
+
+[Tài liệu chấm điểm chính thức của pub.dev](https://pub.dev/help/scoring) giải thích rất thẳng thắn rằng **Download count (lượt tải) không đo trực tiếp số người dùng thật và không chứng minh gói đó đáng tin**:
+
+- **Lượt tải có thể bị thổi phồng rất cao:** Một gói nhỏ được kéo vào làm *transitive dependency* của một thư viện phổ biến khác sẽ có hàng trăm nghìn lượt tải mà gần như không ai chọn trực tiếp. Chưa kể các hệ thống CI chạy kiểm thử thường không giữ lại bộ nhớ đệm `PUB_CACHE` giữa các lần chạy, nên mỗi lần pipeline chạy lại là thêm một lượt tải mới.
+- **Lượt tải có thể trông thấp dù nhiều người dùng:** Trên máy lập trình viên, `pub` lưu các gói đã tải vào `PUB_CACHE` dùng chung. Một phiên bản ổn định chỉ cần tải đúng một lần duy nhất cho cả chục dự án khác nhau trên cùng máy đó.
+
+Tương tự, **Likes** phản ánh cảm tình tích lũy trong quá khứ — một gói từng rất nổi cách đây ba năm nhưng nay đã bị bỏ rơi vẫn có thể giữ hàng nghìn lượt thích. **Pub Points** được công cụ tự động [`pana`](https://pub.dev/packages/pana) chấm theo sáu nhóm tiêu chí kỹ thuật (cấu trúc tệp và license, tài liệu ví dụ và ít nhất 20% API có doc comment, hỗ trợ nền tảng kèm SwiftPM/Wasm, phân tích tĩnh không lỗi lint, và tương thích với phiên bản Dart/Flutter ổn định mới nhất). Pub Points tốt cho thấy tác giả tuân thủ chuẩn đóng gói, nhưng công cụ tự động không thể kiểm toán bảo mật, không đo độ ổn định lúc chạy thật và không biết tác giả có còn trả lời issue hay không.
+
+Ngay cả nhãn **[Verified Publisher](https://dart.dev/tools/pub/verified-publishers)** (chứng minh tài khoản phát hành sở hữu tên miền như `flutter.dev`, `dart.dev`, `fluttercommunity.dev`) hay **[Flutter Favorite](https://docs.flutter.dev/packages-and-plugins/favorites)** (danh sách gợi ý ưu tiên do Flutter Ecosystem Committee xét chọn) cũng chỉ là **bộ lọc khởi đầu**. Chính trang Flutter Favorite nhấn mạnh rằng nhãn này *không phải là sự bảo đảm về chất lượng hay độ phù hợp cho mọi dự án cụ thể*.
+
+| Tín hiệu trên pub.dev | Nó chứng minh được điều gì? | Nó **không** chứng minh được điều gì? |
+| --- | --- | --- |
+| **Download count** | Tần suất máy chủ pub.dev trả về gói lưu trữ (bao gồm CI và gói bắc cầu) | Số ứng dụng production thực tế, độ an toàn, hay chất lượng mã nguồn |
+| **Likes** | Mức độ yêu thích tích lũy từ cộng đồng theo thời gian | Gói vẫn đang được bảo trì ở thời điểm hiện tại |
+| **Pub Points** | Gói đạt các kiểm tra tự động của `pana` (cấu trúc, lint, SDK mới, nền tảng) | Hiệu năng runtime, không có lỗi logic native, hoặc không có lỗ hổng bảo mật |
+| **Verified Publisher** | Tổ chức/cá nhân sở hữu tên miền đã xác minh đứng sau tài khoản phát hành | Gói được Google bảo trợ hay đã qua kiểm toán độc lập |
+| **Flutter Favorite** | Gói từng vượt qua bộ tiêu chí cao về license mở, tài liệu, hoàn thiện và tag nguồn | Gói phù hợp với nền tảng đích, kiến trúc và ràng buộc dự án của riêng bạn |
+
+Nói ngắn gọn: hãy dùng Verified Publisher, Flutter Favorite và Pub Points để **lọc nhanh danh sách ứng viên**, rồi tự tay kiểm tra nền tảng, cấu hình native, license và kho mã nguồn trước khi chốt.
+
+### Kiểm tra license và tình trạng bảo trì
+
+Hai yếu tố hay bị bỏ qua nhất — nhưng gây đau đầu nhất khi ứng dụng sắp ra mắt hoặc cần nâng cấp Flutter — là **giấy phép sử dụng (license)** và **sức sống bảo trì** của gói.
+
+Về **license**, hãy mở tab **License** ngay ở thanh bên phải của trang gói trên `pub.dev`:
+
+- **Nhóm giấy phép thoáng (permissive) như `MIT`, `BSD-3-Clause`, `Apache-2.0`:** Đa số gói chính thức từ `dart.dev`, `flutter.dev` và cộng đồng Flutter dùng nhóm này. Bạn được dùng cho cả ứng dụng thương mại đóng mã nguồn, miễn giữ nguyên thông báo bản quyền theo yêu cầu giấy phép. Flutter thậm chí có sẵn hàm [`showLicensePage`](https://api.flutter.dev/flutter/material/showLicensePage.html) và `LicenseRegistry` để hiển thị trang giấy phép của toàn bộ gói ngay trong ứng dụng.
+- **Nhóm copyleft như `GPL`, `AGPL` hoặc giấy phép tùy chỉnh (`unknown`):** Các giấy phép copyleft có thể kéo theo nghĩa vụ mở mã nguồn phần liên kết hoặc điều khoản phân phối phức tạp với ứng dụng đóng nguồn. Nếu thấy gói dùng GPL/AGPL hoặc không ghi rõ giấy phép chuẩn OSI, đừng tự ý cài vào dự án công ty — hãy tìm gói thay thế hoặc hỏi bộ phận pháp lý trước.
+
+Về **tình trạng bảo trì**, thay vì chỉ nhìn ngày phát hành gần nhất, hãy kiểm tra bốn dấu hiệu cụ thể trên trang gói và kho Git được liên kết:
+
+1. **Tương thích SDK ổn định hiện tại:** Mở tab **Scores** xem gói có tương thích với bản Dart và Flutter stable mới nhất không, đồng thời đọc `CHANGELOG.md` để xem các bản gần đây có nhiều thay đổi phá vỡ API (*breaking changes*) không.
+2. **Độ khớp giữa pub.dev và mã nguồn Git:** Kho mã nguồn có công khai không? Phiên bản đang đăng trên pub.dev có khớp với tag phát hành trên GitHub/GitLab không? Nếu kho mã nguồn biến mất hoặc không gắn tag rõ ràng, bạn sẽ rất khó truy vết khi gặp lỗi native.
+3. **Phản ứng với issue và PR thực tế:** Đừng bị đánh lừa bởi một gói có hàng trăm issue mở — gói nhiều người dùng luôn có nhiều issue. Điều cần nhìn là các lỗi liên quan tới bản Gradle mới, Xcode mới hay Flutter mới có được tác giả phản hồi, gộp PR sửa lỗi và phát hành bản vá hay bị bỏ mặc nhiều tháng liền.
+4. **Trạng thái cảnh báo trên pub.dev:** Kiểm tra ngay gói có bị gắn nhãn `discontinued` (ngừng phát triển, thường kèm tên gói thay thế gợi ý) hoặc `unlisted` hay không, và nhìn xem gói có kéo theo quá nhiều transitive dependencies không cần thiết hay không.
+
+## Quản lý phiên bản với flutter pub add, pubspec.lock và flutter pub outdated
+
+Chọn xong gói tốt mới chỉ là bước một. Cách bạn thêm nó vào dự án, khóa phiên bản bằng lockfile và theo dõi cập nhật định kỳ mới quyết định dự án có giữ được bản build ổn định sau sáu tháng hay không.
+
+### Thêm và xem trước ảnh hưởng bằng flutter pub add
+
+Thay vì mở `pubspec.yaml` gõ tay tên gói và tự đoán phiên bản, bạn nên dùng [`flutter pub add`](https://dart.dev/tools/pub/cmd/pub-add). Lệnh này tự chọn phiên bản ổn định mới nhất tương thích với Dart/Flutter SDK hiện tại, chèn đúng thụt lề YAML theo cú pháp dấu mũ (`^`, còn gọi là *caret syntax* — ví dụ `^1.6.0` tương đương `>=1.6.0 <2.0.0`, tránh tự nhảy sang bản major phá vỡ API), rồi cập nhật luôn `pubspec.lock`.
+
+Một thói quen rất đáng tập là **chạy cờ `--dry-run` trước** mỗi khi sắp thêm gói lạ. Cờ này cho bạn thấy trọn vẹn danh sách gói trực tiếp lẫn gói bắc cầu sẽ bị thêm hoặc thay đổi mà chưa sửa một dòng nào trong `pubspec.yaml` hay `pubspec.lock`.
+
+Dưới đây là phiên lệnh thực tế chạy trên dự án mẫu `dep_demo` (Flutter 3.50.1, Dart 3.14.0) khi thêm đồng thời một gói thuần Dart (`http`) và một Flutter plugin liên kết (`url_launcher`):
+
+```terminal-session
+title: Xem trước, cài đặt và soi cây gói với flutter pub add và flutter pub deps
+description: Kết quả chạy trực tiếp trên Flutter 3.50.1 (Dart 3.14.0) trong dự án mẫu dep_demo tạo bằng flutter create --platforms=android,ios,web dep_demo.
+context:
+  kind: local
+  label: Flutter 3.50.1 / Dart 3.14.0
+  cwd: ~/dep_demo
+steps:
+  - id: dry-run
+    title: Xem trước tác động bằng --dry-run
+    command: flutter pub add --dry-run http url_launcher
+    description: Cờ --dry-run phân giải cây gói nhưng không ghi xuống pubspec.yaml hoặc pubspec.lock.
+    outputs:
+      - stream: stdout
+        collapsed: false
+        text: |-
+          Resolving dependencies...
+          Downloading packages...
+            cupertino_icons 1.0.9 (2.0.0 available)
+          + flutter_web_plugins 0.0.0 from sdk flutter
+          + http 1.6.0
+          + http_parser 4.1.2
+            material_color_utilities 0.13.0 (0.13.1 available)
+          + plugin_platform_interface 2.1.8
+            test_api 0.7.14 (0.7.15 available)
+          + typed_data 1.4.0
+          + url_launcher 6.3.3
+          + url_launcher_android 6.3.35
+          + url_launcher_ios 6.4.2
+          + url_launcher_linux 3.2.3
+          + url_launcher_macos 3.2.6
+          + url_launcher_platform_interface 2.3.2
+          + url_launcher_web 2.4.3
+          + url_launcher_windows 3.1.6
+            vector_math 2.4.3 (2.4.4 available)
+          + web 1.1.2
+          Would change 14 dependencies.
+          4 packages have newer versions incompatible with dependency constraints.
+          Try `flutter pub outdated` for more information.
+        annotations:
+          - id: dart-pkg
+            title: Gói thuần Dart http kéo theo rất ít gói phụ
+            description: http chỉ thêm http_parser, typed_data và web (hỗ trợ trình duyệt), không kéo thêm mã native.
+            ranges: [[5, 6]]
+          - id: federated
+            title: Federated plugin kéo theo bộ platform implementations
+            description: url_launcher tách thành gói app-facing, platform interface và 6 gói cài đặt cho từng hệ điều hành.
+            ranges: [[11, 18]]
+    expected: Thấy rõ 14 gói sẽ thay đổi trước khi quyết định cài thật.
+    exitCode: 0
+  - id: add
+    title: Cài đặt chính thức vào pubspec.yaml và pubspec.lock
+    command: flutter pub add http url_launcher
+    outputs:
+      - stream: stdout
+        collapsed: true
+        text: |-
+          Resolving dependencies...
+          Downloading packages...
+            cupertino_icons 1.0.9 (2.0.0 available)
+          + flutter_web_plugins 0.0.0 from sdk flutter
+          + http 1.6.0
+          + http_parser 4.1.2
+            material_color_utilities 0.13.0 (0.13.1 available)
+          + plugin_platform_interface 2.1.8
+            test_api 0.7.14 (0.7.15 available)
+          + typed_data 1.4.0
+          + url_launcher 6.3.3
+          + url_launcher_android 6.3.35
+          + url_launcher_ios 6.4.2
+          + url_launcher_linux 3.2.3
+          + url_launcher_macos 3.2.6
+          + url_launcher_platform_interface 2.3.2
+          + url_launcher_web 2.4.3
+          + url_launcher_windows 3.1.6
+            vector_math 2.4.3 (2.4.4 available)
+          + web 1.1.2
+          Changed 14 dependencies!
+          4 packages have newer versions incompatible with dependency constraints.
+          Try `flutter pub outdated` for more information.
+    expected: pubspec.yaml nhận thêm http và url_launcher, pubspec.lock cập nhật đủ 14 thay đổi.
+    exitCode: 0
+  - id: deps
+    title: Kiểm tra cây gói runtime không tính dev_dependencies
+    command: flutter pub deps --style=compact --no-dev
+    outputs:
+      - stream: stdout
+        collapsed: true
+        text: |-
+          Dart SDK 3.14.0
+          Flutter SDK 3.50.1
+          dep_demo 1.0.0+1
+
+          dependencies:
+          - cupertino_icons 1.0.9
+          - flutter 0.0.0 [characters collection listen material_color_utilities meta vector_math sky_engine]
+          - http 1.6.0 [async http_parser meta web]
+          - material_ui 1.12.0 [collection cupertino_ui flutter flutter_localizations intl material_color_utilities vector_math]
+          - url_launcher 6.3.3 [flutter url_launcher_android url_launcher_ios url_launcher_linux url_launcher_macos url_launcher_platform_interface url_launcher_web url_launcher_windows]
+
+          transitive dependencies:
+          - async 2.13.1 [collection meta]
+          - characters 1.4.1
+          - clock 1.1.3
+          - collection 1.19.1
+          - cupertino_ui 1.1.7 [collection flutter flutter_localizations intl]
+          - flutter_localizations 0.0.0 [flutter intl path]
+          - flutter_web_plugins 0.0.0 [flutter]
+          - http_parser 4.1.2 [collection source_span string_scanner typed_data]
+          - intl 0.20.3 [clock meta path]
+          - listen 1.0.1 [meta]
+          - material_color_utilities 0.13.0 [collection]
+          - meta 1.19.0
+          - path 1.9.1
+          - plugin_platform_interface 2.1.8 [meta]
+          - sky_engine 0.0.0
+          - source_span 1.10.2 [collection path term_glyph]
+          - string_scanner 1.4.1 [source_span]
+          - term_glyph 1.2.2
+          - typed_data 1.4.0 [collection]
+          - url_launcher_android 6.3.35 [flutter meta url_launcher_platform_interface]
+          - url_launcher_ios 6.4.2 [flutter meta url_launcher_platform_interface]
+          - url_launcher_linux 3.2.3 [flutter meta url_launcher_platform_interface]
+          - url_launcher_macos 3.2.6 [flutter meta url_launcher_platform_interface]
+          - url_launcher_platform_interface 2.3.2 [flutter plugin_platform_interface]
+          - url_launcher_web 2.4.3 [flutter flutter_web_plugins url_launcher_platform_interface web]
+          - url_launcher_windows 3.1.6 [flutter meta url_launcher_platform_interface]
+          - vector_math 2.4.3
+          - web 1.1.2
+    expected: Nhìn thấy rõ nhóm dependencies trực tiếp và toàn bộ transitive dependencies đang đóng gói vào app.
+    exitCode: 0
+```
+
+Ngoài cách thêm mặc định vào `dependencies`, `flutter pub add` hỗ trợ vài cú pháp ngắn gọn bạn sẽ dùng hằng ngày:
+
+- **Thêm gói chỉ phục vụ test hoặc sinh mã (`dev_dependencies`):** `flutter pub add dev:mocktail`
+- **Thêm kèm ràng buộc phiên bản cụ thể:** `flutter pub add http@^1.6.0`
+- **Gỡ gói sạch sẽ khỏi cả `pubspec.yaml` lẫn `pubspec.lock`:** `flutter pub remove url_launcher`
+
+### Giữ bản build đồng nhất bằng pubspec.lock
+
+Khác với một số trình quản lý gói cho phép tồn tại nhiều bản sao khác phiên bản của cùng một thư viện, bộ phân giải phiên bản (*version solver*) của Dart `pub` chỉ cho phép **duy nhất một phiên bản** cho mỗi gói trong toàn bộ cây biên dịch của ứng dụng. [Tài liệu Package dependency management của Flutter](https://docs.flutter.dev/packages-and-plugins/dependency-management) giải thích ba lý do trực tiếp cho ràng buộc này: đảm bảo an toàn kiểu (hai phiên bản của cùng một class `User` sẽ bị trình biên dịch coi là hai kiểu khác nhau), giữ kích thước file nhị phân gọn, và tránh xung đột trạng thái toàn cục (singleton).
+
+Khi chạy `flutter pub get`, `pub` giải bài toán ràng buộc từ `pubspec.yaml` rồi ghi kết quả cụ thể xuống **`pubspec.lock`**: đúng con số phiên bản và mã băm `sha256` của từng gói trực tiếp lẫn gói bắc cầu.
+
+Quy tắc làm việc với `pubspec.lock` rất dứt khoát:
+
+1. **Ứng dụng (application):** Luôn **commit `pubspec.lock` lên Git** để máy bạn, máy đồng đội và máy chủ CI biên dịch trên cùng một bộ phiên bản y hệt nhau.
+2. **Thư viện xuất bản cho dự án khác dùng (library package):** Không commit `pubspec.lock`, vì mỗi ứng dụng tiêu thụ thư viện cần tự phân giải theo tập ràng buộc riêng của nó.
+3. **Không sửa tay `pubspec.lock`:** Mọi thay đổi phải đi qua `pubspec.yaml` và các lệnh `flutter pub add` / `flutter pub upgrade` / `flutter pub remove`.
+4. **Trên CI, luôn chạy `flutter pub get --enforce-lockfile`:** Cờ `--enforce-lockfile` buộc lệnh thất bại ngay lập tức nếu ai đó sửa `pubspec.yaml` mà quên cập nhật `pubspec.lock`, ngăn CI âm thầm tải phiên bản mới hơn bản đã kiểm thử trên máy lập trình viên.
+
+### Đọc bảng flutter pub outdated và quyết định nâng cấp
+
+Sau vài tuần hoặc vài tháng, các gói trong dự án sẽ có bản phát hành mới. Đừng vội chạy `flutter pub upgrade --major-versions` một cách mù quáng, mà hãy chạy [`flutter pub outdated`](https://dart.dev/tools/pub/cmd/pub-outdated) trước để nhìn rõ gói nào đang tụt lại vì lockfile, gói nào bị chặn bởi `pubspec.yaml`, và gói nào bị khóa bởi chính Flutter SDK.
+
+Để thấy đủ cả bốn tình huống trên cùng một bảng thật, ở phiên lệnh dưới đây dự án mẫu `dep_demo` được hạ thử `http` xuống `^0.13.6`, sau đó chạy `flutter pub outdated` và kiểm tra hành vi của `--enforce-lockfile` khi `pubspec.yaml` lệch khỏi `pubspec.lock`:
+
+```terminal-session
+title: Đọc 4 cột của flutter pub outdated và kiểm tra khóa lockfile trên CI
+description: Chạy trên dự án mẫu dep_demo (Flutter 3.50.1 / Dart 3.14.0) sau khi ghim thử http@^0.13.6 để minh họa đủ 4 cột phiên bản.
+context:
+  kind: local
+  label: Flutter 3.50.1 / Dart 3.14.0
+  cwd: ~/dep_demo
+steps:
+  - id: outdated-all
+    title: Xem toàn bộ gói đã có bản mới hơn
+    command: flutter pub outdated
+    outputs:
+      - stream: stdout
+        collapsed: false
+        text: |-
+          Showing outdated packages.
+          [*] indicates versions that are not the latest available.
+
+          Package Name              Current  Upgradable  Resolvable  Latest
+
+          direct dependencies:
+          cupertino_icons           *1.0.9   *1.0.9      2.0.0       2.0.0
+          http                      *0.13.6  *0.13.6     1.6.0       1.6.0
+
+          dev_dependencies: all up-to-date.
+
+          transitive dependencies:
+          material_color_utilities  *0.13.0  *0.13.0     *0.13.0     0.13.1
+          vector_math               *2.4.3   2.4.4       2.4.4       2.4.4
+
+          transitive dev_dependencies:
+          test_api                  *0.7.14  *0.7.14     *0.7.14     0.7.15
+        annotations:
+          - id: major-blocked
+            title: Bị chặn bởi ràng buộc trong pubspec.yaml
+            description: http đang ở 0.13.6, Upgradable vẫn là *0.13.6, nhưng Resolvable đã lên được 1.6.0 nếu nới ràng buộc major.
+            ranges: [[8, 8]]
+          - id: sdk-pinned
+            title: Bị ghim bởi Flutter SDK hoặc gói cha
+            description: material_color_utilities có Latest 0.13.1 nhưng Resolvable dừng ở *0.13.0 vì Flutter SDK đang ghim ràng buộc đó.
+            ranges: [[13, 13]]
+          - id: lock-only
+            title: Có thể nâng ngay trong phạm vi ràng buộc hiện tại
+            description: vector_math có Upgradable (2.4.4) lớn hơn Current (*2.4.3); chỉ cần flutter pub upgrade là lên được.
+            ranges: [[14, 14]]
+    expected: Phân biệt được gói nào nâng an toàn bằng flutter pub upgrade, gói nào cần đổi major constraint, và gói nào phải chờ SDK.
+    exitCode: 0
+  - id: outdated-direct
+    title: Lọc chỉ xem các gói bạn trực tiếp khai báo
+    command: flutter pub outdated --no-transitive
+    description: Khi dự án lớn, cờ --no-transitive giúp bạn tập trung vào các gói nằm trực tiếp trong pubspec.yaml.
+    outputs:
+      - stream: stdout
+        collapsed: false
+        text: |-
+          Showing outdated packages.
+          [*] indicates versions that are not the latest available.
+
+          Package Name     Current  Upgradable  Resolvable  Latest
+
+          direct dependencies:
+          cupertino_icons  *1.0.9   *1.0.9      2.0.0       2.0.0
+          http             *0.13.6  *0.13.6     1.6.0       1.6.0
+
+          dev_dependencies: all up-to-date.
+
+          2  dependencies are constrained to versions that are older than a resolvable version.
+          To update these dependencies, edit pubspec.yaml, or run `flutter pub upgrade --major-versions`.
+    expected: Bảng gọn lại chỉ còn các direct dependencies để lập kế hoạch nâng cấp.
+    exitCode: 0
+  - id: enforce-fail
+    title: Kiểm tra --enforce-lockfile khi pubspec.yaml lệch khỏi pubspec.lock
+    command: flutter pub get --enforce-lockfile
+    description: Giả lập trường hợp pubspec.yaml đã đổi http từ ^0.13.6 lên ^1.0.0 nhưng chưa chạy flutter pub get để cập nhật pubspec.lock.
+    outputs:
+      - stream: stdout
+        collapsed: false
+        text: |-
+          Resolving dependencies...
+          Downloading packages...
+            cupertino_icons 1.0.9 (2.0.0 available)
+          > http 1.6.0 (was 0.13.6)
+            material_color_utilities 0.13.0 (0.13.1 available)
+            test_api 0.7.14 (0.7.15 available)
+            vector_math 2.4.3 (2.4.4 available)
+          + web 1.1.2
+          Would change 2 dependencies.
+          4 packages have newer versions incompatible with dependency constraints.
+          Try `flutter pub outdated` for more information.
+          Unable to satisfy `pubspec.yaml` using `pubspec.lock`.
+
+          To update `pubspec.lock` run `flutter pub get` without
+          `--enforce-lockfile`.
+          Failed to update packages.
+    expected: Lệnh dừng với lỗi thay vì tự động đổi lockfile trên máy chủ CI.
+    exitCode: 1
+```
+
+Bảng tóm tắt dưới đây giúp bạn đọc nhanh bốn cột của `flutter pub outdated` và chọn đúng hành động tương ứng:
+
+| Cột trong `flutter pub outdated` | Ý nghĩa chính xác | Bạn cần làm gì khi thấy khác biệt? |
+| --- | --- | --- |
+| **Current** | Phiên bản đang được chốt trong `pubspec.lock` | Mốc hiện tại của dự án |
+| **Upgradable** | Bản mới nhất vẫn thỏa ràng buộc trong `pubspec.yaml` | Nếu `Upgradable > Current` (như `vector_math *2.4.3 -> 2.4.4`), chạy `flutter pub upgrade` để nhận bản vá không phá API |
+| **Resolvable** | Bản mới nhất có thể cài cùng các gói còn lại nếu bạn nới ràng buộc `pubspec.yaml` | Nếu `Resolvable > Upgradable` (như `http *0.13.6 -> 1.6.0`), đọc `CHANGELOG.md` trước rồi nâng từng gói bằng `flutter pub add http@^1.6.0` hoặc chạy `flutter pub upgrade --major-versions` |
+| **Latest** | Bản ổn định mới nhất đang có trên pub.dev, bất kể có tương thích hay không | Nếu `Latest > Resolvable` (như `material_color_utilities *0.13.0 -> 0.13.1`), một gói khác hoặc Flutter SDK đang ghim ràng buộc thấp hơn — bạn cần chờ gói đó hoặc bản Flutter tiếp theo nới ràng buộc |
+
+Mình khuyên bạn **nâng từng gói lớn một thay vì bấm nâng toàn bộ major cùng lúc**. Nâng từng gói giúp bạn đọc gọn `CHANGELOG.md`, chạy `flutter analyze` và `flutter test` ngay sau mỗi bước, và biết chính xác gói nào gây lỗi nếu bài kiểm thử bị đỏ.
+
+<Callout type="warn" title="Chỉ dùng dependency_overrides như lối thoát tạm thời">
+  Khi hai thư viện bạn phụ thuộc đòi hai dải phiên bản lệch nhau của cùng một gói bắc cầu, bạn có thể tạm ép phiên bản chung bằng mục `dependency_overrides:` trong `pubspec.yaml` (hoặc `flutter pub add override:<gói>@<phiên-bản>`). Tuy nhiên, `dependency_overrides` bỏ qua lớp kiểm tra tương thích của `pub`, nên lỗi chỉ lộ ra lúc biên dịch hoặc lúc người dùng đang chạy ứng dụng. Nếu buộc phải dùng, hãy mở sẵn một issue theo dõi để gỡ ngay khi gói gốc phát hành bản vá.
+</Callout>
+
+## Lỗi dễ gặp khi thêm và nâng cấp dependency
+
+Bảng dưới đây tổng hợp năm lỗi hay gặp nhất khi đưa package và plugin vào dự án Flutter, kèm nguyên nhân gốc và cách xử lý dứt điểm:
+
+| Triệu chứng / Thông báo lỗi | Nguyên nhân phổ biến | Cách xử lý |
+| --- | --- | --- |
+| `MissingPluginException(No implementation found for method ...)` | Thêm Flutter plugin mới nhưng chỉ Hot Reload/Hot Restart; hoặc gọi plugin trên nền tảng không được hỗ trợ; hoặc gọi plugin trực tiếp trong unit test mà chưa mock platform interface | Dừng hẳn app rồi chạy lại `flutter run` (nếu vẫn lỗi, chạy `flutter clean` rồi build lại). Kiểm tra lại nền tảng hỗ trợ và bọc plugin bằng lớp adapter để dễ mock trong test |
+| `canLaunchUrl` trả về `false` trên Android 11+ hoặc iOS dù máy có cài ứng dụng tương ứng | Thiếu `<queries>` trong `AndroidManifest.xml` (Android API 30+) hoặc thiếu `LSApplicationQueriesSchemes` trong `Info.plist` (iOS) | Bổ sung đúng cấu hình native theo README của plugin và cân nhắc gọi `launchUrl` kèm phương án dự phòng |
+| Lỗi build Gradle (`minSdk`) hoặc CocoaPods (`deployment target`) ngay sau khi thêm plugin | Plugin mới yêu cầu phiên bản Android SDK hoặc iOS tối thiểu cao hơn mức cấu hình hiện tại của dự án | Đọc yêu cầu nền tảng tối thiểu trong README plugin, rồi kiểm tra và nâng tương ứng trong `android/app/build.gradle.kts` hoặc `ios/Podfile` (hoặc chọn plugin khác nếu bắt buộc hỗ trợ OS cũ) |
+| `Because ... version solving failed` khi chạy `flutter pub get` | Hai gói trong cây phụ thuộc đòi hai khoảng phiên bản không giao nhau của cùng một gói bắc cầu | Đọc thông báo lỗi từ dưới lên để xác định gói trung gian gây xung đột, chạy `flutter pub outdated`, nâng gói đang tụt lại hoặc đổi sang gói thay thế; chỉ dùng `dependency_overrides` khi thật sự kẹt |
+| Máy lập trình viên chạy bình thường nhưng build trên CI lỗi hoặc sai hành vi | Quên commit `pubspec.lock`, hoặc sửa tay `pubspec.yaml` nhưng chưa cập nhật lockfile trước khi đẩy mã | Commit `pubspec.lock` vào Git với mọi dự án ứng dụng và đặt `flutter pub get --enforce-lockfile` ở bước cài đặt trên CI |
+
+## Tự kiểm: quy trình chọn và thử một gói trong 5 phút
+
+Để biến các nguyên tắc trên thành phản xạ quen tay, hãy tạo nhanh một dự án nháp tách biệt rồi tự đi qua năm bước dưới đây với một plugin thật (chẳng hạn `url_launcher` hoặc một gói bạn đang định dùng cho dự án của mình):
+
+<Steps>
+<Step>
+
+### Soi gói trên pub.dev trước khi gõ lệnh
+
+Mở trang gói trên [pub.dev](https://pub.dev) và ghi ra bốn câu trả lời ngắn: nó là Dart package hay Flutter plugin? Có hỗ trợ đủ các nền tảng đích (kèm phiên bản OS tối thiểu) của dự án không? Cần thêm quyền hay cấu hình gì ở `android/`, `ios/`, `macos/`? Giấy phép có thuộc nhóm permissive (`MIT`/`BSD`/`Apache-2.0`) và kho Git có đang phản hồi issue với bản Flutter mới không?
+
+</Step>
+<Step>
+
+### Chạy thử với --dry-run để đo sức nặng cây gói
+
+Trong thư mục dự án nháp, chạy:
+
+```bash
+flutter pub add --dry-run <tên-gói>
+```
+
+**Dấu hiệu đạt:** Bạn đọc được danh sách gói sẽ thêm vào và biết rõ nó kéo theo gói thuần Dart hay cả bộ federated plugin native mà chưa hề thay đổi `pubspec.yaml`.
+
+</Step>
+<Step>
+
+### Cài đặt, soi cây gói và kiểm tra tệp sinh tự động
+
+Chạy tiếp:
+
+```bash
+flutter pub add <tên-gói>
+flutter pub deps --style=compact --no-dev
+```
+
+**Dấu hiệu đạt:** Tên gói xuất hiện ở mục `dependencies:` với dấu `^`, `pubspec.lock` ghi đủ bản chốt và mã băm `sha256`. Nếu là Flutter plugin, file `.flutter-plugins-dependencies` sẽ liệt kê các gói cài đặt native tương ứng từng nền tảng.
+
+</Step>
+<Step>
+
+### Kiểm tra trạng thái nâng cấp và khóa lockfile
+
+Chạy hai lệnh kiểm tra sức khỏe dependency:
+
+```bash
+flutter pub outdated --no-transitive
+flutter pub get --enforce-lockfile
+```
+
+**Dấu hiệu đạt:** Bạn phân biệt được bốn cột `Current`, `Upgradable`, `Resolvable`, `Latest` cho các gói trực tiếp, và lệnh `--enforce-lockfile` kết thúc với `Got dependencies!` (mã thoát `0`).
+
+</Step>
+<Step>
+
+### Dừng hẳn app, build lại và chạy kiểm tra tĩnh
+
+Nếu gói bạn vừa thêm là Flutter plugin, hãy cấu hình các mục native cần thiết theo README, **dừng ứng dụng hoàn toàn rồi khởi chạy lại** (`flutter run`), sau đó chạy `flutter analyze`.
+
+**Dấu hiệu đạt:** Tính năng gọi plugin hoạt động mà không gặp `MissingPluginException`, và `flutter analyze` không báo cảnh báo `depend_on_referenced_packages` hay lỗi nhập gói.
+
+</Step>
+</Steps>
+
+## Bước tiếp theo
+
+Sau khi đã có tiêu chí rõ ràng để chọn và quản lý gói ngoài, bạn có thể đi tiếp vào các phần còn lại của nhóm đa nền tảng:
+
+<Cards>
+  <Card
+    title="Platform channels"
+    href="/docs/da-nen-tang/platform-channels/"
+    description="Tự viết cầu nối với mã native qua MethodChannel hoặc Pigeon khi không có plugin phù hợp."
+  />
+  <Card
+    title="Quyền và vòng đời ứng dụng"
+    href="/docs/da-nen-tang/quyen-va-vong-doi-app/"
+    description="Xử lý luồng xin quyền lúc chạy, trạng thái foreground/background và tình huống người dùng từ chối."
+  />
+  <Card
+    title="Flutter trên web và desktop"
+    href="/docs/da-nen-tang/web-va-desktop/"
+    description="Tính đến giới hạn trình duyệt, bàn phím, chuột, URL và khả năng hỗ trợ plugin trên máy tính."
+  />
+  <Card
+    title="Cấu trúc dự án và pubspec.yaml"
+    href="/docs/nen-tang/cau-truc-du-an/"
+    description="Ôn lại bố cục thư mục Flutter, assets và ranh giới giữa dependencies với dev_dependencies."
+  />
+</Cards>

@@ -3,26 +3,139 @@ title: "Học Flutter SDK và Dart"
 description: "Lộ trình tiếng Việt từ cú pháp Dart đến xây dựng, kiểm thử và phát hành ứng dụng bằng Flutter SDK."
 ---
 
-Đây là lộ trình tự học, không phải tài liệu chính thức. Các bài hiện là trang khung.
+Khi mới tiếp cận Flutter, cái khó hiếm khi nằm ở một dòng code cụ thể mà ở **thứ tự học**. Bạn phải làm việc cùng lúc với ngôn ngữ Dart, mô hình widget (khối dựng giao diện), quản lý trạng thái, dữ liệu và công cụ build cho nhiều hệ điều hành. Nếu nhảy ngay vào thư viện quản lý trạng thái hay cấu hình phát hành khi chưa rõ ranh giới giữa các lớp, lỗi cú pháp, lỗi bố cục và lỗi môi trường rất dễ chồng lên nhau.
 
-Flutter™ and the related logo are trademarks of Google LLC. We are not endorsed by or affiliated with Google LLC.
+Đây là **tài liệu tự học không chính thức** bằng tiếng Việt, sắp xếp quá trình học thành tám nhóm nối tiếp nhau — từ cài đặt Flutter SDK, nắm chắc Dart cho tới xây dựng giao diện, tổ chức dữ liệu, kiểm thử và phát hành ứng dụng.
+
+<Callout type="info" title="Phạm vi tài liệu và thông báo nhãn hiệu">
+  Website này là tài liệu hướng dẫn tĩnh để bạn tự học và chạy lệnh trên máy cá nhân hoặc hệ thống CI của riêng mình; trang không tự biên dịch hay thực thi mã Flutter thay bạn. Khi cần đối chiếu API mới nhất hoặc thay đổi theo từng phiên bản SDK, hãy kiểm tra thêm ở các nguồn chính thức ở cuối trang.
+
+  Flutter™ and the related logo are trademarks of Google LLC. We are not endorsed by or affiliated with Google LLC.
+</Callout>
 
 ## Mục lục
 
-- [Cách sử dụng](#cách-sử-dụng)
+- [Cách sử dụng lộ trình](#cách-sử-dụng-lộ-trình)
 - [Lộ trình học](#lộ-trình-học)
+- [Chọn lộ trình theo kinh nghiệm](#chọn-lộ-trình-theo-kinh-nghiệm)
+- [Lỗi dễ gặp khi tự học Flutter và Dart](#lỗi-dễ-gặp-khi-tự-học-flutter-và-dart)
+- [Mốc tự kiểm theo từng chặng](#mốc-tự-kiểm-theo-từng-chặng)
+- [Tài liệu chính thức nên mở kèm](#tài-liệu-chính-thức-nên-mở-kèm)
 
-## Cách sử dụng
+## Cách sử dụng lộ trình
 
-Nếu mới bắt đầu, hãy đọc [Flutter SDK và Dart là gì?](/docs/nen-tang/flutter-va-dart/), chạy được ứng dụng đầu tiên rồi học Dart trước khi đi sâu vào widget. Nếu đã biết Dart, bạn có thể bắt đầu từ phần giao diện.
+Nếu mới bắt đầu từ đầu, hãy mở bài [Flutter SDK và Dart là gì?](/docs/nen-tang/flutter-va-dart/) để tách rạch ròi phần ngôn ngữ Dart với Flutter SDK, chạy được ứng dụng mẫu trên một nền tảng gọn nhẹ (như Chrome hoặc cửa sổ desktop cùng hệ điều hành), rồi đi qua phần Dart cốt lõi trước khi đào sâu vào widget và quản lý trạng thái.
+
+Cách học hiệu quả nhất là **luyện theo từng chặng ngắn kèm thực hành tại máy**: sau mỗi bài, tự chạy lại lệnh `dart run`, `flutter run` hoặc `flutter test` trên một dự án nhỏ thay vì đọc dồn nhiều nhóm liên tiếp. Riêng nhóm **Gỡ lỗi và hiệu năng** không cần chờ học xong bảy nhóm đầu mới mở — hãy dùng nó song song làm sổ tay khoanh vùng mỗi khi gặp lỗi layout, trạng thái, hiệu năng hay lỗi build.
 
 ## Lộ trình học
 
-- [Nền tảng](/docs/nen-tang/) — Hiểu Flutter SDK và Dart, chọn nền tảng đích, cài SDK và chạy ứng dụng đầu tiên.
-- [Ngôn ngữ Dart](/docs/dart/) — Học Dart đủ sâu để viết logic và mô hình dữ liệu cho ứng dụng.
-- [Widget và giao diện](/docs/giao-dien/) — Xây màn hình theo mô hình widget, constraints và giao diện thích ứng.
-- [Trạng thái và điều hướng](/docs/trang-thai-va-dieu-huong/) — Đi từ state cục bộ đến dữ liệu chia sẻ và route hỗ trợ deep link.
-- [Dữ liệu và kiến trúc](/docs/du-lieu-va-kien-truc/) — Kết nối service ngoài, lưu dữ liệu trên thiết bị và tổ chức luồng dữ liệu.
-- [Tích hợp đa nền tảng](/docs/da-nen-tang/) — Tận dụng plugin, kết nối mã native và xử lý khác biệt giữa nền tảng.
-- [Kiểm thử và phát hành](/docs/kiem-thu-va-phat-hanh/) — Kiểm tra chất lượng ứng dụng và chuẩn bị bản release cho các nền tảng đích.
-- [Gỡ lỗi và hiệu năng](/docs/xu-ly-su-co/) — Chẩn đoán các vấn đề thường gặp từ môi trường phát triển đến bản release.
+Tám nhóm trong lộ trình chia thành ba chặng tiến dần từ nền móng tới phát hành, đi kèm một nhóm chẩn đoán dùng xuyên suốt. Sơ đồ dưới đây cho thấy thứ tự phụ thuộc giữa các nhóm và nhánh đi tắt nếu bạn đã vững ngôn ngữ Dart.
+
+```d2 title="Bản đồ tám nhóm trong lộ trình học Flutter và Dart"
+direction: down
+
+stage1: "Chặng 1: Công cụ và ngôn ngữ" {
+  g1: "1. Nền tảng\nSDK, kiến trúc, chọn đích, cấu trúc dự án"
+  g2: "2. Ngôn ngữ Dart\nKiểu dữ liệu, null safety, async, Isolate"
+  g1 -> g2: "Đã chạy app mẫu"
+}
+
+stage2: "Chặng 2: Dựng ứng dụng hoàn chỉnh" {
+  g3: "3. Widget và giao diện\nWidget tree, constraints, cuộn, form, theme"
+  g4: "4. Trạng thái và điều hướng\nUI/shared/route state, Navigator, go_router"
+  g5: "5. Dữ liệu và kiến trúc\nHTTP, lưu cục bộ, Repository, cache offline"
+  g3 -> g4
+  g4 -> g5
+}
+
+stage3: "Chặng 3: Đa nền tảng và phát hành" {
+  g6: "6. Tích hợp đa nền tảng\nPlugin, platform channel, quyền, Web & Desktop"
+  g7: "7. Kiểm thử và phát hành\nTest, accessibility, flavors/CI, đóng gói release"
+  g6 -> g7
+}
+
+g8: "8. Gỡ lỗi và hiệu năng\nDevTools, jank, bộ nhớ, lỗi layout/state và build"
+
+stage1.g2 -> stage2.g3: "Vững Dart cốt lõi"
+stage1.g1 -> stage2.g3: "Đã vững Dart từ trước" {
+  style.stroke-dash: 4
+}
+stage2.g5 -> stage3.g6: "Ứng dụng chạy ổn dữ liệu & route"
+stage2 -> g8: "Tra cứu song song khi gặp lỗi UI, state" {
+  style.stroke-dash: 4
+}
+stage3 -> g8: "Kiểm tra hiệu năng & lỗi build release" {
+  style.stroke-dash: 4
+}
+```
+
+Bạn có thể đi tuần tự từng nhóm bên dưới hoặc vào thẳng nhóm đang cần tra cứu:
+
+1. [Nền tảng](/docs/nen-tang/) — Phân biệt Flutter SDK và Dart, hiểu kiến trúc ba lớp, chọn nền tảng đích phù hợp phần cứng hiện có, cài SDK, chạy ứng dụng đầu tiên và nắm cấu trúc dự án (`lib/`, `test/`, `pubspec.yaml`).
+2. [Ngôn ngữ Dart](/docs/dart/) — Học Dart đủ sâu để viết logic và mô hình dữ liệu chắc tay: kiểu dữ liệu, null safety (cơ chế kiểm soát giá trị `null` lúc biên dịch), hàm, collections, lớp, records/patterns, `Future`/`Stream` và `Isolate`.
+3. [Widget và giao diện](/docs/giao-dien/) — Xây màn hình theo cây widget, quy tắc constraints (ràng buộc kích thước), danh sách cuộn, form và validation, theming/responsive và animation có kiểm soát.
+4. [Trạng thái và điều hướng](/docs/trang-thai-va-dieu-huong/) — Phân tách state cục bộ, state chia sẻ và state theo URL; làm chủ vòng đời `StatefulWidget`, tiêu chí chọn giải pháp state management và điều hướng hỗ trợ deep link (đường dẫn mở thẳng vào một màn hình sâu trong ứng dụng).
+5. [Dữ liệu và kiến trúc](/docs/du-lieu-va-kien-truc/) — Gọi HTTP và parse JSON có kiểm soát lỗi, chọn kho lưu trữ cục bộ trên thiết bị, tách tầng dữ liệu theo mô hình Repository – ViewModel và xử lý cache khi ngoại tuyến.
+6. [Tích hợp đa nền tảng](/docs/da-nen-tang/) — Đánh giá và dùng package/plugin, kết nối mã native qua platform channel khi cần, quản lý quyền cùng vòng đời hệ điều hành và thích ứng sang Web, Desktop.
+7. [Kiểm thử và phát hành](/docs/kiem-thu-va-phat-hanh/) — Kết hợp unit, widget và integration test; kiểm tra accessibility (khả năng tiếp cận) và bản địa hóa; tách flavors, dựng cổng CI (tích hợp tự động) và đóng gói bản release cho mobile, web, desktop.
+8. [Gỡ lỗi và hiệu năng](/docs/xu-ly-su-co/) — Khoanh vùng lỗi bằng Flutter DevTools, đo jank (hiện tượng khựng khung hình) và rò rỉ bộ nhớ, xử lý các lỗi layout/state phổ biến cũng như lỗi SDK, Gradle và Xcode.
+
+## Chọn lộ trình theo kinh nghiệm
+
+Không cần ai cũng đọc cùng tốc độ từ dòng đầu tới dòng cuối. Bảng dưới đây giúp bạn chọn điểm vào và phần nên ưu tiên theo nền tảng hiện có:
+
+| Nền tảng hiện tại của bạn | Thứ tự nên đi | Phần có thể lướt nhanh hoặc để sau |
+| --- | --- | --- |
+| **Mới hoàn toàn với Dart và Flutter** *(mặc định khuyên chọn)* | Đi tuần tự: **Nền tảng** → **Ngôn ngữ Dart** → **Widget và giao diện** → **Trạng thái và điều hướng** → **Dữ liệu và kiến trúc** | Chưa cần cài Android Studio/Xcode ngay ở chặng 1; **Tích hợp đa nền tảng** và **Kiểm thử và phát hành** học sau khi dựng được app nhiều màn hình |
+| **Đã vững ngôn ngữ kiểu tĩnh hoặc UI khai báo** (TypeScript, Kotlin, Swift, Java, C#, React, SwiftUI, Compose) | Chạy nhanh **Nền tảng** → tập trung phần null safety, `Future`/`Stream`, records/patterns, `Isolate` trong **Ngôn ngữ Dart** → đi kỹ **Widget và giao diện** và **Trạng thái và điều hướng** | Có thể đọc lướt phần cú pháp cơ bản của Dart (hàm, vòng lặp, class cơ bản), nhưng đừng bỏ qua bài constraints và vòng đời widget |
+| **Đã từng viết Dart thuần** (CLI hoặc backend) | Đọc phần ranh giới công cụ, kiến trúc và cấu trúc dự án ở **Nền tảng** → nhảy thẳng sang **Widget và giao diện** → **Trạng thái và điều hướng** → **Dữ liệu và kiến trúc** | Có thể bỏ qua hầu hết **Ngôn ngữ Dart**, chỉ mở lại khi cần tra cứu cú pháp Dart 3 hoặc `Isolate` |
+| **Đã dựng được app Flutter nhỏ, đang chuẩn bị đưa vào dự án thật** | Vào thẳng **Dữ liệu và kiến trúc** → **Tích hợp đa nền tảng** → **Kiểm thử và phát hành**; mở kèm **Gỡ lỗi và hiệu năng** khi cần | Chỉ quay lại các nhóm đầu khi gặp lỗ hổng cụ thể về constraints, vòng đời `State` hoặc `go_router` |
+
+Nếu bạn đang phân vân giữa hai dòng trong bảng, mình khuyên chọn nhánh nền tảng hơn một nấc rồi đối chiếu lại bằng **Mốc tự kiểm theo từng chặng** bên dưới. Dành thêm một buổi củng cố phần gốc luôn nhanh hơn việc gỡ hàng loạt lỗi chồng chéo khi ứng dụng đã phình lớn.
+
+## Lỗi dễ gặp khi tự học Flutter và Dart
+
+<Callout type="warn" title="Đừng cài thư viện state management ngay từ tuần đầu">
+  Khi chưa nắm rõ cây widget, `BuildContext`, vòng đời `StatefulWidget` và cách chia sẻ dữ liệu bằng công cụ có sẵn của SDK, việc cài ngay một thư viện quản lý trạng thái rất dễ khiến bạn học thuộc khuôn mẫu mà không hiểu lỗi nằm ở đâu. Hãy đi qua **Widget và giao diện** cùng hai bài đầu của **Trạng thái và điều hướng** rồi mới chọn Provider, Riverpod hay BLoC cho dự án.
+</Callout>
+
+- **Cố cài đủ mọi hệ điều hành trước khi chạy ứng dụng đầu tiên:** Thấy `flutter doctor` báo thiếu Android Studio hay Xcode rồi dừng cả tuần để tải bộ công cụ nặng là cách dễ nản nhất. Bạn chỉ cần một đích chạy được (Chrome hoặc desktop) để học trọn phần Dart và giao diện; mobile bổ sung sau mà không phải viết lại mã nguồn.
+- **Tách nhầm lỗi Dart thành lỗi Flutter khi tìm tài liệu:** Khi gặp lỗi về `null`, `List`/`Map` hay `async`/`await` bên trong `build()`, đó là vấn đề của ngôn ngữ Dart. Tra cứu theo từ khóa **Dart** (và tài liệu `dart.dev`) thường cho câu trả lời trực diện hơn nhiều so với tìm theo từ khóa Flutter.
+- **Cài plugin từ `pub.dev` mà bỏ qua phạm vi nền tảng đích:** Một gói hoạt động ổn trên Android/iOS có thể không hỗ trợ Web hoặc Desktop, hoặc kéo theo cấu hình native riêng. Hãy kiểm tra thẻ nền tảng hỗ trợ trên `pub.dev` và đọc phần chọn lớp tích hợp ở **Tích hợp đa nền tảng** trước khi thêm dependency.
+- **Chỉ kiểm tra trên chế độ debug tới sát ngày phát hành:** Trên native, debug giữ `assert` và dùng JIT để hỗ trợ hot reload; release biên dịch mã máy trước (AOT). Bản web release có thể dùng JavaScript hoặc WebAssembly. Hãy thử chính artifact release trên đích thật để bắt lỗi cấu hình theo môi trường, ký số hoặc tài nguyên không được đóng gói.
+
+## Mốc tự kiểm theo từng chặng
+
+Dùng bốn mốc dưới đây để tự đánh giá trước khi chuyển chặng (hoặc để quyết định xem bạn có đủ nền để bỏ qua một nhóm hay chưa):
+
+**Mốc 1 — Hoàn thành Nền tảng và Ngôn ngữ Dart**
+
+- [ ] Chạy được ứng dụng mẫu trên ít nhất một đích bằng `flutter run`, sửa nội dung trong `lib/main.dart` và thấy thay đổi qua hot reload (nạp lại mã Dart vừa sửa mà vẫn giữ trạng thái hiện tại).
+- [ ] Biết rõ khi nào dùng lệnh `dart` (`dart format`, `dart analyze`, `dart run` cho mã thuần) và khi nào phải dùng lệnh `flutter` (`flutter run`, `flutter test`, `flutter pub get`).
+- [ ] Tự viết được mô hình dữ liệu và luồng `Future`/`Stream` vượt qua `dart analyze` mà không dựa vào `dynamic` hay ép kiểu `!` tùy tiện.
+
+**Mốc 2 — Hoàn thành Widget và giao diện + Trạng thái và điều hướng**
+
+- [ ] Dựng được màn hình có danh sách cuộn, form kiểm tra dữ liệu và giao diện thích ứng dark mode / thay đổi chiều rộng mà không dính lỗi `RenderFlex overflowed`.
+- [ ] Phân loại được từng biến vào state cục bộ, state chia sẻ hoặc route state; giải phóng controller/subscription trong `dispose()` và điều hướng mở được màn hình qua deep link.
+
+**Mốc 3 — Hoàn thành Dữ liệu và kiến trúc + Tích hợp đa nền tảng**
+
+- [ ] Tách được lời gọi HTTP và lưu trữ cục bộ khỏi tầng widget theo Repository – ViewModel, viết được test cho logic mà không phụ thuộc mạng thật.
+- [ ] Chọn được plugin phù hợp hoặc kết nối mã native qua platform channel có xử lý lỗi, thiết kế luồng xin quyền có đường lui khi bị từ chối và kiểm tra nền tảng đích an toàn (không gọi `dart:io` làm vỡ bản Web).
+
+**Mốc 4 — Hoàn thành Kiểm thử, phát hành và Gỡ lỗi**
+
+- [ ] Chạy xanh chuỗi kiểm tra cục bộ (`flutter pub get --enforce-lockfile`, `dart format --output=none --set-exit-if-changed .`, `flutter analyze`, `flutter test`) và tách cấu hình môi trường mà không đưa khóa bí mật vào mã nguồn hay Git.
+- [ ] Biết mở Flutter DevTools để soi cây widget, kiểm tra frame jank, đọc log lỗi build và chuẩn bị đúng artifact đóng gói cho nền tảng đích.
+
+## Tài liệu chính thức nên mở kèm
+
+Khi học qua từng nhóm, bạn nên mở song song các trang tài liệu chính thức sau để tra cứu cú pháp, API và thay đổi theo phiên bản SDK trên máy:
+
+- [docs.flutter.dev](https://docs.flutter.dev/) — Tài liệu chính thức của Flutter về cài đặt, giao diện, kiến trúc, kiểm thử và phát hành đa nền tảng.
+- [dart.dev](https://dart.dev/) — Tài liệu chính thức của ngôn ngữ Dart: hướng dẫn ngôn ngữ, null safety, lập trình bất đồng bộ và công cụ `dart`.
+- [api.flutter.dev](https://api.flutter.dev/) — Tài liệu API chi tiết cho từng widget, lớp và phương thức của Flutter framework.
+- [api.dart.dev](https://api.dart.dev/) — Tài liệu API thư viện chuẩn Dart (`dart:core`, `dart:async`, `dart:convert`, `dart:io`...).
+- [pub.dev](https://pub.dev/) — Kho package và plugin chính thức của hệ sinh thái Dart/Flutter để kiểm tra phiên bản, nền tảng hỗ trợ và tình trạng bảo trì.

@@ -3,8 +3,884 @@ title: "Platform channels"
 description: "Trao đổi dữ liệu với mã native qua method channel hoặc API sinh từ Pigeon."
 ---
 
-Trao đổi dữ liệu với mã native qua method channel hoặc API sinh từ Pigeon.
+Ứng dụng Flutter của bạn cần đọc một chỉ số hệ thống hoặc gọi một SDK nội bộ chỉ có bản Android (Kotlin), nhưng trên [pub.dev](https://pub.dev) không có plugin phù hợp. Bạn không muốn kéo nguyên một thư viện nặng chỉ để gọi một hàm native nhỏ, cũng không thể gọi thẳng API Android từ mã Dart vì Dart chạy trong runtime tách biệt với hệ điều hành.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Câu trả lời của Flutter cho ranh giới này là **platform channels** — cơ chế truyền thông điệp bất đồng bộ giữa mã Dart (phía client) và mã native của hệ điều hành (phía host). Bài này đi thẳng vào một ví dụ hoàn chỉnh chỉ trên **Android (Kotlin)** với cùng một hợp đồng kênh/tên hàm/kiểu dữ liệu ở cả hai phía, cách phân biệt `MissingPluginException` với `PlatformException`, quy tắc thread và vòng đời (lifecycle) để không làm đơ UI hay rò rỉ bộ nhớ, và tiêu chí chọn giữa `MethodChannel`, `EventChannel` và **Pigeon**.
+
+<Callout type="info" title="Phạm vi và mức độ kiểm chứng">
+  Bài này tập trung vào cách tự viết và vận hành cầu nối native; nếu bạn đang cân nhắc chọn gói có sẵn trên pub.dev hay kiến trúc federated plugin, hãy xem trước [Packages và plugins](/docs/da-nen-tang/packages-va-plugins/). Phần mã Dart và bộ unit test dùng `TestDefaultBinaryMessengerBinding` trong bài đã được chạy kiểm chứng trực tiếp bằng **Flutter 3.50.1** (Dart **3.14.0**) trong dự án tách biệt; phần mã Kotlin trong `MainActivity.kt` được đối chiếu với mẫu dự án Android của Flutter 3.50.1 và tài liệu/Javadoc chính thức của Flutter (chưa chạy trên thiết bị hay Android Emulator trong môi trường kiểm tra).
 </Callout>
+
+## Mục lục
+
+- [Cơ chế truyền tin của platform channels](#cơ-chế-truyền-tin-của-platform-channels)
+  - [Ba nhánh phản hồi của một lời gọi MethodChannel](#ba-nhánh-phản-hồi-của-một-lời-gọi-methodchannel)
+- [Ví dụ hoàn chỉnh trên Android: đọc dung lượng lưu trữ khả dụng](#ví-dụ-hoàn-chỉnh-trên-android-đọc-dung-lượng-lưu-trữ-khả-dụng)
+  - [Chốt hợp đồng chung trước khi viết mã](#chốt-hợp-đồng-chung-trước-khi-viết-mã)
+  - [Đối chiếu mã Dart và Kotlin trên cùng một kênh](#đối-chiếu-mã-dart-và-kotlin-trên-cùng-một-kênh)
+  - [Gọi kênh từ widget và bảo vệ trạng thái sau await](#gọi-kênh-từ-widget-và-bảo-vệ-trạng-thái-sau-await)
+- [Kiểu dữ liệu qua StandardMessageCodec và hai bẫy kiểu hay gặp](#kiểu-dữ-liệu-qua-standardmessagecodec-và-hai-bẫy-kiểu-hay-gặp)
+  - [Bảng ánh xạ kiểu giữa Dart và Android Kotlin](#bảng-ánh-xạ-kiểu-giữa-dart-và-android-kotlin)
+  - [Bẫy 1: invokeMethod với Map hoặc List có kiểu cụ thể gây TypeError](#bẫy-1-invokemethod-với-map-hoặc-list-có-kiểu-cụ-thể-gây-typeerror)
+  - [Bẫy 2: số nguyên int từ Dart sang Kotlin có thể là Int hoặc Long](#bẫy-2-số-nguyên-int-từ-dart-sang-kotlin-có-thể-là-int-hoặc-long)
+- [Phân biệt MissingPluginException và PlatformException](#phân-biệt-missingpluginexception-và-platformexception)
+- [Thread và vòng đời ở cả hai phía](#thread-và-vòng-đời-ở-cả-hai-phía)
+  - [Bản đồ luồng giữa Dart isolate và Android thread](#bản-đồ-luồng-giữa-dart-isolate-và-android-thread)
+  - [Đẩy tác vụ nặng khỏi Android main thread bằng TaskQueue](#đẩy-tác-vụ-nặng-khỏi-android-main-thread-bằng-taskqueue)
+  - [Gọi platform channel từ background isolate phía Dart](#gọi-platform-channel-từ-background-isolate-phía-dart)
+  - [Giữ đúng vòng đời để tránh treo Future và rò rỉ Activity](#giữ-đúng-vòng-đời-để-tránh-treo-future-và-rò-rỉ-activity)
+- [So sánh MethodChannel, EventChannel và Pigeon](#so-sánh-methodchannel-eventchannel-và-pigeon)
+  - [EventChannel hoạt động khác MethodChannel ở điểm nào](#eventchannel-hoạt-động-khác-methodchannel-ở-điểm-nào)
+  - [Pigeon giải quyết nỗi đau nào của channel viết tay](#pigeon-giải-quyết-nỗi-đau-nào-của-channel-viết-tay)
+  - [Chọn công cụ nào cho bài toán của bạn](#chọn-công-cụ-nào-cho-bài-toán-của-bạn)
+- [Lỗi dễ gặp khi làm việc với platform channels](#lỗi-dễ-gặp-khi-làm-việc-với-platform-channels)
+- [Tự kiểm: kiểm thử hợp đồng channel trong 5 phút](#tự-kiểm-kiểm-thử-hợp-đồng-channel-trong-5-phút)
+  - [Khởi tạo dự án mẫu và tạo file lớp gọi kênh](#khởi-tạo-dự-án-mẫu-và-tạo-file-lớp-gọi-kênh)
+  - [Viết bộ unit test giả lập BinaryMessenger cho cả ba nhánh](#viết-bộ-unit-test-giả-lập-binarymessenger-cho-cả-ba-nhánh)
+  - [Chạy phân tích tĩnh và chạy test](#chạy-phân-tích-tĩnh-và-chạy-test)
+  - [Ghép phần Android Kotlin và kiểm tra trên máy hoặc Emulator](#ghép-phần-android-kotlin-và-kiểm-tra-trên-máy-hoặc-emulator)
+- [Tài liệu tham khảo và bước tiếp theo](#tài-liệu-tham-khảo-và-bước-tiếp-theo)
+
+## Cơ chế truyền tin của platform channels
+
+Bạn có thể hình dung platform channel giống một **quầy giao nhận bưu kiện có mã số riêng** nằm giữa hai văn phòng tách biệt là Dart và Android. Hai bên không gọi trực tiếp vào bộ nhớ của nhau. Mỗi lần Dart muốn nhờ Android làm việc gì, Dart đóng gói tên hàm và tham số thành dãy byte nhị phân, dán nhãn tên kênh lên phong bì rồi gửi qua *BinaryMessenger* (lớp vận chuyển byte hai chiều của Flutter Engine).
+
+Lớp đóng gói và mở phong bì mặc định cho `MethodChannel` là **StandardMethodCodec**, bên trong sử dụng **StandardMessageCodec** để tuần tự hóa (serialize) các kiểu dữ liệu cơ bản như `bool`, số, `String`, mảng byte, `List` và `Map` sang nhị phân. Hai phía nhận ra nhau **duy nhất nhờ chuỗi tên kênh** — ví dụ `dev.flutterlearn/storage`. Tên kênh phải duy nhất trong toàn bộ ứng dụng, vì vậy Flutter khuyến nghị đặt tiền tố theo tên miền ngược (như tên gói ứng dụng) để không va chạm với các plugin khác.
+
+Mọi lời gọi qua `MethodChannel` đều **bất đồng bộ** (`Future`) và đảm bảo thứ tự **FIFO** (First-In, First-Out — lời gọi gửi trước sẽ tới handler phía native trước). Điều này giúp luồng vẽ giao diện của Flutter không bị đứng yên trong lúc chờ phía native trả lời.
+
+### Ba nhánh phản hồi của một lời gọi MethodChannel
+
+Để thấy rõ nơi mỗi ngoại lệ sinh ra, hãy xem đường đi của một lệnh `invokeMapMethod('getStorageInfo', ...)` qua bốn chặng cố định. Bạn có thể chuyển qua lại ba kịch bản trong sơ đồ dưới đây để so sánh nhánh thành công với hai nhánh lỗi phổ biến nhất:
+
+```d2 mode=flow layout=dagre interval=1500 title="Ba nhánh phản hồi khi Dart gọi MethodChannel sang Android"
+# @flow
+# scenarios:
+#   - id: success
+#     label: Thành công (StorageInfo)
+#     steps:
+#       - edge: "(dart -> codec)[0]"
+#         description: Dart gọi invokeMapMethod('getStorageInfo', args) trên kênh dev.flutterlearn/storage.
+#       - edge: "(codec -> messenger)[0]"
+#         description: StandardMethodCodec mã hóa tên hàm và Map tham số thành ByteData.
+#       - edge: "(messenger -> android)[0]"
+#         description: BinaryMessenger chuyển gói byte sang MethodCallHandler trên Android main thread.
+#       - edge: "(android -> messenger)[0]"
+#         description: Kotlin đọc StatFs và gọi result.success(map) đúng một lần.
+#       - edge: "(messenger -> codec)[0]"
+#         description: Engine trả envelope thành công về phía Dart.
+#       - edge: "(codec -> dart)[0]"
+#         description: StandardMethodCodec giải mã thành Map<Object?, Object?> rồi invokeMapMethod ép kiểu an toàn sang StorageInfo.
+#   - id: platform-error
+#     label: Lỗi native (PlatformException)
+#     steps:
+#       - edge: "(dart -> codec)[0]"
+#         description: Dart truyền tham số sai, ví dụ target = 'sdcard'.
+#       - edge: "(codec -> messenger)[0]"
+#         description: StandardMethodCodec đóng gói yêu cầu như bình thường vì tên kênh và kiểu tham số vẫn hợp lệ.
+#       - edge: "(messenger -> android)[0]"
+#         description: Handler phía Android nhận được cuộc gọi getStorageInfo.
+#       - edge: "(android -> messenger)[0]"
+#         description: Kotlin kiểm tra target không hợp lệ và gọi result.error('INVALID_ARGUMENT', message, details).
+#       - edge: "(messenger -> codec)[0]"
+#         description: Engine chuyển error envelope chứa code, message và details về lại Dart.
+#       - edge: "(codec -> dart)[0]"
+#         description: decodeEnvelope ném PlatformException để khối catch phía Dart xử lý.
+#   - id: missing-plugin
+#     label: Thiếu handler (MissingPluginException)
+#     steps:
+#       - edge: "(dart -> codec)[0]"
+#         description: Dart gọi sai tên kênh, sai tên hàm hoặc chạy trên nền tảng chưa đăng ký kênh.
+#       - edge: "(codec -> messenger)[0]"
+#         description: Yêu cầu vẫn được đóng gói thành ByteData ở phía Dart.
+#       - edge: "(messenger -> android)[0]"
+#         description: BinaryMessenger tìm handler khớp tên kênh; nếu thấy kênh nhưng lệch tên hàm, Kotlin rơi vào nhánh else -> result.notImplemented().
+#       - edge: "(android -> messenger)[0]"
+#         description: Phía host trả phản hồi rỗng (null) báo không có bản cài đặt.
+#       - edge: "(messenger -> dart)[0]"
+#         description: MethodChannel nhận ByteData == null nên không qua decodeEnvelope mà ném thẳng MissingPluginException.
+# @endflow
+direction: right
+
+dart: "Dart client\n(AndroidStorageChannel)"
+codec: "StandardMethodCodec\n(Mã hóa / giải mã)"
+messenger: "BinaryMessenger\n(Flutter Engine)"
+android: "Android host\n(MainActivity.kt)"
+
+dart -> codec: "invokeMapMethod(method, args)"
+codec -> messenger: "ByteData yêu cầu"
+messenger -> android: "onMethodCall(call, result)"
+android -> messenger: "result.success / error / notImplemented"
+messenger -> codec: "ByteData envelope"
+codec -> dart: "Map kết quả / PlatformException"
+messenger -> dart: "ByteData == null -> MissingPluginException"
+```
+
+Điểm quan trọng cần giữ trong đầu từ sơ đồ trên: **Dart không hề biết tên kênh hay tên hàm bạn gõ có tồn tại ở Android hay không lúc biên dịch**. Nếu bạn gõ nhầm `getstorageinfo` (chữ thường) thay vì `getStorageInfo`, trình biên dịch vẫn báo xanh và lỗi chỉ nổ ra ở lúc chạy dưới dạng `MissingPluginException`.
+
+## Ví dụ hoàn chỉnh trên Android: đọc dung lượng lưu trữ khả dụng
+
+Thay vì viết một hàm không có tham số, ta sẽ xây một ví dụ nhỏ nhưng đủ mọi thành phần bạn sẽ đụng ngoài thực tế: **đọc dung lượng trống của thư mục nội bộ (`filesDir`) hoặc thư mục đệm (`cacheDir`) trên Android** bằng API hệ thống `android.os.StatFs`.
+
+API `StatFs.availableBytes` và `StatFs.totalBytes` có sẵn từ Android API 18 trở lên (thấp hơn hẳn `minSdk` mặc định của Flutter) và **không cần khai báo quyền trong `AndroidManifest.xml`**, nên bạn có thể ghép thẳng vào một dự án mới tạo mà không bị phân tâm bởi luồng xin quyền lúc chạy.
+
+### Chốt hợp đồng chung trước khi viết mã
+
+Với `MethodChannel`, vì không có trình biên dịch kiểm tra chéo hai ngôn ngữ, **hãy luôn viết ra bảng hợp đồng chung trước khi chạm vào bàn phím**. Mọi chuỗi định danh ở hai cột phải trùng khớp từng ký tự, kể cả chữ hoa và chữ thường:
+
+| Thành phần hợp đồng | Giá trị cố định | Kiểu phía Dart | Kiểu phía Android (Kotlin) |
+| --- | --- | --- | --- |
+| Tên kênh (`channel`) | `dev.flutterlearn/storage` | `String` | `String` |
+| Tên hàm (`method`) | `getStorageInfo` | `String` | `String` |
+| Tham số `target` | `'internal'` hoặc `'cache'` | `String` | `String` |
+| Tham số `lowThresholdMb` | Ngưỡng cảnh báo (MB), `>= 0` | `int` | `Number` (`Int` hoặc `Long`) |
+| Kết quả `availableBytes` | Dung lượng trống (byte) | `int` | `Long` |
+| Kết quả `totalBytes` | Tổng dung lượng phân vùng (byte) | `int` | `Long` |
+| Kết quả `isLow` | `availableBytes < ngưỡng` | `bool` | `Boolean` |
+| Kết quả `path` | Đường dẫn thư mục đã đo | `String` | `String` |
+| Mã lỗi nghiệp vụ | `INVALID_ARGUMENT`, `STORAGE_UNAVAILABLE` | `PlatformException.code` | `result.error(code, message, details)` |
+
+### Đối chiếu mã Dart và Kotlin trên cùng một kênh
+
+Khung duyệt mã dưới đây đặt hai file cạnh nhau qua từng bước: phía Dart nằm trong `lib/storage_channel.dart` và phía Android nằm trong `android/app/src/main/kotlin/.../MainActivity.kt`. Hãy bấm qua từng bước để thấy từng dòng khớp nhau như thế nào qua ranh giới kênh:
+
+```code-walkthrough
+title: Hợp đồng hai phía cho kênh dev.flutterlearn/storage
+language: dart
+snapshots:
+  - id: dart-client
+    title: lib/storage_channel.dart (Dart)
+    language: dart
+    code: |-
+      import 'package:flutter/services.dart';
+
+      class StorageInfo {
+        const StorageInfo({
+          required this.availableBytes,
+          required this.totalBytes,
+          required this.isLow,
+          required this.path,
+        });
+
+        final int availableBytes;
+        final int totalBytes;
+        final bool isLow;
+        final String path;
+      }
+
+      class StorageChannelException implements Exception {
+        const StorageChannelException(this.code, this.message);
+
+        final String code;
+        final String message;
+
+        @override
+        String toString() => 'StorageChannelException($code): $message';
+      }
+
+      class AndroidStorageChannel {
+        const AndroidStorageChannel({
+          MethodChannel? channel,
+        }) : _channel = channel ?? const MethodChannel(channelName);
+
+        static const String channelName = 'dev.flutterlearn/storage';
+        static const String methodGetStorageInfo = 'getStorageInfo';
+
+        final MethodChannel _channel;
+
+        Future<StorageInfo> getStorageInfo({
+          String target = 'internal',
+          int lowThresholdMb = 256,
+        }) async {
+          try {
+            final Map<String, Object?>? raw = await _channel
+                .invokeMapMethod<String, Object?>(
+              methodGetStorageInfo,
+              <String, Object?>{
+                'target': target,
+                'lowThresholdMb': lowThresholdMb,
+              },
+            );
+
+            if (raw == null) {
+              throw const StorageChannelException(
+                'EMPTY_RESULT',
+                'Host Android không trả về dữ liệu bộ nhớ.',
+              );
+            }
+
+            return StorageInfo(
+              availableBytes: raw['availableBytes']! as int,
+              totalBytes: raw['totalBytes']! as int,
+              isLow: raw['isLow']! as bool,
+              path: raw['path']! as String,
+            );
+          } on MissingPluginException {
+            throw const StorageChannelException(
+              'UNSUPPORTED_PLATFORM',
+              'Kênh $channelName chưa được đăng ký trên nền tảng này.',
+            );
+          } on PlatformException catch (e) {
+            throw StorageChannelException(
+              e.code,
+              e.message ?? 'Lỗi không xác định từ mã native Android.',
+            );
+          }
+        }
+      }
+  - id: android-host
+    title: MainActivity.kt (Android Kotlin)
+    language: kotlin
+    code: |-
+      package dev.flutterlearn.storage_channel_demo
+
+      import android.os.StatFs
+      import io.flutter.embedding.android.FlutterActivity
+      import io.flutter.embedding.engine.FlutterEngine
+      import io.flutter.plugin.common.MethodCall
+      import io.flutter.plugin.common.MethodChannel
+
+      class MainActivity : FlutterActivity() {
+        private var storageChannel: MethodChannel? = null
+
+        companion object {
+          private const val CHANNEL_NAME = "dev.flutterlearn/storage"
+          private const val METHOD_GET_STORAGE_INFO = "getStorageInfo"
+        }
+
+        override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+          super.configureFlutterEngine(flutterEngine)
+
+          storageChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            CHANNEL_NAME,
+          ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+              when (call.method) {
+                METHOD_GET_STORAGE_INFO -> handleGetStorageInfo(call, result)
+                else -> result.notImplemented()
+              }
+            }
+          }
+        }
+
+        override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+          storageChannel?.setMethodCallHandler(null)
+          storageChannel = null
+          super.cleanUpFlutterEngine(flutterEngine)
+        }
+
+        private fun handleGetStorageInfo(
+          call: MethodCall,
+          result: MethodChannel.Result,
+        ) {
+          val target = call.argument<String>("target") ?: "internal"
+          val thresholdNumber = call.argument<Number>("lowThresholdMb") ?: 256
+          val lowThresholdMb = thresholdNumber.toLong()
+
+          if (lowThresholdMb < 0L) {
+            result.error(
+              "INVALID_ARGUMENT",
+              "lowThresholdMb phải >= 0.",
+              mapOf("lowThresholdMb" to lowThresholdMb),
+            )
+            return
+          }
+
+          val directory = when (target) {
+            "internal" -> filesDir
+            "cache" -> cacheDir
+            else -> {
+              result.error(
+                "INVALID_ARGUMENT",
+                "Tham số target chỉ hỗ trợ 'internal' hoặc 'cache'.",
+                mapOf("target" to target),
+              )
+              return
+            }
+          }
+
+          try {
+            val stat = StatFs(directory.absolutePath)
+            val availableBytes: Long = stat.availableBytes
+            val totalBytes: Long = stat.totalBytes
+            val thresholdBytes: Long = lowThresholdMb * 1024L * 1024L
+
+            result.success(
+              mapOf(
+                "availableBytes" to availableBytes,
+                "totalBytes" to totalBytes,
+                "isLow" to (availableBytes < thresholdBytes),
+                "path" to directory.absolutePath,
+              ),
+            )
+          } catch (e: IllegalArgumentException) {
+            result.error(
+              "STORAGE_UNAVAILABLE",
+              e.message ?: "Không đọc được thông tin phân vùng lưu trữ.",
+              mapOf("path" to directory.absolutePath),
+            )
+          }
+        }
+      }
+steps:
+  - id: channel-name-dart
+    snapshot: dart-client
+    title: 1. Khai báo hằng số tên kênh và tên hàm phía Dart
+    description: Gom channelName và methodGetStorageInfo thành hằng số duy nhất để dùng chung giữa mã chạy thật và unit test, đồng thời cho phép truyền MethodChannel tùy chỉnh qua constructor.
+    ranges: [[27, 35]]
+  - id: channel-name-android
+    snapshot: android-host
+    title: 2. Đăng ký cùng tên kênh trong configureFlutterEngine
+    description: Khởi tạo MethodChannel bằng đúng CHANNEL_NAME trên flutterEngine.dartExecutor.binaryMessenger. Mọi lệnh không khớp METHOD_GET_STORAGE_INFO phải gọi result.notImplemented() để phía Dart nhận MissingPluginException thay vì treo mãi.
+    ranges: [[12, 31]]
+  - id: dart-invoke
+    snapshot: dart-client
+    title: 3. Gửi Map tham số và nhận Map kết quả bằng invokeMapMethod
+    description: Dùng invokeMapMethod<String, Object?> thay vì invokeMethod<Map<String, Object?>> để tránh TypeError lúc chạy. Các khóa 'target' và 'lowThresholdMb' khớp nguyên văn với phía Kotlin.
+    ranges: [[37, 49]]
+  - id: android-args
+    snapshot: android-host
+    title: 4. Đọc tham số và kiểm tra dữ liệu đầu vào phía Kotlin
+    description: Đọc lowThresholdMb qua kiểu Number rồi đổi sang Long để an toàn cho cả Int lẫn Long từ Dart. Khi đầu vào sai, gọi result.error(...) kèm mã lỗi rõ ràng và return ngay để không gọi result lần thứ hai.
+    ranges: [[43, 67]]
+  - id: android-success
+    snapshot: android-host
+    title: 5. Tính bằng StatFs và trả kết quả qua result.success
+    description: Map trả về chỉ chứa các kiểu được StandardMessageCodec hỗ trợ (Long, Boolean, String). Nếu StatFs ném IllegalArgumentException, bắt riêng và đổi thành result.error('STORAGE_UNAVAILABLE', ...).
+    ranges: [[69, 90]]
+  - id: dart-parse-and-catch
+    snapshot: dart-client
+    title: 6. Parse sang model có kiểu và tách riêng hai ngoại lệ
+    description: Đổi Map thô thành StorageInfo ngay tại ranh giới kênh để phần UI không đụng tới dynamic. Tách riêng MissingPluginException và PlatformException thành ngoại lệ nghiệp vụ có mã lỗi rõ ràng.
+    ranges: [[58, 75]]
+  - id: android-cleanup
+    snapshot: android-host
+    title: 7. Gỡ handler khi FlutterEngine tách khỏi Activity
+    description: Trong cleanUpFlutterEngine, gọi setMethodCallHandler(null) và xóa tham chiếu channel để tránh giữ sống MainActivity nếu engine được tái sử dụng.
+    ranges: [[33, 37]]
+```
+
+Ba điểm thiết kế nhỏ trong ví dụ này đáng để bạn giữ làm thói quen cho mọi platform channel:
+
+1. **Bọc `MethodChannel` trong một lớp Dart riêng** (`AndroidStorageChannel`) và trả về model có kiểu rõ ràng (`StorageInfo`). Phần widget chỉ thấy `Future<StorageInfo>`, không bị rò rỉ khóa chuỗi như `raw['availableBytes']` ra khắp dự án.
+2. **Mọi nhánh trong handler Kotlin đều kết thúc bằng đúng một lời gọi `result` rồi `return`.** Quên `return` sau `result.error(...)` sẽ khiến code chạy tiếp xuống `result.success(...)` và làm ứng dụng Android văng `IllegalStateException: Reply already submitted`.
+3. **Không để `MainActivity.kt` phình to.** Với một hàm nhỏ, đặt trong `MainActivity` là gọn. Nhưng ngay khi bạn có từ hai nhóm chức năng trở lên, hãy tách riêng một lớp cài đặt `MethodCallHandler` (hoặc chuyển sang Pigeon ở phần cuối bài).
+
+### Gọi kênh từ widget và bảo vệ trạng thái sau await
+
+Khi gọi hàm bất đồng bộ từ một `StatefulWidget`, người dùng có thể bấm nút quay lại màn hình trước trong lúc phía Android đang xử lý. Nếu bạn gọi `setState` khi `State` đã bị hủy, Flutter sẽ ném lỗi. Luôn kiểm tra `if (!mounted) return;` ngay sau `await`:
+
+```dart
+class StorageCheckButton extends StatefulWidget {
+  const StorageCheckButton({super.key});
+
+  @override
+  State<StorageCheckButton> createState() => _StorageCheckButtonState();
+}
+
+class _StorageCheckButtonState extends State<StorageCheckButton> {
+  final AndroidStorageChannel _storage = const AndroidStorageChannel();
+  String _status = 'Chưa kiểm tra dung lượng';
+
+  Future<void> _checkStorage() async {
+    try {
+      final StorageInfo info = await _storage.getStorageInfo(
+        target: 'internal',
+        lowThresholdMb: 512,
+      );
+      if (!mounted) return;
+      final double freeGb = info.availableBytes / (1024 * 1024 * 1024);
+      setState(() {
+        _status =
+            'Còn trống ${freeGb.toStringAsFixed(2)} GB (${info.isLow ? 'Sắp đầy' : 'Ổn định'})';
+      });
+    } on StorageChannelException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _status = 'Không đọc được dung lượng [${e.code}]: ${e.message}';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        ElevatedButton(
+          onPressed: _checkStorage,
+          child: const Text('Kiểm tra bộ nhớ Android'),
+        ),
+        const SizedBox(height: 8),
+        Text(_status),
+      ],
+    );
+  }
+}
+```
+
+## Kiểu dữ liệu qua StandardMessageCodec và hai bẫy kiểu hay gặp
+
+`StandardMessageCodec` không tự tuần tự hóa các đối tượng tùy biến của bạn như `StorageInfo`, `DateTime`, `Uri` hay `enum`. Nếu bạn truyền thẳng một instance của `DateTime` vào `invokeMethod`, codec sẽ ném `ArgumentError` ngay phía Dart (hoặc `IllegalArgumentException` ở phía Android) vì không biết mã hóa đối tượng đó ra sao. Muốn truyền dữ liệu có cấu trúc, bạn phải chuyển nó về các kiểu nguyên thủy, `List`, `Map` hoặc mảng byte mà codec hỗ trợ.
+
+### Bảng ánh xạ kiểu giữa Dart và Android Kotlin
+
+Bảng dưới đây đối chiếu trực tiếp từ [tài liệu Platform channels của Flutter](https://docs.flutter.dev/platform-integration/platform-channels#codec) cho cặp Dart và Android Kotlin:
+
+| Phía Dart | Phía Android (Kotlin) | Ghi chú thực tế |
+| --- | --- | --- |
+| `null` | `null` | Hỗ trợ ở cả tham số lẫn giá trị trả về |
+| `bool` | `Boolean` | Ánh xạ 1-1 |
+| `int` (tối đa 32 bit có dấu) | `Int` | Giá trị từ `-2^31` đến `2^31 - 1` |
+| `int` (vượt 32 bit có dấu) | `Long` | Ví dụ kích thước đĩa tính theo byte, timestamp mili-giây |
+| `double` | `Double` | Số thực 64-bit IEEE 754 |
+| `String` | `String` | Mã hóa UTF-8 |
+| `Uint8List` | `ByteArray` | Phù hợp cho ảnh thô, dữ liệu nhị phân, payload mã hóa |
+| `Int32List` / `Int64List` | `IntArray` / `LongArray` | Tránh tạo hàng nghìn đối tượng số bọc khi truyền mảng lớn |
+| `Float32List` / `Float64List` | `FloatArray` / `DoubleArray` | Dùng cho dữ liệu cảm biến, âm thanh, vector |
+| `List` | `List` (`ArrayList`) | Về phía Dart luôn giải mã thành `List<Object?>` |
+| `Map` | `HashMap` | Về phía Dart luôn giải mã thành `Map<Object?, Object?>` |
+
+### Bẫy 1: invokeMethod với Map hoặc List có kiểu cụ thể gây TypeError
+
+Khi Android trả về một `Map<String, Any>`, `StandardMessageCodec` ở phía Dart giải mã nó thành `Map<Object?, Object?>` (kiểu động), **không phải** `Map<String, Object?>`. Vì generic trong Dart là *reified* (giữ nguyên thông tin kiểu lúc chạy chứ không xóa đi như Java), lệnh ép kiểu `as Map<String, Object?>?` bên trong `invokeMethod<Map<String, Object?>>` sẽ ném `TypeError` ngay lập tức dù mọi khóa thực tế đều là `String`.
+
+Sự khác biệt chỉ nằm ở đúng một lời gọi phương thức:
+
+```code-diff
+title: Đổi invokeMethod sang invokeMapMethod để tránh TypeError lúc chạy
+language: dart
+view: split
+before:
+  label: Ném TypeError lúc chạy
+  code: |-
+    final Map<String, Object?>? raw =
+        await _channel.invokeMethod<Map<String, Object?>>(
+      'getStorageInfo',
+      <String, Object?>{'target': target},
+    );
+after:
+  label: Ép kiểu phần tử an toàn
+  code: |-
+    final Map<String, Object?>? raw =
+        await _channel.invokeMapMethod<String, Object?>(
+      'getStorageInfo',
+      <String, Object?>{'target': target},
+    );
+```
+
+Bên trong Flutter SDK (`package:flutter/src/services/platform_channel.dart`), `invokeMapMethod<K, V>` gọi `invokeMethod<Map<dynamic, dynamic>>` rồi bọc kết quả bằng `.cast<K, V>()`. Tương tự, khi native trả về danh sách, hãy dùng `invokeListMethod<T>` thay vì `invokeMethod<List<T>>`.
+
+### Bẫy 2: số nguyên int từ Dart sang Kotlin có thể là Int hoặc Long
+
+Dart trên nền tảng native chỉ có một kiểu số nguyên là `int` (64-bit). Nhưng khi mã hóa bằng `StandardMessageCodec`, Dart tối ưu dung lượng bằng cách ghi số nhỏ (vừa 32-bit có dấu) bằng thẻ 32-bit, còn số lớn hơn thì ghi bằng thẻ 64-bit. Phía Kotlin giải mã thẻ 32-bit thành `Int` và thẻ 64-bit thành `Long`.
+
+Hậu quả rất dễ dính: bạn thử với `lowThresholdMb = 256` nên `call.argument<Int>("lowThresholdMb")` chạy ngon lành, tới lúc ai đó truyền một số vượt quá `2_147_483_647` (chẳng hạn số byte hoặc timestamp) thì Kotlin nổ `ClassCastException: Long cannot be cast to Integer`. Quy tắc an toàn ở phía Kotlin là **đọc số nguyên bằng `call.argument<Number>("key")?.toLong()`** như trong ví dụ ở trên — chạy ổn cho cả `Int` lẫn `Long`.
+
+## Phân biệt MissingPluginException và PlatformException
+
+Nhiều lập trình viên mới gộp chung cả hai lỗi này vào một khối `catch (e)` rồi hiện thông báo "Đã có lỗi xảy ra". Làm vậy sẽ khiến bạn mất thời gian dò nhầm giữa **lỗi cấu hình/nền tảng** với **lỗi logic phía native**.
+
+| Tiêu chí | `MissingPluginException` | `PlatformException` |
+| --- | --- | --- |
+| Bản chất | Không tìm thấy bản cài đặt cho tên kênh hoặc tên hàm | Handler phía native đã nhận lệnh nhưng báo lỗi hoặc văng ngoại lệ |
+| Cách phát sinh từ host | Không đăng ký kênh, lệch tên kênh/tên hàm, gọi `result.notImplemented()`, hoặc chạy trên nền tảng chưa viết kênh (iOS/Web/test chưa mock) | Host chủ động gọi `result.error(code, message, details)` hoặc làm văng `RuntimeException` chưa bắt |
+| Dữ liệu mang theo | Chỉ có `message` (`String?`) | `code` (`String`), `message` (`String?`), `details` (`dynamic`), và `stacktrace` (`String?`, có trên Android khi gặp `RuntimeException` hoặc lỗi tuần tự hóa) |
+| Phản xạ xử lý đúng | Kiểm tra lại tên kênh/tên hàm, **stop hẳn app rồi chạy lại** (không Hot Reload), kiểm tra nền tảng đang chạy hoặc mock kênh trong test | Phân nhánh theo `e.code` để hiển thị lỗi dễ hiểu cho người dùng hoặc ghi log kèm `e.message`, `e.details`, `e.stacktrace` |
+
+<Callout type="warn" title="Khi nào cần dừng app và build lại hoàn toàn?">
+  Hot Reload và Hot Restart chỉ nạp lại mã Dart. Mỗi khi bạn thêm hoặc sửa mã trong `MainActivity.kt` (hay bất kỳ file Kotlin/Swift/Gradle nào), bạn bắt buộc phải **dừng hẳn ứng dụng rồi chạy lại `flutter run`**. Nếu chỉ nhấn Hot Restart, Dart đã gửi tên hàm mới nhưng bản Android đang chạy vẫn dùng mã cũ chưa có nhánh `when` tương ứng, dẫn thẳng tới `MissingPluginException`.
+</Callout>
+
+Một chi tiết nhỏ hữu ích từ chính Flutter SDK: nếu một kênh cố ý chỉ tồn tại trên vài nền tảng và việc thiếu bản cài đặt là bình thường (không cần ném ngoại lệ), bạn có thể dùng `OptionalMethodChannel` thay cho `MethodChannel`. Khi không có handler, `OptionalMethodChannel.invokeMethod` trả về `null` thay vì ném `MissingPluginException`. Tuy nhiên, với hầu hết bài toán nghiệp vụ, dùng `MethodChannel` rồi bắt rõ `MissingPluginException` giúp bạn phát hiện lỗi gõ nhầm tên hàm sớm hơn nhiều.
+
+## Thread và vòng đời ở cả hai phía
+
+Nắm được hợp đồng kiểu dữ liệu giúp kênh **chạy được**, nhưng nắm được thread và vòng đời (lifecycle) mới giúp ứng dụng **không bị giật, không crash ngẫu nhiên và không rò rỉ bộ nhớ** khi chạy thật.
+
+### Bản đồ luồng giữa Dart isolate và Android thread
+
+Mặc định, Dart chạy trên **root isolate** (main isolate), còn mọi `MethodCallHandler.onMethodCall` phía Android chạy trên **Android main (UI) thread**. Điều đó có nghĩa là dù bạn đã `await` ở phía Dart, nếu đoạn mã Kotlin bên trong `onMethodCall` đọc ổ đĩa chậm, giải nén file lớn hoặc gọi mạng đồng bộ, chính luồng giao diện Android sẽ bị chặn và người dùng vẫn thấy ứng dụng khựng.
+
+Sơ đồ dưới đây chỉ rõ các luồng hợp lệ và chiều bị cấm ở hai phía:
+
+```d2 title="Ranh giới Isolate phía Dart và Thread phía Android khi dùng Platform Channels"
+direction: right
+
+dart_side: "Phía Dart (Flutter)" {
+  root_iso: "Root isolate\n(UI & defaultBinaryMessenger)"
+  bg_iso: "Background isolate\n(BackgroundIsolateBinaryMessenger\n+ RootIsolateToken)"
+}
+
+engine: "Flutter Engine\n(BinaryMessenger)"
+
+android_side: "Phía Android (Host)" {
+  ui_thread: "Android Main / UI Thread\n(Mặc định chạy onMethodCall)"
+  bg_queue: "Background Thread\n(BinaryMessenger.TaskQueue)"
+}
+
+dart_side.root_iso -> engine: "invokeMethod / EventChannel"
+engine -> dart_side.root_iso: "Trả kết quả & nhận call từ host"
+
+dart_side.bg_iso -> engine: "invokeMethod (chiều Dart -> Host)"
+engine -> dart_side.bg_iso: "Trả phản hồi cho lời gọi đó"
+
+engine -> android_side.ui_thread: "Mặc định gọi onMethodCall"
+engine -> android_side.bg_queue: "Nếu đăng ký kèm TaskQueue"
+android_side.ui_thread -> engine: "result.* / channel.invokeMethod / EventSink"
+android_side.bg_queue -> android_side.ui_thread: "Handler(Looper.getMainLooper()).post\nkhi cần gọi ngược về Flutter hoặc đụng UI"
+```
+
+Ba quy tắc bắt buộc bạn cần nhớ từ bản đồ trên (đối chiếu với [tài liệu Platform channels](https://docs.flutter.dev/platform-integration/platform-channels#channels-and-platform-threading) và Javadoc Android của Flutter):
+
+1. **Chiều Host gọi sang Flutter (`channel.invokeMethod(...)` và `EventChannel.EventSink`) phải chạy trên platform main thread** (Android UI thread / iOS main queue). Nếu bạn đang ở một background thread hay callback từ SDK ngoài, hãy đẩy lời gọi về main thread bằng `Handler(Looper.getMainLooper()).post { ... }`.
+2. **Trả kết quả cho một lời gọi từ Dart (`MethodChannel.Result`)**: theo Javadoc chính thức của `MethodChannel.Result`, các hàm `success`, `error`, `notImplemented` có thể gọi từ bất kỳ thread nào vì engine tự điều phối phản hồi về Dart. Tuy vậy, nếu logic xử lý của bạn có truy cập Android View hay gọi ngược sang Flutter, bạn vẫn phải nhảy về main thread.
+3. **Chiều Host gọi sang Dart luôn đi về root isolate.** Background isolate chỉ gửi yêu cầu từ Dart sang Host (`invokeMethod`), **không** hỗ trợ đăng ký `setMethodCallHandler` hay nghe `EventChannel` (mã nguồn `BackgroundIsolateBinaryMessenger.setMessageHandler` ném thẳng `UnsupportedError`).
+
+### Đẩy tác vụ nặng khỏi Android main thread bằng TaskQueue
+
+Với hàm `StatFs` ở ví dụ trên, truy vấn metadata phân vùng thường rất nhanh nên chạy mặc định trên main thread là chấp nhận được. Nhưng nếu hàm native của bạn quét thư mục hàng nghìn tệp, mã hóa tệp lớn hay truy vấn SQLite native nặng, hãy đăng ký `MethodChannel` kèm một **TaskQueue** chạy nền của Android `BinaryMessenger`:
+
+```kotlin
+import android.os.Handler
+import android.os.Looper
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.StandardMethodCodec
+
+// Trong configureFlutterEngine(flutterEngine: FlutterEngine):
+val messenger = flutterEngine.dartExecutor.binaryMessenger
+val backgroundQueue = messenger.makeBackgroundTaskQueue()
+
+storageChannel = MethodChannel(
+  messenger,
+  CHANNEL_NAME,
+  StandardMethodCodec.INSTANCE,
+  backgroundQueue,
+).also { channel ->
+  channel.setMethodCallHandler { call, result ->
+    // Đoạn này chạy trên background thread, không chặn Android UI thread.
+    if (call.method == "computeDirectorySize") {
+      val totalBytes = calculateHeavyDirectorySize()
+      result.success(totalBytes)
+    } else {
+      result.notImplemented()
+    }
+  }
+}
+
+// Khi từ background thread cần chủ động báo sự kiện ngược về Dart:
+Handler(Looper.getMainLooper()).post {
+  storageChannel?.invokeMethod("onScanProgress", mapOf("percent" to 50))
+}
+```
+
+Đừng quên tham số thứ ba `StandardMethodCodec.INSTANCE` khi dùng constructor 4 tham số của `MethodChannel` trên Android — rất nhiều người gõ thiếu codec khi thêm `backgroundQueue` nên bị lỗi biên dịch Kotlin.
+
+### Gọi platform channel từ background isolate phía Dart
+
+Trong bài [Isolates và tác vụ CPU-bound](/docs/dart/isolates/), bạn đã thấy worker isolate tách biệt hoàn toàn bộ nhớ với main isolate. Nếu một tác vụ nặng đang chạy trong worker isolate cần gọi sang `AndroidStorageChannel` (hoặc một plugin như `shared_preferences`), bạn phải truyền `RootIsolateToken` lấy từ root isolate sang rồi khởi tạo `BackgroundIsolateBinaryMessenger` trước khi gọi kênh:
+
+```dart
+import 'dart:isolate';
+import 'package:flutter/services.dart';
+
+Future<int> readFreeBytesInWorker(RootIsolateToken token) async {
+  return Isolate.run<int>(() async {
+    BackgroundIsolateBinaryMessenger.ensureInitialized(token);
+    const channel = AndroidStorageChannel();
+    final StorageInfo info = await channel.getStorageInfo(target: 'cache');
+    return info.availableBytes;
+  });
+}
+
+// Ở root isolate (ví dụ trong nút bấm hoặc repository):
+// final RootIsolateToken token = RootIsolateToken.instance!;
+// final int freeBytes = await readFreeBytesInWorker(token);
+```
+
+Hãy nhớ giới hạn vừa nêu ở trên: cách này dùng tốt cho lời gọi kiểu hỏi–đáp (`MethodChannel.invokeMethod`), nhưng **không dùng được cho `EventChannel`** hay `setMethodCallHandler` vì sự kiện đẩy từ host luôn đi về root isolate.
+
+### Giữ đúng vòng đời để tránh treo Future và rò rỉ Activity
+
+Ngoài câu chuyện thread, có bốn điểm vòng đời (lifecycle) hay gây lỗi âm thầm nhất khi viết channel trực tiếp trong ứng dụng:
+
+- **Gỡ handler khi engine tách khỏi Activity:** Như trong `MainActivity.kt` ở trên, luôn gọi `storageChannel?.setMethodCallHandler(null)` trong `cleanUpFlutterEngine`. Khi ứng dụng dùng engine được cache hoặc xoay màn hình / mở lại Activity, giữ handler cũ sẽ làm rò rỉ `Activity` cũ trong bộ nhớ.
+- **Đảm bảo `result` được gọi đúng một lần — không 0 lần, không 2 lần:** Nếu có một nhánh `if` quên gọi `result.success`/`result.error`/`result.notImplemented`, `Future` bên Dart sẽ **treo vĩnh viễn** mà không có ngoại lệ nào. Ngược lại, gọi `result` hai lần (ví dụ vừa gọi trong callback lỗi vừa gọi ở nhánh fallback) sẽ làm Android ném `IllegalStateException: Reply already submitted`.
+- **Không giữ tham chiếu `Activity` lâu hơn vòng đời của nó cho tác vụ bất đồng bộ:** Nếu một hàm native chạy lâu (như gọi mạng hay chờ kết quả từ Activity khác), `MainActivity` có thể bị hủy trước khi tác vụ xong. Với tác vụ chỉ cần ngữ cảnh ứng dụng (như `filesDir`, `cacheDir`, `getSystemService`), hãy dùng `applicationContext` thay vì giữ tham chiếu trực tiếp vào `Activity`.
+- **Hủy lắng nghe ở cả hai phía với `EventChannel`:** Bên Dart hủy `StreamSubscription` trong `dispose()` của `State`, còn bên Android phải hủy `BroadcastReceiver` hoặc sensor listener ngay trong `StreamHandler.onCancel` để không đốt pin khi người dùng rời màn hình.
+
+## So sánh MethodChannel, EventChannel và Pigeon
+
+Khi đã biết cách viết `MethodChannel`, câu hỏi thực tế nhất là: lúc nào giữ `MethodChannel`, lúc nào đổi sang `EventChannel`, và lúc nào nên dùng **Pigeon** ngay từ đầu?
+
+| Tiêu chí | `MethodChannel` | `EventChannel` | **Pigeon** ([pub.dev/packages/pigeon](https://pub.dev/packages/pigeon)) |
+| --- | --- | --- | --- |
+| Mô hình giao tiếp | Hỏi – đáp từng lần (`Future`) theo cả hai chiều | Luồng sự kiện liên tục từ Host -> Dart (`Stream`) | Sinh API type-safe cho cả hỏi – đáp (`@HostApi`, `@FlutterApi`) lẫn luồng sự kiện |
+| Kiểm tra kiểu lúc biên dịch | **Không** — chuỗi tên hàm và `Map`/`List` động, lỗi lộ lúc chạy | **Không** — sự kiện đến Dart là `Stream<dynamic>` | **Có** — sinh mã Dart, Kotlin/Java, Swift/Obj-C, C++ khớp kiểu từ một file hợp đồng |
+| Độ gọn khi chỉ có 1–2 hàm | Rất gọn, không cần bước sinh mã | Rất gọn cho 1 nguồn sự kiện duy nhất | Cần thêm `dev_dependencies: pigeon` và bước chạy lệnh sinh mã mỗi khi đổi API |
+| Hỗ trợ background isolate (Dart) | Có (qua `BackgroundIsolateBinaryMessenger`) | **Không** (vì dùng `setMessageHandler` về root isolate) | Bản platform channels theo đúng giới hạn channel; bản native interop (FFI/JNI preview) gọi thẳng từ background isolate |
+| Phù hợp nhất khi | Gọi 1–2 hàm native nhỏ, cấu trúc dữ liệu đơn giản | Nhận sự kiện đổi liên tục từ OS (kết nối mạng, cảm biến, tiến độ tải native) | API có nhiều hàm, model lồng nhau, hỗ trợ nhiều nền tảng hoặc bảo trì dài hạn |
+
+### EventChannel hoạt động khác MethodChannel ở điểm nào
+
+`EventChannel` không phải một cơ chế truyền tải hoàn toàn khác — xem mã nguồn Flutter SDK, bạn sẽ thấy `EventChannel.receiveBroadcastStream()` thực chất dùng chính `BinaryMessenger` và gửi hai lệnh nội bộ tên `'listen'` và `'cancel'` sang phía host.
+
+Điểm đáng tiền của `EventChannel` là **quản lý vòng đời đăng ký theo số lượng người nghe**:
+
+- Khi số listener bên Dart tăng từ **0 lên 1**, Flutter tự gọi `StreamHandler.onListen(arguments, events)` bên Android. Lúc đó bạn mới đăng ký `BroadcastReceiver` hoặc cảm biến, rồi đẩy dữ liệu về Dart qua `events.success(value)` (nhớ gọi trên Android main thread).
+- Khi listener cuối cùng bên Dart gọi `subscription.cancel()` (số listener giảm từ **1 về 0**), Flutter tự gọi `StreamHandler.onCancel(arguments)` để bạn gỡ `BroadcastReceiver` và gán `eventSink = null`.
+
+Nói ngắn gọn: nếu bạn thấy mình đang phải tự viết hai hàm `startListening` / `stopListening` trên `MethodChannel` rồi gọi ngược `channel.invokeMethod('onTick', ...)` liên tục từ Android về Dart, đó là tín hiệu rõ ràng rằng bạn nên chuyển sang `EventChannel`.
+
+### Pigeon giải quyết nỗi đau nào của channel viết tay
+
+Ở ví dụ `AndroidStorageChannel` phía trên, bạn phải tự giữ khớp bằng mắt thường tới sáu chuỗi định danh (`dev.flutterlearn/storage`, `getStorageInfo`, `target`, `lowThresholdMb`, `availableBytes`, `totalBytes`...) và tự ép kiểu từng trường. Với một hàm duy nhất, công sức đó hoàn toàn kiểm soát được. Nhưng khi dự án phình lên mười hàm cho cả Android lẫn iOS, chỉ cần ai đó đổi tên một khóa JSON ở Kotlin mà quên sửa Dart là lỗi âm thầm lọt ra production.
+
+**Pigeon** giải quyết triệt để vấn đề này bằng **code generation** (sinh mã lúc phát triển, không thêm phụ thuộc lúc chạy của thư viện Pigeon):
+
+1. Bạn khai báo hợp đồng một lần duy nhất trong một file Dart nằm ngoài `lib/` (ví dụ `pigeons/storage_api.dart`) bằng các chú thích như `@HostApi()` (Dart gọi native) hoặc `@FlutterApi()` (native gọi Dart), kèm các lớp dữ liệu có kiểu rõ ràng:
+
+```dart
+import 'package:pigeon/pigeon.dart';
+
+class StorageRequest {
+  StorageRequest({required this.target, required this.lowThresholdMb});
+  String target;
+  int lowThresholdMb;
+}
+
+class StorageSnapshot {
+  StorageSnapshot({
+    required this.availableBytes,
+    required this.totalBytes,
+    required this.isLow,
+    required this.path,
+  });
+  int availableBytes;
+  int totalBytes;
+  bool isLow;
+  String path;
+}
+
+@HostApi()
+abstract class StorageHostApi {
+  StorageSnapshot getStorageInfo(StorageRequest request);
+}
+```
+
+2. Bạn chạy `dart run pigeon --input pigeons/storage_api.dart` để Pigeon tự sinh ra cả lớp gọi phía Dart lẫn interface phía Kotlin/Swift (kèm phần mã hóa/giải mã `StandardMessageCodec` hoặc chế độ native interop FFI/JNI đang ở mức preview theo [tài liệu Pigeon của Flutter](https://docs.flutter.dev/interop/pigeon)).
+3. Bên Android, bạn chỉ việc cài đặt interface `StorageHostApi` mà Pigeon sinh ra. Nếu ngày mai bạn đổi tên trường `availableBytes` trong file hợp đồng và chạy lại lệnh sinh mã, trình biên dịch Kotlin sẽ báo lỗi ngay lập tức ở chỗ chưa cập nhật thay vì đợi tới lúc chạy mới văng lỗi.
+
+### Chọn công cụ nào cho bài toán của bạn
+
+Mình khuyến nghị chọn theo quy tắc thực dụng sau thay vì cố dùng một công cụ cho mọi thứ:
+
+- **Chọn `MethodChannel` viết tay** khi bạn chỉ có 1–2 hàm nhỏ trên một nền tảng (như đọc `StatFs`, lấy một cờ cấu hình từ SDK nội bộ) và cần giải pháp tối giản, không thêm bước sinh mã vào quy trình build.
+- **Chọn `EventChannel`** khi dữ liệu là một dòng sự kiện phát ra liên tục từ hệ điều hành (thay đổi mạng, mức pin, cảm biến, trạng thái kết nối Bluetooth) và bạn cần gắn chặt vòng đời đăng ký listener với `StreamSubscription`.
+- **Chọn Pigeon mặc định cho dự án mới** (đúng theo khuyến nghị hiện tại của đội ngũ Flutter) ngay khi giao tiếp native có từ 3 hàm trở lên, dùng model nhiều trường, hoặc phải triển khai đồng bộ cho cả Android và iOS.
+- **Không dùng platform channel** khi bạn cần gọi trực tiếp thư viện C/C++/Rust thuần tính toán với tần suất cao (âm thanh, xử lý ảnh, mật mã) mà không cần đụng tới UI hay vòng đời Android/iOS — lúc đó hãy tìm hiểu `dart:ffi`, `FFIgen` hoặc `JNIgen`.
+
+## Lỗi dễ gặp khi làm việc với platform channels
+
+Bảng dưới đây gom những lỗi phổ biến nhất khi viết cầu nối Dart – Android cùng dấu hiệu nhận biết và cách xử lý dứt điểm:
+
+| Triệu chứng / Lỗi | Nguyên nhân gốc | Cách khắc phục |
+| --- | --- | --- |
+| `MissingPluginException(No implementation found for method ...)` | Sửa `MainActivity.kt` nhưng chỉ Hot Reload/Restart; lệch tên kênh hoặc tên hàm (phân biệt hoa/thường); hoặc gọi kênh trên iOS/Web/unit test chưa đăng ký handler | Dừng hẳn ứng dụng rồi chạy lại `flutter run`; kiểm tra chuỗi tên kênh và tên hàm ở hai phía; dùng `setMockMethodCallHandler` trong unit test |
+| `TypeError: type '_Map<Object?, Object?>' is not a subtype of type 'Map<String, Object?>?'` | Gọi `invokeMethod<Map<String, Object?>>` hoặc `invokeMethod<List<String>>` thay vì dùng helper ép kiểu của `MethodChannel` | Đổi sang `invokeMapMethod<String, Object?>` cho `Map` và `invokeListMethod<T>` cho `List` |
+| `ClassCastException: Long cannot be cast to Integer` ở Android | Dart gửi `int` vượt quá 32-bit nên codec giải mã thành `Long`, nhưng Kotlin ép cứng bằng `call.argument<Int>(...)` | Đọc bằng `call.argument<Number>(...)?.toLong()` (hoặc `.toInt()` sau khi kiểm tra khoảng giá trị) |
+| `Future` bên Dart treo mãi không trả kết quả, không có lỗi | Một nhánh trong `onMethodCall` phía Android thoát ra mà quên gọi `result.success`, `result.error` hoặc `result.notImplemented` | Dùng `when` phủ kín mọi nhánh và kiểm tra chắc chắn mọi đường thoát đều gọi `result` đúng một lần |
+| Crash Android: `IllegalStateException: Reply already submitted` | Gọi `result.success`/`result.error` hai lần cho cùng một `MethodCall` (thường do quên `return` sau nhánh báo lỗi) | Thêm `return` ngay sau `result.error(...)` và không gọi `result` lại ở khối `finally` hay callback thứ hai |
+| Crash hoặc cảnh báo thread khi Android gọi ngược sang Flutter | Gọi `channel.invokeMethod(...)` hoặc `eventSink.success(...)` từ một worker thread / callback nền | Bọc lời gọi vào `Handler(Looper.getMainLooper()).post { ... }` để chạy trên Android main thread |
+| `UnsupportedError: Background isolates do not support setMessageHandler()` | Cố dùng `EventChannel` hoặc `setMethodCallHandler` bên trong worker isolate | Chỉ gọi chiều Dart -> Host (`invokeMethod`) từ background isolate sau khi gọi `BackgroundIsolateBinaryMessenger.ensureInitialized(token)`; giữ `EventChannel` ở root isolate |
+
+## Tự kiểm: kiểm thử hợp đồng channel trong 5 phút
+
+Bạn không cần chờ mở Android Emulator mới kiểm tra được lớp gọi kênh phía Dart. Flutter cung cấp sẵn `TestDefaultBinaryMessengerBinding` để giả lập phản hồi từ host ngay trong unit test, giúp bạn xác minh đủ bốn tình huống: phản hồi hợp lệ, `PlatformException`, `MissingPluginException` và bẫy `TypeError`.
+
+<Steps>
+<Step>
+
+### Khởi tạo dự án mẫu và tạo file lớp gọi kênh
+
+Tạo một dự án Flutter nháp trong thư mục tạm riêng rồi lưu toàn bộ mã Dart ở mục [Đối chiếu mã Dart và Kotlin trên cùng một kênh](#đối-chiếu-mã-dart-và-kotlin-trên-cùng-một-kênh) vào `lib/storage_channel.dart`:
+
+```bash
+flutter create --platforms=android storage_channel_demo --org dev.flutterlearn
+cd storage_channel_demo
+```
+
+</Step>
+<Step>
+
+### Viết bộ unit test giả lập BinaryMessenger cho cả ba nhánh
+
+Tạo file `test/storage_channel_test.dart` để kiểm chứng hợp đồng kênh và nhớ dọn mock handler trong `tearDown` để không ảnh hưởng sang test khác:
+
+```dart
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:storage_channel_demo/storage_channel.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  const MethodChannel channel = MethodChannel(AndroidStorageChannel.channelName);
+  final TestDefaultBinaryMessenger messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+  tearDown(() {
+    messenger.setMockMethodCallHandler(channel, null);
+  });
+
+  test('trả về StorageInfo khi host phản hồi đúng hợp đồng', () async {
+    messenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+      expect(call.method, AndroidStorageChannel.methodGetStorageInfo);
+      expect(call.arguments, <String, Object?>{
+        'target': 'internal',
+        'lowThresholdMb': 512,
+      });
+      return <String, Object?>{
+        'availableBytes': 5 * 1024 * 1024 * 1024,
+        'totalBytes': 64 * 1024 * 1024 * 1024,
+        'isLow': false,
+        'path': '/data/user/0/dev.flutterlearn.app/files',
+      };
+    });
+
+    const client = AndroidStorageChannel();
+    final StorageInfo info = await client.getStorageInfo(
+      target: 'internal',
+      lowThresholdMb: 512,
+    );
+
+    expect(info.availableBytes, 5 * 1024 * 1024 * 1024);
+    expect(info.isLow, isFalse);
+  });
+
+  test('chuyển PlatformException từ host thành StorageChannelException', () async {
+    messenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+      throw PlatformException(
+        code: 'INVALID_ARGUMENT',
+        message: "Tham số target chỉ hỗ trợ 'internal' hoặc 'cache'.",
+        details: <String, Object?>{'target': 'sdcard'},
+      );
+    });
+
+    const client = AndroidStorageChannel();
+    await expectLater(
+      () => client.getStorageInfo(target: 'sdcard'),
+      throwsA(
+        isA<StorageChannelException>()
+            .having((e) => e.code, 'code', 'INVALID_ARGUMENT'),
+      ),
+    );
+  });
+
+  test('bắt MissingPluginException khi chưa có handler đăng ký', () async {
+    const client = AndroidStorageChannel();
+    await expectLater(
+      () => client.getStorageInfo(),
+      throwsA(
+        isA<StorageChannelException>()
+            .having((e) => e.code, 'code', 'UNSUPPORTED_PLATFORM'),
+      ),
+    );
+  });
+
+  test('invokeMethod<Map<String, Object?>> ném TypeError do generic reified', () async {
+    messenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+      return <String, Object?>{'availableBytes': 1024};
+    });
+
+    await expectLater(
+      () => channel.invokeMethod<Map<String, Object?>>('getStorageInfo'),
+      throwsA(isA<TypeError>()),
+    );
+  });
+}
+```
+
+</Step>
+<Step>
+
+### Chạy phân tích tĩnh và chạy test
+
+Chạy `flutter analyze` và `flutter test` trong thư mục dự án mẫu. Phiên chạy thực tế dưới đây được ghi lại trên **Flutter 3.50.1** (Dart **3.14.0**):
+
+```terminal-session
+title: Kiểm chứng lớp AndroidStorageChannel và bốn ca test trên Flutter 3.50.1
+context:
+  kind: local
+  label: storage_channel_demo (Flutter 3.50.1 / Dart 3.14.0)
+steps:
+  - id: analyze
+    command: flutter analyze lib/storage_channel.dart test/storage_channel_test.dart
+    exitCode: 0
+    outputs:
+      - stream: stdout
+        text: |-
+          Analyzing 2 items...
+          No issues found! (ran in 0.5s)
+    expected: Không còn cảnh báo kiểu dữ liệu hay import dư thừa.
+  - id: unit-test
+    command: flutter test test/storage_channel_test.dart
+    exitCode: 0
+    outputs:
+      - stream: stdout
+        text: |-
+          00:00 +0: loading test/storage_channel_test.dart
+          00:00 +0: trả về StorageInfo khi host phản hồi đúng hợp đồng
+          00:00 +1: chuyển PlatformException từ host thành StorageChannelException
+          00:00 +2: bắt MissingPluginException khi chưa có handler đăng ký
+          00:00 +3: invokeMethod<Map<String, Object?>> ném TypeError do generic reified
+          00:00 +4: All tests passed!
+    expected: Cả 4 test đều xanh, xác nhận đúng ba nhánh phản hồi và bẫy TypeError.
+```
+
+</Step>
+<Step>
+
+### Ghép phần Android Kotlin và kiểm tra trên máy hoặc Emulator
+
+Khi có thiết bị Android hoặc Android Emulator, chép phần cài đặt `MainActivity.kt` vào đúng file `android/app/src/main/kotlin/dev/flutterlearn/storage_channel_demo/MainActivity.kt` (giữ đúng dòng `package` khớp `applicationId` của dự án), gắn `StorageCheckButton` vào `lib/main.dart`, rồi **dừng hẳn ứng dụng nếu đang mở** và chạy `flutter run -d android`.
+
+**Dấu hiệu đạt trên máy thật / Emulator:**
+1. Bấm nút với `target: 'internal'` hiển thị số GB khả dụng khớp với bộ nhớ trống của thiết bị.
+2. Đổi tạm `target: 'sdcard'` và chạy lại sẽ hiển thị lỗi có mã `[INVALID_ARGUMENT]` thay vì crash ứng dụng.
+3. Đổi tạm tên hàm phía Dart thành `'getStorageInfoTypo'` sẽ rơi đúng vào mã `[UNSUPPORTED_PLATFORM]` nhờ bắt được `MissingPluginException`.
+
+</Step>
+</Steps>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+- [Write platform-specific code with platform channels — docs.flutter.dev](https://docs.flutter.dev/platform-integration/platform-channels): hướng dẫn chính thức về `MethodChannel`, bảng ánh xạ `StandardMessageCodec`, `BackgroundIsolateBinaryMessenger` và `TaskQueue`.
+- [Pigeon — docs.flutter.dev](https://docs.flutter.dev/interop/pigeon): hướng dẫn sinh API type-safe bằng Pigeon cho cả platform channels và native interop.
+- [MethodChannel — api.flutter.dev](https://api.flutter.dev/flutter/services/MethodChannel-class.html) và [EventChannel — api.flutter.dev](https://api.flutter.dev/flutter/services/EventChannel-class.html): mô tả đầy đủ `invokeMapMethod`, `invokeListMethod`, `OptionalMethodChannel` và `receiveBroadcastStream`.
+- [MethodChannel.Result (Android Javadoc) — api.flutter.dev](https://api.flutter.dev/javadoc/io/flutter/plugin/common/MethodChannel.Result.html): quy tắc gọi `success`, `error`, `notImplemented` và tính an toàn đa luồng trên Android.
+
+<Cards>
+  <Card
+    title="Packages và plugins"
+    href="/docs/da-nen-tang/packages-va-plugins/"
+    description="Đánh giá phạm vi hỗ trợ nền tảng và chọn plugin sẵn có trước khi quyết định tự viết channel."
+  />
+  <Card
+    title="Quyền và vòng đời ứng dụng"
+    href="/docs/da-nen-tang/quyen-va-vong-doi-app/"
+    description="Xử lý luồng xin quyền lúc chạy, trạng thái foreground/background và tình huống người dùng từ chối."
+  />
+  <Card
+    title="Flutter trên web và desktop"
+    href="/docs/da-nen-tang/web-va-desktop/"
+    description="Xử lý giới hạn plugin và khác biệt tương tác khi ứng dụng mở rộng ra trình duyệt và máy tính."
+  />
+  <Card
+    title="Isolates và tác vụ CPU-bound"
+    href="/docs/dart/isolates/"
+    description="Hiểu cơ chế bộ nhớ tách biệt, Isolate.run và cách phối hợp với BackgroundIsolateBinaryMessenger."
+  />
+</Cards>

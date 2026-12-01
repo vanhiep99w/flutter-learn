@@ -3,8 +3,664 @@ title: "Lớp, generics và mixins"
 description: "Mô hình hóa dữ liệu bằng constructors, interfaces, generics và mixins."
 ---
 
-Mô hình hóa dữ liệu bằng constructors, interfaces, generics và mixins.
+Khi mới viết một ứng dụng quản lý công việc bằng Dart, cách nhanh nhất là tạo một lớp `Task` với toàn bộ thuộc tính mở công khai, gán trạng thái bằng chuỗi `'done'` rồi nhét mọi thứ vào `Map<String, dynamic>`. Cách đó chạy được ở màn hình đầu tiên, nhưng chỉ cần thêm một tính năng mới là lỗi bắt đầu xuất hiện rải rác: tiêu đề rỗng lọt vào danh sách, trạng thái bị gõ nhầm thành `'donee'`, hay một hàm lưu trữ vô tình nhận sai kiểu dữ liệu mà trình biên dịch không hề báo động.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Bài này đi cùng bạn qua một mô hình nhiệm vụ nhỏ chạy ngay bằng Dart CLI. Bạn sẽ dùng constructor và encapsulation để khóa dữ liệu ngay từ lúc tạo đối tượng, phân biệt rõ khi nào nên dùng `extends` hay `implements`, viết kho lưu trữ an toàn kiểu với generics, và tách hành vi dùng chung bằng `mixin` mà không nhầm nó với đa kế thừa constructor.
+
+<Callout type="info" title="Phạm vi và kiến thức nền">
+  Bài viết giả định bạn đã nắm kiểu dữ liệu, null safety và collections ở hai bài trước ([Kiểu dữ liệu và null safety](/docs/dart/kieu-du-lieu-va-null-safety/), [Hàm và collections](/docs/dart/ham-va-collections/)). Các ví dụ đều chạy trực tiếp bằng Dart CLI (đã kiểm chứng trên Dart SDK 3.14). Bài tập trung vào thiết kế lớp thực dụng trong Dart 3 và chủ động không liệt kê toàn bộ ma trận class modifier; phần `sealed` sẽ có bài riêng ở [Records, patterns và sealed classes](/docs/dart/records-va-patterns/).
 </Callout>
+
+## Mục lục
+
+- [Bắt đầu từ bài toán mô hình dữ liệu nhiệm vụ](#bắt-đầu-từ-bài-toán-mô-hình-dữ-liệu-nhiệm-vụ)
+- [Constructors và encapsulation cho lớp Task](#constructors-và-encapsulation-cho-lớp-task)
+  - [Cách tổ chức constructor và ẩn trạng thái](#cách-tổ-chức-constructor-và-ẩn-trạng-thái)
+  - [Phạm vi private nằm ở mức library chứ không phải class](#phạm-vi-private-nằm-ở-mức-library-chứ-không-phải-class)
+- [Chọn extends hay implements](#chọn-extends-hay-implements)
+  - [Kế thừa trạng thái và hành vi với extends](#kế-thừa-trạng-thái-và-hành-vi-với-extends)
+  - [Ký hợp đồng API với implements](#ký-hợp-đồng-api-với-implements)
+  - [Khi nào chọn extends và khi nào chọn implements](#khi-nào-chọn-extends-và-khi-nào-chọn-implements)
+- [Generics và ràng buộc kiểu an toàn](#generics-và-ràng-buộc-kiểu-an-toàn)
+  - [Loại bỏ ép kiểu thủ công bằng generic có ràng buộc](#loại-bỏ-ép-kiểu-thủ-công-bằng-generic-có-ràng-buộc)
+  - [Kiểu generic vẫn còn ở runtime](#kiểu-generic-vẫn-còn-ở-runtime)
+- [Mixin có mục đích và ranh giới với kế thừa constructor](#mixin-có-mục-đích-và-ranh-giới-với-kế-thừa-constructor)
+  - [Gắn thêm hành vi chéo bằng mixin và từ khóa on](#gắn-thêm-hành-vi-chéo-bằng-mixin-và-từ-khóa-on)
+  - [Mixin không phải đa kế thừa constructor](#mixin-không-phải-đa-kế-thừa-constructor)
+  - [Thứ tự ghép mixin quyết định hàm nào được gọi](#thứ-tự-ghép-mixin-quyết-định-hàm-nào-được-gọi)
+- [Lỗi dễ gặp khi thiết kế lớp trong Dart](#lỗi-dễ-gặp-khi-thiết-kế-lớp-trong-dart)
+- [Tự kiểm chứng bằng Dart CLI](#tự-kiểm-chứng-bằng-dart-cli)
+  - [Tạo hai file trong thư mục tạm](#tạo-hai-file-trong-thư-mục-tạm)
+  - [Chạy phân tích tĩnh và thực thi](#chạy-phân-tích-tĩnh-và-thực-thi)
+  - [Thử cố tình làm sai để thấy trình biên dịch chặn lỗi](#thử-cố-tình-làm-sai-để-thấy-trình-biên-dịch-chặn-lỗi)
+- [Tài liệu tham khảo và bước tiếp theo](#tài-liệu-tham-khảo-và-bước-tiếp-theo)
+
+## Bắt đầu từ bài toán mô hình dữ liệu nhiệm vụ
+
+Giả sử bạn đang xây lõi nghiệp vụ cho một ứng dụng quản lý công việc nhỏ trước khi gắn giao diện Flutter. Ứng dụng cần xử lý bốn yêu cầu rất quen thuộc trong thực tế:
+
+- Một nhiệm vụ (`Task`) luôn phải có `id`, tiêu đề không được rỗng và trạng thái đi theo quy tắc hợp lệ (không thể bấm "bắt đầu lại" một nhiệm vụ đã hoàn thành).
+- Có thêm nhiệm vụ lặp lại định kỳ (`RecurringTask`) dùng chung toàn bộ dữ liệu của `Task`, chỉ bổ sung số ngày lặp.
+- Có kho lưu trữ nhiệm vụ (`Repository`) để lúc viết test lưu trên RAM, còn sau này có thể thay bằng SQLite hoặc API mà không phải sửa logic gọi nó.
+- Cần ghi lại nhật ký thao tác (`audit log`) mỗi khi lưu dữ liệu, và có thể tái sử dụng cơ chế ghi log đó cho các repository khác trong tương lai.
+
+Bốn yêu cầu này ánh xạ thẳng sang bốn công cụ của Dart: **constructor & encapsulation**, **`extends` vs `implements`**, **generics**, và **mixin**. Mình sẽ đi từng phần trên chính tập mã nhiệm vụ này để bạn thấy rõ từng mảnh ghép giải quyết vấn đề nào.
+
+## Constructors và encapsulation cho lớp Task
+
+Một mô hình dữ liệu tốt nên làm cho **trạng thái không hợp lệ trở nên khó tạo ra ngay từ đầu**. Thay vì để nơi nào cũng sửa thẳng thuộc tính của `Task`, bạn dùng **encapsulation** (đóng gói: ẩn dữ liệu nội bộ và chỉ cho tương tác qua các cổng kiểm soát được) kết hợp với các kiểu constructor của Dart.
+
+### Cách tổ chức constructor và ẩn trạng thái
+
+Trong đoạn mã dưới đây, hãy bấm qua từng bước để xem cách một lớp `Task` vừa gọn gàng, vừa chặn dữ liệu hỏng ngay tại cửa vào. Mình dùng `enum` (kiểu liệt kê tập giá trị cố định) cho `TaskStatus` để trình biên dịch bắt ngay lỗi gõ nhầm trạng thái.
+
+```code-walkthrough
+title: Xây dựng lớp Task với constructor và encapsulation
+language: dart
+snapshots:
+  - id: task-class
+    title: task_model.dart
+    code: |-
+      enum TaskStatus { todo, inProgress, done }
+
+      class Task {
+        final String id;
+        final String title;
+        final bool isUrgent;
+        TaskStatus _status;
+
+        Task({
+          required this.id,
+          required String title,
+          this.isUrgent = false,
+          TaskStatus status = TaskStatus.todo,
+        })  : title = title.trim().isEmpty
+                  ? throw ArgumentError.value(title, 'title', 'Tiêu đề không được để trống')
+                  : title.trim(),
+              _status = status;
+
+        Task.urgent({required String id, required String title})
+            : this(id: id, title: title, isUrgent: true);
+
+        factory Task.fromMap(Map<String, Object?> map) {
+          final id = map['id'];
+          final title = map['title'];
+          if (id is! String || title is! String) {
+            throw const FormatException('Thiếu trường id hoặc title kiểu String');
+          }
+          return Task(
+            id: id,
+            title: title,
+            isUrgent: map['isUrgent'] == true,
+          );
+        }
+
+        TaskStatus get status => _status;
+
+        void start() {
+          if (_status == TaskStatus.done) {
+            throw StateError('Không thể bắt đầu lại nhiệm vụ đã hoàn thành');
+          }
+          _status = TaskStatus.inProgress;
+        }
+
+        void complete() {
+          _status = TaskStatus.done;
+        }
+      }
+steps:
+  - id: fields
+    snapshot: task-class
+    title: Khóa thuộc tính bất biến và ẩn trạng thái
+    description: Các trường id, title, isUrgent là final nên không bị gán lại sau khi tạo. Riêng _status có tiền tố gạch dưới để ẩn khỏi các file khác.
+    ranges: [[4, 7]]
+  - id: initializer
+    snapshot: task-class
+    title: Kiểm tra dữ liệu trong initializer list
+    description: Phần sau dấu hai chấm là initializer list, chạy trước thân constructor. Nó chuẩn hóa khoảng trắng của title và ném ArgumentError ngay nếu tiêu đề rỗng.
+    ranges: [[9, 17]]
+  - id: redirecting
+    snapshot: task-class
+    title: Dùng redirecting constructor cho ngữ cảnh quen thuộc
+    description: Task.urgent chuyển tiếp sang constructor chính bằng this(...). Nhờ đó bạn tạo được lối tắt dễ đọc mà không lặp lại logic kiểm tra title.
+    ranges: [[19, 20]]
+  - id: factory
+    snapshot: task-class
+    title: Phân tích dữ liệu ngoài bằng factory constructor
+    description: Task.fromMap nhận Map thô (ví dụ sau khi giải mã JSON), xác thực kiểu trước rồi mới gọi Task(...). Constructor dạng factory không có sẵn this như generative constructor.
+    ranges: [[22, 33]]
+  - id: encapsulation
+    snapshot: task-class
+    title: Đọc qua getter và đổi trạng thái qua hành vi
+    description: Bên ngoài đọc trạng thái qua getter status nhưng chỉ được chuyển trạng thái bằng start() hoặc complete(). Quy tắc cấm mở lại task đã xong nằm gọn tại một nơi.
+    ranges: [[35, 46]]
+```
+
+Có ba điểm kỹ thuật trong lớp `Task` trên mà người chuyển từ Java, Kotlin hay TypeScript hay dừng lại hỏi:
+
+1. **Initializer list** (danh sách khởi tạo đứng sau dấu `:`) chạy *trước* thân constructor và trước khi đối tượng sẵn sàng. Nhờ vậy, bạn có thể tính toán hoặc kiểm tra giá trị rồi gán thẳng cho trường `final` như `title` mà không phải khai báo `late`.
+2. **Tại sao mình ném `ArgumentError` thay vì dùng `assert`?** Trong Dart, câu lệnh `assert(...)` chỉ chạy khi bật cờ assertions (như `dart --enable-asserts` hoặc chế độ debug của Flutter). Khi chạy `dart run` bình thường hoặc build release, mọi `assert` đều bị bỏ qua. Với dữ liệu đầu vào từ người dùng hoặc API, luôn kiểm tra rõ bằng `throw`; chỉ dùng `assert` để tự kiểm các giả định nội bộ lúc phát triển.
+3. **Khi nào dùng `factory` thay vì named constructor bình thường?** Dùng **named constructor** (như `Task.urgent`) khi bạn chỉ muốn một tên gọi rõ nghĩa hoặc chuyển tiếp về **generative constructor** (hàm tạo thông thường chuyên cấp phát thể hiện mới). Dùng **`factory` constructor** (như `Task.fromMap`) khi cần xử lý dữ liệu trước lúc tạo đối tượng, khi muốn trả về một lớp con phù hợp, hoặc khi cần trả lại một thể hiện có sẵn từ cache thay vì cấp phát mới.
+
+### Phạm vi private nằm ở mức library chứ không phải class
+
+Đây là điểm khác biệt lớn giữa Dart với Java hay C#: Dart không có từ khóa `private` hay `protected`. Bất kỳ tên biến, trường, hàm hay lớp nào bắt đầu bằng dấu gạch dưới `_` (như `_status`) đều chỉ **ẩn ở cấp library**, tức là ẩn đối với các file khác `import` vào nó.
+
+Nói cụ thể: nếu bạn đặt hàm `main()` trong **cùng file** với `class Task`, dòng `task._status = TaskStatus.done;` vẫn biên dịch bình thường. Chỉ khi bạn tách `Task` ra file riêng (ví dụ `task_model.dart`) rồi `import 'task_model.dart';` ở `main.dart`, trình phân tích tĩnh mới chặn hành động truy cập `task._status` bằng lỗi `undefined_getter`. Vì vậy, muốn encapsulation thực sự bảo vệ ranh giới mô hình, hãy tách file model riêng khỏi phần gọi nó.
+
+## Chọn extends hay implements
+
+Sau khi có lớp `Task`, bạn cần mở rộng mô hình theo hai hướng khác nhau: tạo `RecurringTask` cho nhiệm vụ lặp định kỳ, và định nghĩa hợp đồng `Repository` để tách cách lưu trữ khỏi nghiệp vụ. Đây là lúc cần phân biệt rạch ròi giữa `extends` và `implements`.
+
+### Kế thừa trạng thái và hành vi với extends
+
+`RecurringTask` thực chất vẫn là một `Task`: nó giữ nguyên `id`, `title`, `isUrgent`, `_status`, quy tắc chuẩn hóa tiêu đề, cũng như hai hàm `start()` và `complete()`. Thứ duy nhất nó bổ sung là chu kỳ lặp `intervalDays` và định dạng chuỗi mô tả. Trường hợp này hợp với `extends`:
+
+```dart
+class RecurringTask extends Task {
+  final int intervalDays;
+
+  RecurringTask({
+    required super.id,
+    required super.title,
+    required this.intervalDays,
+    super.isUrgent,
+  }) {
+    if (intervalDays <= 0) {
+      throw ArgumentError.value(intervalDays, 'intervalDays', 'Phải lớn hơn 0');
+    }
+  }
+
+  @override
+  String toString() => '${super.toString()} [lặp mỗi $intervalDays ngày]';
+}
+```
+
+Cú pháp `super.id` và `super.title` là **super parameters** của Dart: thay vì khai báo tham số rồi truyền lại thủ công sang `: super(id: id, title: title)`, Dart chuyển tiếp trực tiếp sang constructor lớp cha. Mọi lớp trong Dart chỉ được `extends` đúng **một** lớp cha (đơn kế thừa).
+
+### Ký hợp đồng API với implements
+
+Ngược lại, một kho lưu trữ nhiệm vụ trên RAM (`InMemoryTaskRepository`) và một kho lưu trữ bằng SQLite không hề chia sẻ trạng thái nội bộ hay cách triển khai. Thứ duy nhất chúng cần giống nhau là bộ chữ ký hàm công khai để phần còn lại của ứng dụng gọi được như nhau.
+
+Trong Dart, **mọi lớp đều ngầm định nghĩa một implicit interface** (giao diện ngầm) chứa toàn bộ thành viên instance công khai của nó — bao gồm cả getter/setter sinh ra từ các trường công khai, nhưng không bao gồm constructor. Khi lớp `B implements A`, lớp `B` **không thừa hưởng bất kỳ dòng triển khai nào từ `A`**; nó buộc phải viết lại toàn bộ thành viên của `A`. Đổi lại, một lớp có thể `implements` nhiều interface cùng lúc.
+
+Để diễn đạt rõ ý định "đây chỉ là hợp đồng, không được kế thừa triển khai từ bên ngoài library", Dart 3 cung cấp `abstract interface class`:
+
+```dart
+abstract interface class Identifiable {
+  String get id;
+}
+```
+
+Khi `Task` khai báo `class Task implements Identifiable`, trình biên dịch bảo đảm `Task` chắc chắn cung cấp getter `String get id;` (trường `final String id;` tự động thỏa mãn getter này).
+
+<Callout type="info" title="Về các class modifier khác trong Dart 3">
+  Từ Dart 3.0, ngoài `abstract interface class`, ngôn ngữ còn có các modifier như `base`, `final`, `interface`, `sealed` và `mixin class` để kiểm soát quyền kế thừa qua ranh giới library. Ở mức nền tảng này, bạn chỉ cần nắm `abstract interface class` cho hợp đồng API và để dành `sealed` cho bài [Records, patterns và sealed classes](/docs/dart/records-va-patterns/). Khi xây package dùng chung cho nhiều nhóm, bạn có thể tra bảng đầy đủ tại [Dart Class Modifiers](https://dart.dev/language/class-modifiers).
+</Callout>
+
+### Khi nào chọn extends và khi nào chọn implements
+
+| Tiêu chí | `extends` | `implements` |
+| --- | --- | --- |
+| Kế thừa code và trường dữ liệu | Có, dùng lại thân hàm và gọi được `super` | Không, phải triển khai lại mọi thành viên công khai |
+| Số lượng áp dụng cho một lớp | Tối đa 1 lớp cha | Nhiều interface cùng lúc |
+| Mức độ ràng buộc giữa hai lớp | Chặt — đổi lớp cha dễ ảnh hưởng lớp con | Lỏng — chỉ ràng buộc theo chữ ký API |
+| Phù hợp khi nào | Biến thể chia sẻ trạng thái và hành vi (`RecurringTask extends Task`) | Hợp đồng dịch vụ, repository, mock/fake trong unit test |
+
+**Lập trường mặc định mình khuyên dùng:** ưu tiên `implements` với `abstract interface class` cho ranh giới giữa các tầng (repository, API client, storage) để dễ thay thế và dễ viết test. Chỉ dùng `extends` khi lớp con thực sự là một phiên bản chuyên biệt hóa của lớp cha và chia sẻ phần lớn hành vi nội bộ. Nếu chỉ muốn tái sử dụng một khối hàm nhỏ mà không muốn tạo quan hệ cha–con chặt, hãy cân nhắc composition (giữ đối tượng phụ làm một trường) hoặc `mixin` ở phần sau.
+
+## Generics và ràng buộc kiểu an toàn
+
+Giả sử tuần sau ứng dụng của bạn không chỉ lưu `Task` mà còn lưu thêm `Project` hay `Note`. Nếu không dùng generics, bạn sẽ đứng trước hai lựa chọn đều khó chịu: hoặc copy-paste thành `TaskRepository`, `ProjectRepository`, `NoteRepository` giống hệt nhau; hoặc gom thành một lớp lưu `Map<String, Object>` (hay `dynamic`) rồi tự ép kiểu mỗi lần đọc ra.
+
+### Loại bỏ ép kiểu thủ công bằng generic có ràng buộc
+
+**Generics** cho phép lớp hoặc hàm nhận một **type parameter** (tham số kiểu, thường đặt là `T`) để trình biên dịch kiểm tra kiểu tại thời điểm biên dịch thay vì chờ tới lúc chạy. Quan trọng hơn, bạn có thể gắn **type bound** (ràng buộc kiểu) bằng `T extends Identifiable` để yêu cầu mọi kiểu truyền vào `T` đều phải có `id`.
+
+So sánh hai phiên bản dưới đây để thấy chính xác generics thay đổi những gì trong lớp kho lưu trữ:
+
+```code-diff
+title: Nâng cấp kho lưu trữ từ Object sang generic có ràng buộc Identifiable
+language: dart
+view: split
+contextLines: 3
+before:
+  label: Lưu Object thủ công
+  code: |-
+    class InMemoryStore {
+      final Map<String, Object> _items = {};
+
+      void save(String id, Object item) {
+        _items[id] = item;
+      }
+
+      Object? findById(String id) => _items[id];
+    }
+after:
+  label: Generic có ràng buộc kiểu
+  code: |-
+    abstract interface class Identifiable {
+      String get id;
+    }
+
+    class InMemoryRepository<T extends Identifiable> {
+      final Map<String, T> _items = {};
+
+      void save(T item) {
+        _items[item.id] = item;
+      }
+
+      T? findById(String id) => _items[id];
+    }
+```
+
+Nhìn kỹ hai thay đổi mang lại giá trị lớn nhất ở phiên bản bên phải:
+
+- **Khóa sai kiểu ngay lúc viết code:** Với `InMemoryStore`, lời gọi `store.save('T1', 'một chuỗi bất kỳ')` hoàn toàn hợp lệ với trình biên dịch, và lỗi chỉ bùng ra khi nơi khác ép kiểu `store.findById('T1') as Task`. Với `InMemoryRepository<Task>`, truyền một `String` vào `repo.save(...)` sẽ báo lỗi biên dịch ngay lập tức.
+- **Dùng được thuộc tính của `T` ngay bên trong lớp generic:** Vì đã ràng buộc `T extends Identifiable`, phương thức `save(T item)` không cần nhận thêm tham số `id` rời rạc mà đọc thẳng `item.id`. Người gọi không thể vô tình lưu `Task` có `id: 'T1'` dưới khóa `'T2'`.
+
+Kết hợp cả interface và generics, bạn có một hợp đồng kho lưu trữ gọn và tổng quát cho toàn bộ mô hình:
+
+```dart
+abstract interface class Repository<T extends Identifiable> {
+  void save(T item);
+  T? findById(String id);
+  List<T> findAll();
+}
+
+class InMemoryRepository<T extends Identifiable> implements Repository<T> {
+  final Map<String, T> _items = {};
+
+  @override
+  void save(T item) {
+    _items[item.id] = item;
+  }
+
+  @override
+  T? findById(String id) => _items[id];
+
+  @override
+  List<T> findAll() => List.unmodifiable(_items.values);
+}
+```
+
+Để ý dòng `List.unmodifiable(_items.values)`: ngoài encapsulation bằng `_items`, việc trả về danh sách bất biến ngăn code gọi bên ngoài vô tình gọi `repo.findAll().clear()` rồi tưởng mình đã xóa dữ liệu thật (hoặc làm hỏng danh sách dùng chung).
+
+### Kiểu generic vẫn còn ở runtime
+
+Nếu bạn quen Java hoặc TypeScript, hãy chú ý một đặc điểm rất hay của Dart: **generics trong Dart là reified**, nghĩa là tham số kiểu `T` vẫn được giữ lại khi chương trình đang chạy, không bị xóa sạch (type erasure) sau khi biên dịch.
+
+Nhờ vậy, biểu thức `erased is Repository<Task>` khi biến `erased` có kiểu tĩnh là `Object` vẫn phân biệt được đúng `true` với `Repository<Task>` và `false` với `Repository<RecurringTask>`. Thậm chí bên trong lớp generic, bạn có thể dùng trực tiếp `$T` để in ra tên kiểu thật (`Task`) vào log.
+
+## Mixin có mục đích và ranh giới với kế thừa constructor
+
+Quay lại yêu cầu cuối cùng của bài toán: bạn muốn ghi lại nhật ký mỗi lần `save` được gọi trên repository, và muốn tái sử dụng hành vi ghi log đó cho nhiều repository khác nhau (trên RAM, trên file, hay repository cho `Note`).
+
+Nếu dùng `extends`, bạn sẽ phải tạo nhánh kế thừa mới cho từng loại kho lưu trữ (`AuditedInMemoryRepo`, `AuditedFileRepo`...), rất nhanh phình to khi thêm tính năng thứ hai như đo thời gian hoặc đếm lượt gọi. Đó là đúng việc dành cho **`mixin`**: một khối hành vi độc lập được ghép vào lớp khác bằng từ khóa `with`.
+
+### Gắn thêm hành vi chéo bằng mixin và từ khóa on
+
+Hãy xem `AuditLogMixin`: nó không hoạt động lơ lửng trên mọi đối tượng bất kỳ, mà chỉ có ý nghĩa khi gắn vào một `Repository<T>`. Bạn diễn đạt điều kiện đó bằng từ khóa `on`:
+
+```dart
+mixin AuditLogMixin<T extends Identifiable> on Repository<T> {
+  final List<String> _logs = [];
+
+  List<String> get logs => List.unmodifiable(_logs);
+
+  @override
+  void save(T item) {
+    super.save(item);
+    _logs.add('SAVE $T#${item.id}');
+  }
+}
+
+class AuditedTaskRepository extends InMemoryRepository<Task>
+    with AuditLogMixin<Task> {}
+```
+
+Mệnh đề `on Repository<T>` làm hai việc cùng lúc: thứ nhất, trình biên dịch chỉ cho phép những lớp đã là `Repository<T>` (kế thừa hoặc triển khai `Repository<T>`) được gắn `with AuditLogMixin<T>`; thứ hai, nó cho phép thân mixin gọi `super.save(item)` một cách an toàn kiểu để chạy logic lưu gốc rồi mới ghi log.
+
+Sơ đồ dưới đây gom toàn bộ quan hệ giữa `extends`, `implements`, `with` và `on` trong mô hình nhiệm vụ để bạn thấy rõ từng mũi tên mang ý nghĩa gì:
+
+```d2 title="Quan hệ giữa extends, implements, with và on trong mô hình nhiệm vụ"
+direction: right
+
+identifiable: Identifiable\n(abstract interface)
+task: Task\n(_status, constructors)
+recurring: RecurringTask\n(+ intervalDays)
+
+repo: Repository<T>\n(abstract interface)
+in_mem: InMemoryRepository<T>\n(_items Map)
+audit: AuditLogMixin<T>\n(_logs, không có constructor)
+audited: AuditedTaskRepository
+
+task -> identifiable: implements
+recurring -> task: extends (kế thừa trạng thái + hàm)
+
+in_mem -> repo: implements (chỉ lấy hợp đồng)
+audit -> repo: on (yêu cầu lớp nền là Repository<T>) {
+  style.stroke-dash: 4
+}
+audited -> in_mem: extends
+audited -> audit: with (ghép hành vi ghi log)
+```
+
+Nhìn vào sơ đồ, bạn có thể tách rạch ròi vai trò của ba mũi tên: `extends` mang theo trạng thái và triển khai từ một lớp cha duy nhất; `implements` chỉ buộc tuân thủ hợp đồng API; còn `with` chèn thêm một lớp hành vi vào chuỗi gọi `super` mà không cần sửa `InMemoryRepository<T>`.
+
+### Mixin không phải đa kế thừa constructor
+
+Đây là hiểu nhầm phổ biến nhất khi mới làm quen với `mixin`. Nhiều người nghĩ `class A extends B with C, D` là cách Dart hỗ trợ đa kế thừa đầy đủ giống C++. **Không phải như vậy.**
+
+Một `mixin` trong Dart **không được phép khai báo generative constructor** và cũng **không được dùng `extends`**. Nếu bạn thử viết một mixin nhận cấu hình qua constructor như sau:
+
+```dart
+// KHÔNG biên dịch được:
+mixin BadMixin {
+  final String prefix;
+  BadMixin(this.prefix); // Lỗi: Mixins can't declare constructors.
+}
+```
+
+Trình phân tích tĩnh của Dart sẽ báo ngay hai lỗi: trường `final` chưa được khởi tạo (`final_not_initialized`) và mixin không được khai báo constructor (`mixin_declares_constructor`).
+
+Vậy khi một hành vi tái sử dụng *thực sự cần* nhận đối tượng cấu hình từ bên ngoài (chẳng hạn một `Logger`, `Clock` hoặc tiền tố cấu hình), bạn nên làm thế nào? Có hai cách sạch và đúng thiết kế:
+
+- **Dùng composition (khuyên dùng mặc định):** Đừng ép nó thành mixin. Hãy truyền `Logger` vào constructor của repository và gọi nó bên trong lớp, hoặc bọc repository bằng một lớp wrapper (`AuditedRepository<T>` nhận `Repository<T>` qua constructor).
+- **Hoặc khai báo getter trừu tượng trên mixin:** Nếu vẫn muốn giữ dạng mixin, để mixin khai báo `String get logPrefix;` rồi lớp chủ (như `AuditedTaskRepository`) nhận `logPrefix` qua constructor của chính nó và cài đặt getter đó.
+
+Nói ngắn gọn: dùng `mixin` cho **hành vi bổ sung gọn, ít hoặc không cần tham số khởi tạo** (như ghi log đơn giản, thông báo thay đổi kiểu `ChangeNotifier`, hay gắn `TickerProviderStateMixin` trong Flutter). Hễ thấy mình muốn truyền dependency vào constructor, đó là dấu hiệu nên chuyển sang composition.
+
+### Thứ tự ghép mixin quyết định hàm nào được gọi
+
+Khi một lớp ghép nhiều mixin bằng `with TagA, TagB`, Dart áp dụng **linearization** (tuyến tính hóa: xếp các mixin thành một chuỗi kế thừa thẳng hàng theo đúng thứ tự viết). Nếu cả hai mixin cùng `@override` một phương thức, **mixin đứng sau sẽ chạy trước ở lớp ngoài cùng**, và lời gọi `super` bên trong nó sẽ chuyển tiếp lùi về mixin đứng ngay trước nó.
+
+Hãy xem ví dụ nhỏ sau:
+
+```dart
+class Base {
+  String label() => 'Base';
+}
+
+mixin TagA on Base {
+  @override
+  String label() => '${super.label()} -> TagA';
+}
+
+mixin TagB on Base {
+  @override
+  String label() => '${super.label()} -> TagB';
+}
+
+class OrderAB extends Base with TagA, TagB {}
+class OrderBA extends Base with TagB, TagA {}
+```
+
+Khi chạy, `OrderAB().label()` trả về `Base -> TagA -> TagB` (vì `TagB` bọc ngoài `TagA`, gọi `super.label()` xuống `TagA` rồi xuống `Base`), còn `OrderBA().label()` trả về `Base -> TagB -> TagA`. Nắm quy tắc "đứng sau bọc ngoài đứng trước" giúp bạn đọc chuỗi `@override` trong Flutter mà không bị đoán mò.
+
+## Lỗi dễ gặp khi thiết kế lớp trong Dart
+
+Trước khi viết code thật, hãy điểm qua năm bẫy hay gặp nhất để tránh mất thời gian gỡ lỗi:
+
+<Callout type="warn" title="1. Tưởng dấu gạch dưới _ ẩn thuộc tính theo phạm vi class">
+  Nếu bạn đặt `class Task` và hàm `main()` chung một file, `task._status` vẫn truy cập được bình thường vì phạm vi private của Dart tính theo library (file). Luôn tách model ra file riêng khi muốn khóa quyền truy cập nội bộ.
+</Callout>
+
+<Callout type="warn" title="2. Dùng assert để kiểm tra dữ liệu đầu vào thay vì throw">
+  Chạy `dart run` mặc định hoặc build Flutter ở chế độ release sẽ bỏ qua hoàn toàn mọi câu lệnh `assert(...)`. Với tiêu đề rỗng, số ngày lặp âm hay JSON thiếu trường, hãy ném `ArgumentError` hoặc `FormatException` rõ ràng.
+</Callout>
+
+- **Quên rằng `implements` không kế thừa `final` field hay thân hàm mặc định:** Khi viết `class MockTask implements Task`, bạn phải cài đặt lại mọi trường và phương thức công khai của `Task` (kể cả `id`, `title`, `status`, `start()`, `complete()`) và không thể gọi `super`. Nếu muốn mượn lại cài đặt có sẵn, dùng `extends`.
+- **Cố truyền dependency qua constructor của `mixin`:** Mixin không có generative constructor. Thay vì dùng biến `late` dễ gây lỗi quên khởi tạo lúc chạy, hãy đổi sang composition (nhận dependency qua constructor của lớp chính).
+- **Khai báo generic không có ràng buộc rồi phải ép kiểu ngược lại:** Nếu viết `class InMemoryRepository<T>` mà thiếu `extends Identifiable`, bên trong `save(T item)` bạn không thể đọc `item.id` mà sẽ bị cám dỗ ép `item as Identifiable` — vừa mất an toàn kiểu vừa đẩy lỗi sang lúc chạy.
+
+## Tự kiểm chứng bằng Dart CLI
+
+Bạn không cần tạo cả dự án Flutter để kiểm nghiệm toàn bộ kiến thức trong bài. Chỉ cần hai file Dart nhỏ trong một thư mục tạm để thấy cả encapsulation liên file, `extends`, `implements`, generics và `mixin` chạy cùng nhau.
+
+<Steps>
+<Step>
+
+### Tạo hai file trong thư mục tạm
+
+Tạo thư mục tạm bất kỳ (ví dụ `/tmp/dart-task-demo`) và lưu hai file sau. Việc tách `task_model.dart` và `main.dart` là có chủ đích để encapsulation bằng `_status` có hiệu lực thật.
+
+**File `task_model.dart`:**
+
+```dart
+enum TaskStatus { todo, inProgress, done }
+
+abstract interface class Identifiable {
+  String get id;
+}
+
+class Task implements Identifiable {
+  @override
+  final String id;
+  final String title;
+  final bool isUrgent;
+  TaskStatus _status;
+
+  Task({
+    required this.id,
+    required String title,
+    this.isUrgent = false,
+    TaskStatus status = TaskStatus.todo,
+  })  : title = title.trim().isEmpty
+            ? throw ArgumentError.value(title, 'title', 'Tiêu đề không được để trống')
+            : title.trim(),
+        _status = status;
+
+  Task.urgent({required String id, required String title})
+      : this(id: id, title: title, isUrgent: true);
+
+  factory Task.fromMap(Map<String, Object?> map) {
+    final id = map['id'];
+    final title = map['title'];
+    if (id is! String || title is! String) {
+      throw const FormatException('Thiếu trường id hoặc title kiểu String');
+    }
+    return Task(
+      id: id,
+      title: title,
+      isUrgent: map['isUrgent'] == true,
+    );
+  }
+
+  TaskStatus get status => _status;
+
+  void start() {
+    if (_status == TaskStatus.done) {
+      throw StateError('Không thể bắt đầu lại nhiệm vụ đã hoàn thành');
+    }
+    _status = TaskStatus.inProgress;
+  }
+
+  void complete() {
+    _status = TaskStatus.done;
+  }
+
+  @override
+  String toString() =>
+      'Task(id: $id, title: "$title", urgent: $isUrgent, status: ${_status.name})';
+}
+
+class RecurringTask extends Task {
+  final int intervalDays;
+
+  RecurringTask({
+    required super.id,
+    required super.title,
+    required this.intervalDays,
+    super.isUrgent,
+  }) {
+    if (intervalDays <= 0) {
+      throw ArgumentError.value(intervalDays, 'intervalDays', 'Phải lớn hơn 0');
+    }
+  }
+
+  @override
+  String toString() => '${super.toString()} [lặp mỗi $intervalDays ngày]';
+}
+
+abstract interface class Repository<T extends Identifiable> {
+  void save(T item);
+  T? findById(String id);
+  List<T> findAll();
+}
+
+class InMemoryRepository<T extends Identifiable> implements Repository<T> {
+  final Map<String, T> _items = {};
+
+  @override
+  void save(T item) {
+    _items[item.id] = item;
+  }
+
+  @override
+  T? findById(String id) => _items[id];
+
+  @override
+  List<T> findAll() => List.unmodifiable(_items.values);
+}
+
+mixin AuditLogMixin<T extends Identifiable> on Repository<T> {
+  final List<String> _logs = [];
+
+  List<String> get logs => List.unmodifiable(_logs);
+
+  @override
+  void save(T item) {
+    super.save(item);
+    _logs.add('SAVE $T#${item.id}');
+  }
+}
+
+class AuditedTaskRepository extends InMemoryRepository<Task>
+    with AuditLogMixin<Task> {}
+```
+
+**File `main.dart`:**
+
+```dart
+import 'task_model.dart';
+
+void main() {
+  final repo = AuditedTaskRepository();
+
+  final normal = Task(id: 'T1', title: '  Viết test cho repository  ');
+  final urgent = Task.urgent(id: 'T2', title: 'Sửa lỗi crash khi mở màn hình');
+  final fromJson = Task.fromMap({
+    'id': 'T3',
+    'title': 'Cập nhật tài liệu',
+    'isUrgent': true,
+  });
+  final weekly = RecurringTask(
+    id: 'T4',
+    title: 'Dọn branch cũ',
+    intervalDays: 7,
+  );
+
+  normal.start();
+  urgent.complete();
+
+  for (final task in [normal, urgent, fromJson, weekly]) {
+    repo.save(task);
+  }
+
+  print('Tổng số nhiệm vụ: ${repo.findAll().length}');
+  print('Tìm T2: ${repo.findById('T2')}');
+  print('Tìm T4: ${repo.findById('T4')}');
+  print('Audit logs: ${repo.logs}');
+
+  final Object erased = repo;
+  print('is Repository<Task>: ${erased is Repository<Task>}');
+  print('is Repository<RecurringTask>: ${erased is Repository<RecurringTask>}');
+}
+```
+
+</Step>
+<Step>
+
+### Chạy phân tích tĩnh và thực thi
+
+Chạy `dart analyze` trước để bảo đảm không có cảnh báo kiểu, sau đó chạy `dart run main.dart`. Kết quả dưới đây được ghi nhận trực tiếp trên Dart SDK 3.14.0:
+
+```terminal-session
+title: Phân tích tĩnh và chạy ví dụ mô hình nhiệm vụ
+description: Kết quả quan sát trên Dart SDK 3.14.0 trong thư mục chứa hai file task_model.dart và main.dart.
+context:
+  kind: local
+  label: Dart CLI
+  cwd: /tmp/dart-task-demo
+steps:
+  - id: analyze
+    title: Kiểm tra kiểu và phân tích tĩnh
+    command: dart analyze .
+    outputs:
+      - stream: stdout
+        text: |-
+          Analyzing dart-task-demo...
+          No issues found!
+    expected: Không có lỗi hoặc cảnh báo nào từ Dart analyzer.
+    exitCode: 0
+  - id: run
+    title: Chạy chương trình CLI
+    command: dart run main.dart
+    outputs:
+      - stream: stdout
+        text: |-
+          Tổng số nhiệm vụ: 4
+          Tìm T2: Task(id: T2, title: "Sửa lỗi crash khi mở màn hình", urgent: true, status: done)
+          Tìm T4: Task(id: T4, title: "Dọn branch cũ", urgent: false, status: todo) [lặp mỗi 7 ngày]
+          Audit logs: [SAVE Task#T1, SAVE Task#T2, SAVE Task#T3, SAVE Task#T4]
+          is Repository<Task>: true
+          is Repository<RecurringTask>: false
+    expected: Tiêu đề của T1 được tự động bỏ khoảng trắng thừa, RecurringTask lưu được vào Repository<Task>, AuditLogMixin ghi đủ 4 mục log và kiểm tra generic ở runtime trả kết quả chính xác.
+    exitCode: 0
+```
+
+</Step>
+<Step>
+
+### Thử cố tình làm sai để thấy trình biên dịch chặn lỗi
+
+Để chắc chắn bạn đã nắm cơ chế chứ không chỉ chạy qua ví dụ đúng, hãy thử lần lượt ba thay đổi nhỏ rồi chạy lại `dart analyze .`:
+
+1. **Kiểm tra encapsulation liên file:** Thêm dòng `print(normal._status);` vào `main.dart`. Analyzer sẽ báo lỗi `undefined_getter` vì `_status` bị khóa trong `task_model.dart`.
+2. **Kiểm tra ràng buộc nghiệp vụ lúc chạy:** Gọi `urgent.start();` ngay sau `urgent.complete();` và chạy `dart run main.dart`. Chương trình sẽ ném `StateError` thay vì âm thầm đưa nhiệm vụ đã hoàn thành quay về `inProgress`.
+3. **Kiểm tra giới hạn của mixin:** Thử thêm `AuditLogMixin(this.prefix);` vào `AuditLogMixin` trong `task_model.dart`. Analyzer sẽ lập tức chặn bằng lỗi `mixin_declares_constructor`.
+
+</Step>
+</Steps>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+Nếu muốn tra cứu chi tiết hơn về từng cú pháp trên tài liệu chính thức của Dart:
+
+- [Classes — dart.dev](https://dart.dev/language/classes) (lớp, thành viên instance và implicit interfaces)
+- [Constructors — dart.dev](https://dart.dev/language/constructors) (initializer list, redirecting, `super` parameters và `factory`)
+- [Extend a class — dart.dev](https://dart.dev/language/extend) (kế thừa và `@override`)
+- [Generics — dart.dev](https://dart.dev/language/generics) (type parameters, ràng buộc kiểu và reified generics)
+- [Mixins — dart.dev](https://dart.dev/language/mixins) (cú pháp `mixin`, mệnh đề `on` và thứ tự áp dụng)
+- [Class modifiers — dart.dev](https://dart.dev/language/class-modifiers) (tham khảo đầy đủ các modifier của Dart 3 khi cần kiểm soát API thư viện)
+
+Khi đã vững cách mô hình hóa lớp và hợp đồng kiểu, bài tiếp theo sẽ giúp bạn biểu diễn các nhánh trạng thái nghiệp vụ gọn và an toàn hơn bằng `records`, `patterns` và `sealed` classes.
+
+<Cards>
+  <Card
+    title="Hàm và collections"
+    href="/docs/dart/ham-va-collections/"
+    description="Ôn lại tham số có tên, hàm bậc cao và thao tác trên List, Set, Map."
+  />
+  <Card
+    title="Records, patterns và sealed classes"
+    href="/docs/dart/records-va-patterns/"
+    description="Dùng destructuring và kiểm tra exhaustiveness để biểu diễn các nhánh trạng thái nghiệp vụ."
+  />
+  <Card
+    title="Repository và ViewModel"
+    href="/docs/du-lieu-va-kien-truc/repository-va-view-model/"
+    description="Xem cách áp dụng interface Repository và tách tầng dữ liệu trong ứng dụng Flutter thực tế."
+  />
+</Cards>

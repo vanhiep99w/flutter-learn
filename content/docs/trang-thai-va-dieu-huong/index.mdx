@@ -3,20 +3,145 @@ title: "Trạng thái và điều hướng"
 description: "Đi từ state cục bộ đến dữ liệu chia sẻ và route hỗ trợ deep link."
 ---
 
-Đây là trang khung của nhóm **Trạng thái và điều hướng**.
+Làm xong vài màn hình tĩnh đầu tiên, bạn bắt đầu nối các tương tác thật: gõ vào ô tìm kiếm, chọn chip lọc công việc, đánh dấu hoàn thành rồi chạm vào một mục để mở `/tasks/2?tab=notes`. Lúc này, câu hỏi khó không còn là cú pháp `setState()` viết thế nào, mà là **mỗi mảnh dữ liệu đang đổi kia nên thuộc về lớp nào**. Nếu dồn hết vào một kho toàn cục, widget không liên quan sẽ vẽ lại thừa và tài nguyên dễ bị rò rỉ; nếu giữ tất cả trong `StatefulWidget`, widget anh em không đọc được và chỉ cần bấm F5 trên trình duyệt hay mở từ deep link (đường dẫn mở thẳng vào một màn hình sâu trong ứng dụng) là mất sạch ngữ cảnh.
+
+Nhóm bài **Trạng thái và điều hướng** giúp bạn tách rạch ròi ba lớp trạng thái đó và nối chúng lại thành một luồng thống nhất. Thay vì học thuộc API rời rạc hay cài ngay thư viện quản lý state từ ngày đầu, bạn sẽ đi lần lượt qua vòng đời `StatefulWidget`, chia sẻ state bằng công cụ có sẵn của Flutter SDK, tiêu chí chọn Provider, Riverpod hay BLoC, rồi khép lại bằng `Navigator` và `go_router`.
+
+<Callout type="info" title="Điều kiện đọc và mốc đầu ra của nhóm">
+  Nhóm này giả định bạn đã nắm mô hình cây widget ở bài [Widget, Element và BuildContext](/docs/giao-dien/widget-tree/) và xử lý bất đồng bộ cơ bản ở bài [Future, async/await và Stream](/docs/dart/future-va-stream/). Đọc xong bốn bài, bạn sẽ tự phân loại được mọi biến trạng thái vào **UI state**, **shared state** hoặc **route state**, quản lý vòng đời và `dispose()` an toàn, biết khi nào SDK là đủ so với cài package ngoài, và thiết kế được tuyến đường hỗ trợ deep link.
+</Callout>
 
 ## Mục lục
 
-- [Phạm vi dự kiến](#phạm-vi-dự-kiến)
-- [Các bài trong nhóm](#các-bài-trong-nhóm)
+- [Phân biệt UI state, shared state và route state](#phân-biệt-ui-state-shared-state-và-route-state)
+  - [Bóc tách từng biến state trên luồng bảng công việc](#bóc-tách-từng-biến-state-trên-luồng-bảng-công-việc)
+  - [So sánh nhanh và nguyên tắc chọn lớp mặc định](#so-sánh-nhanh-và-nguyên-tắc-chọn-lớp-mặc-định)
+- [Lộ trình bốn bài trong nhóm](#lộ-trình-bốn-bài-trong-nhóm)
+  - [Các bài trong nhóm](#các-bài-trong-nhóm)
+  - [Nên bắt đầu từ bài nào?](#nên-bắt-đầu-từ-bài-nào)
+- [Lỗi dễ gặp khi xếp nhầm lớp state](#lỗi-dễ-gặp-khi-xếp-nhầm-lớp-state)
+- [Tự kiểm trước khi sang Dữ liệu và kiến trúc](#tự-kiểm-trước-khi-sang-dữ-liệu-và-kiến-trúc)
+- [Bước tiếp theo](#bước-tiếp-theo)
 
-## Phạm vi dự kiến
+## Phân biệt UI state, shared state và route state
 
-Đi từ state cục bộ đến dữ liệu chia sẻ và route hỗ trợ deep link.
+Tài liệu chính thức của Flutter thường chia trạng thái làm hai nhóm lớn là **ephemeral state** (state cục bộ) và **app state** (state ứng dụng). Khi ứng dụng có nhiều màn hình, hỗ trợ Flutter Web hoặc đón deep link từ bên ngoài, mình khuyên tách thêm một lớp thứ ba là **route state** để không trộn trạng thái điều hướng vào chung kho dữ liệu giao diện.
 
-## Các bài trong nhóm
+### Bóc tách từng biến state trên luồng bảng công việc
 
-- [StatefulWidget và vòng đời](/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/) — Dùng setState, keys và các callback vòng đời để giữ trạng thái đúng chỗ.
-- [State chia sẻ](/docs/trang-thai-va-dieu-huong/state-chia-se/) — Phân biệt state cục bộ và state ứng dụng, từ InheritedWidget đến ChangeNotifier.
-- [Chọn cách quản lý state](/docs/trang-thai-va-dieu-huong/chon-state-management/) — So sánh Provider, Riverpod và Bloc theo phạm vi, vòng đời và khả năng kiểm thử.
-- [Navigator, go_router và deep link](/docs/trang-thai-va-dieu-huong/navigator-va-go-router/) — So sánh điều hướng bằng stack với route khai báo, bao gồm đường dẫn sâu.
+Hãy ghép trực tiếp các ví dụ được mở chi tiết xuyên suốt bốn bài trong nhóm thành một tình huống quen thuộc: bạn mở bảng công việc của một workspace, gõ từ khóa vào ô tìm kiếm, chọn chip lọc trên `FilterBar` để thu gọn `TaskList`, rồi chạm vào công việc số `2` để đi tới địa chỉ `/tasks/2?tab=notes` trên màn hình chi tiết `TaskDetailScreen`.
+
+Nhìn trên cùng một luồng đó, mỗi mảnh dữ liệu có phạm vi đọc và vòng đời hoàn toàn khác nhau:
+
+- **UI state (state cục bộ / ephemeral state):** chỉ đúng một widget cần biết và có thể bỏ đi ngay khi widget rời khỏi cây. Ở bài 1, đó là `TextEditingController` của ô tìm kiếm và bộ hẹn giờ `Timer` dùng để **debounce** (chờ người dùng ngừng gõ 300 ms mới gọi tải dữ liệu) bên trong `TodoListPanel`, cùng những chi tiết như ô input đang focus hay một mục đang mở rộng. Đặt chúng ngay trong `StatefulWidget` và dọn sạch trong `dispose()` giúp phạm vi ảnh hưởng nhỏ nhất.
+- **Shared state (state chia sẻ):** từ hai widget trở lên cần đọc hoặc cùng cập nhật một **source of truth** (nguồn sự thật duy nhất). Ở bài 1 và bài 2, đó là `workspaceId` truyền qua `WorkspaceScope` (`InheritedWidget`), bộ lọc `TaskFilter` và danh sách `_tasks` dùng chung giữa `FilterBar` với `TaskList`, hay cờ đang tải và thông báo lỗi trong `TaskBoardController` và `OrderListController` ở bài 3. Lưu ý một ranh giới quan trọng: shared state ở tầng UI chỉ giữ trạng thái sẵn sàng cho màn hình hiển thị, còn nguồn dữ liệu bền vững và chiến lược cache thuộc về `Repository`.
+- **Route state (state điều hướng / URL):** phần thông tin cho biết *người dùng đang ở vị trí nào* và phải dựng lại được khi bấm nút Back/Forward, tải lại trang bằng F5 trên Web hay mở thẳng từ deep link. Ở bài 4, đó là mã công việc `2` nằm ở **path parameter** (`/tasks/:id`), tab đang mở `notes` nằm ở **query parameter** (`?tab=notes`) và cấu trúc ngăn xếp lồng nhau `[/, /tasks/2]`. Nhờ giữ `taskId` trên URL rồi để màn hình chi tiết tự tra bản ghi từ kho dữ liệu dùng chung, `/tasks/2?tab=notes` chạy y hệt dù bạn đi từ danh sách hay mở từ một đường link bên ngoài.
+
+Sơ đồ dưới đây nối ba lớp trạng thái trên đúng luồng `/tasks/2?tab=notes`, cho thấy lớp nào sở hữu dữ liệu nào và tương ứng với bài học nào trong nhóm.
+
+```d2 title="Ba lớp state phối hợp trên luồng bảng công việc và /tasks/2?tab=notes"
+direction: right
+
+route: "1. Route state (Bài 4)\nGoRouter / URL" {
+  url: "URL: /tasks/2?tab=notes\npath: id = 2\nquery: tab = notes"
+  stack: "Ngăn xếp tuyến lồng nhau\n[/, /tasks/2]"
+}
+
+shared: "2. Shared state (Bài 2 & 3)\nController / Store" {
+  scope: "WorkspaceScope / TaskBoardController\n_tasks, TaskFilter, isLoading, error"
+  repo: "Ranh giới Repository & Cache\n(Nhóm Dữ liệu và kiến trúc)"
+  scope -> repo: "Đọc/ghi qua interface"
+}
+
+ui: "3. UI state cục bộ (Bài 1)\nStatefulWidget" {
+  local: "TodoListPanel / Form cục bộ\nTextEditingController, Timer debounce,\nfocus, vị trí cuộn"
+}
+
+route -> shared: "Truyền taskId để tra bản ghi\nvà chọn tab mặc định"
+shared -> ui: "Cấp dữ liệu hiển thị\nqua ListenableBuilder / Inherited*"
+ui -> shared: "Gửi sự kiện lọc, đổi tên,\ntick hoàn thành"
+ui -> route: "Gọi context.go('/tasks/2?tab=notes')\nhoặc context.push(...)"
+```
+
+Điểm đáng chú ý trên sơ đồ là **không có một lớp nào thay thế được hai lớp còn lại**. `GoRouter` không lưu danh sách công việc hay trạng thái gõ dở trong ô tìm kiếm; `TaskBoardController` không tự quản lý nút Back/Forward của trình duyệt; còn `StatefulWidget` không phải nơi lưu dữ liệu cho cả ứng dụng đọc chung.
+
+### So sánh nhanh và nguyên tắc chọn lớp mặc định
+
+Khi đứng trước một biến mới trong tính năng sắp viết, bạn có thể đối chiếu nhanh theo bảng dưới đây để xếp nó vào đúng chỗ ngay từ đầu:
+
+| Tiêu chí | UI state (ephemeral) | Shared state | Route state (URL / navigation) |
+| --- | --- | --- | --- |
+| **Ai cần đọc?** | Đúng một widget duy nhất | Hai widget trở lên hoặc nhiều màn hình | Router, thanh địa chỉ Web, hệ điều hành khi mở deep link |
+| **Sống đến khi nào?** | Gắn chặt với vòng đời `State` của widget | Theo tổ tiên chung, tính năng hoặc phiên đăng nhập | Theo lịch sử điều hướng và đường dẫn hiện tại |
+| **Khôi phục được qua URL / F5?** | Không cần | Tự tải lại hoặc đọc từ cache/repository | **Có** — đây là lý do chính để đặt lên URL |
+| **Ví dụ trong loạt bài** | `TextEditingController`, `Timer` debounce, trạng thái mở/đóng cục bộ | `WorkspaceScope`, `TaskFilter`, `_tasks`, `OrderListController` | `/tasks/:id`, `?tab=notes`, ngăn xếp `[/, /tasks/2]` |
+| **Công cụ mặc định** | `StatefulWidget` + `setState()` | Lift state up, `ValueNotifier` / `ChangeNotifier`, `InheritedNotifier` (rồi mới tới Provider / Riverpod / BLoC) | `go_router` cho màn hình có URL; `Navigator` cho dialog, sheet và màn hình chọn tạm thời |
+
+Một biến có thể đổi lớp khi yêu cầu sản phẩm thay đổi. Hôm nay tab đang chọn trong màn hình chi tiết chỉ cần nhớ khi màn hình đang mở, nên nó là UI state; ngày mai sản phẩm muốn chia sẻ đường link trỏ thẳng tới tab ghi chú `/tasks/2?tab=notes`, lúc đó nó chuyển thành route state.
+
+Nói ngắn gọn về quy tắc mặc định: **bắt đầu ở UI state cục bộ gần nơi dùng nhất; chỉ nâng lên shared state khi xuất hiện widget thứ hai thật sự cần đọc; chỉ đưa lên URL những định danh và tham số góc nhìn cần chia sẻ hoặc khôi phục lại trang**.
+
+## Lộ trình bốn bài trong nhóm
+
+Bốn bài trong nhóm đi theo chiều mở rộng dần phạm vi của trạng thái: khởi đầu từ bên trong một `StatefulWidget`, mở rộng ra chia sẻ giữa nhiều widget bằng Flutter SDK, bước sang bài toán chọn kiến trúc và thư viện cho quy mô lớn hơn, rồi nối các màn hình lại với nhau bằng điều hướng và deep link.
+
+### Các bài trong nhóm
+
+1. [StatefulWidget và vòng đời](/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/) — Dùng `setState`, `Key` và các callback vòng đời (`initState`, `didChangeDependencies`, `didUpdateWidget`, `dispose`) để giữ UI state đúng chỗ, đọc `InheritedWidget` đúng thời điểm và chặn kết quả bất đồng bộ cũ đè dữ liệu mới.
+2. [State chia sẻ](/docs/trang-thai-va-dieu-huong/state-chia-se/) — Phân biệt state cục bộ và state ứng dụng trên cùng ví dụ bảng công việc, đi từ lift state up sang `ValueNotifier`, `ChangeNotifier`, `ListenableBuilder`, `InheritedNotifier` và quy tắc sở hữu `dispose()`.
+3. [Chọn cách quản lý state](/docs/trang-thai-va-dieu-huong/chon-state-management/) — Tách UI state khỏi `Repository` và cache, nắm lộ trình nâng cấp từng nấc từ SDK và so sánh Provider, Riverpod, BLoC theo phạm vi, vòng đời và khả năng kiểm thử.
+4. [Navigator, go_router và deep link](/docs/trang-thai-va-dieu-huong/navigator-va-go-router/) — So sánh điều hướng ngăn xếp bằng `Navigator` với route khai báo qua `go_router`, thiết kế đường dẫn `/tasks/:id?tab=...`, xử lý nút Back khi mở deep link, chiến lược URL trên Web và lỗi route.
+
+### Nên bắt đầu từ bài nào?
+
+Không nhất thiết lúc nào cũng phải đọc lại từ đầu nếu bạn đã vững một phần nền tảng. Mình gợi ý điểm vào theo đúng vấn đề bạn đang vướng:
+
+- **Mới làm quen với state trong Flutter:** Đọc tuần tự từ bài 1 đến bài 4. Hai bài đầu tạo nền tảng về `Element`, `BuildContext`, `InheritedWidget` và `ChangeNotifier`, giúp bài 3 và bài 4 dễ hiểu hơn rất nhiều.
+- **Đã dùng quen `setState()` nhưng hay gặp lỗi vòng đời hoặc bất đồng bộ:** Đọc kỹ bài 1 ở phần `didChangeDependencies`, `mounted` sau `await` và chặn request cũ đè mới, sau đó đi tiếp bài 2.
+- **Đang phân vân cài Provider, Riverpod hay BLoC cho dự án mới:** Đọc bài 2 (ít nhất phần `ChangeNotifier` và `InheritedNotifier`) rồi sang bài 3 để có tiêu chí đánh đổi trước khi thêm dependency.
+- **Cần làm URL `/tasks/:id`, Flutter Web hoặc deep link Android/iOS:** Có thể nhảy thẳng sang bài 4, nhưng vẫn nên giữ nguyên tắc tách route state khỏi shared state ở mục trên.
+
+Khi cần đối chiếu nguyên bản từ đội ngũ Flutter, bốn tài liệu chính thức tương ứng trực tiếp với nhóm bài này là [Differentiate between ephemeral state and app state](https://docs.flutter.dev/data-and-backend/state-mgmt/ephemeral-vs-app), [List of state management approaches](https://docs.flutter.dev/data-and-backend/state-mgmt/options), [Guide to app architecture](https://docs.flutter.dev/app-architecture/guide) và [Navigation and routing](https://docs.flutter.dev/ui/navigation) (cùng trang gói [`go_router`](https://pub.dev/packages/go_router) trên pub.dev).
+
+## Lỗi dễ gặp khi xếp nhầm lớp state
+
+<Callout type="warn" title="Đừng biến một lớp state thành nơi chứa mọi thứ">
+  Hai thái cực hay làm dự án Flutter rối nhanh nhất là nhét cả `TextEditingController` lẫn đường dẫn màn hình vào một store toàn cục, hoặc ngược lại, truyền nguyên đối tượng dữ liệu qua `Navigator` và `state.extra` rồi giả định người dùng luôn đi từ màn hình danh sách vào. Cả hai đều vỡ ngay khi tính năng mở rộng sang nhiều màn hình, Web hoặc deep link.
+</Callout>
+
+- **Đẩy UI state cục bộ lên store toàn cục:** Đưa bộ điều khiển ô nhập liệu (`TextEditingController`), bộ hẹn giờ `Timer` hay vị trí cuộn lên state chia sẻ khiến vòng đời `dispose()` bị lệch khỏi widget hiển thị, dễ rò rỉ tài nguyên và gây rebuild lan rộng.
+- **Giữ vị trí màn hình trong shared state thay vì route state:** Nếu chỉ lưu `selectedTaskId` trong một `ChangeNotifier` mà không phản ánh lên URL, người dùng Flutter Web bấm F5 sẽ quay về trang đầu, nút Back trình duyệt không hoạt động đúng và bạn không thể gửi link `/tasks/2` cho người khác.
+- **Phụ thuộc hoàn toàn vào `state.extra` để truyền bản ghi chính:** Truyền cả `TaskItem` qua `extra` có vẻ tiện lúc bấm từ danh sách, nhưng khi mở thẳng `/tasks/2` từ thông báo hoặc tải lại trang, `extra` trở thành `null`. Hãy đưa `id` lên URL và đọc dữ liệu thật từ store hoặc repository.
+- **Lưu lặp derived state (trạng thái suy ra từ state gốc):** Ví dụ lưu thêm biến `_filteredTasks` bên cạnh `_tasks` và `_filter`. Mỗi lần thêm một thao tác sửa hoặc xóa công việc, bạn lại phải nhớ cập nhật hai chỗ; để `_filteredTasks` là getter tính trực tiếp từ nguồn sự thật duy nhất sẽ gọn và ít lệch hơn.
+- **Cài package state management trước khi tách ranh giới `Repository`:** Nếu logic gọi HTTP, parse JSON và kiểm tra cache hết hạn vẫn nằm lẫn trong controller UI, việc đổi giữa Provider, Riverpod hay BLoC sẽ buộc bạn viết lại cả tầng dữ liệu.
+
+## Tự kiểm trước khi sang Dữ liệu và kiến trúc
+
+Trước khi chuyển sang nhóm [Dữ liệu và kiến trúc](/docs/du-lieu-va-kien-truc/), hãy lấy một màn hình có thật bạn đang định làm (ví dụ danh sách sản phẩm có ô tìm kiếm, bộ lọc danh mục và trang chi tiết `/products/:id?tab=reviews`) rồi tự rà bốn mốc sau:
+
+1. **Gán nhãn được mọi biến trạng thái:** Bạn liệt kê được danh sách biến của màn hình và chỉ rõ biến nào là UI state cục bộ, biến nào là shared state, biến nào là route state và phần nào thuộc về `Repository`.
+2. **Chỉ rõ chủ sở hữu `dispose()`:** Với mỗi `TextEditingController`, `Timer`, `ChangeNotifier` hay `GoRouter`, bạn xác định được đúng nơi khởi tạo và nơi hủy tương ứng (ai tạo thì người đó dọn, không khởi tạo bên trong `build()`).
+3. **Bảo vệ được đường chạy bất đồng bộ:** Bạn giải thích được vì sao kiểm tra `mounted` sau `await` là cần thiết nhưng chưa đủ để chặn request cũ về muộn đè dữ liệu mới.
+4. **Kiểm tra được kịch bản mở thẳng từ deep link:** Nếu người dùng nhảy thẳng vào `/tasks/2?tab=notes` (hoặc `/tasks/999` không tồn tại) mà không đi qua màn hình danh sách, ứng dụng vẫn dựng đúng ngăn xếp quay lại và xử lý gọn trường hợp thiếu dữ liệu.
+
+## Bước tiếp theo
+
+Nếu bạn học theo đúng lộ trình của nhóm, hãy bắt đầu từ bài vòng đời `StatefulWidget` để nắm chắc nền tảng trước khi mở rộng phạm vi chia sẻ state. Nếu bạn đã quen quản lý state và muốn xử lý URL/deep link ngay, bạn có thể nhảy tới bài `go_router`, hoặc chuyển sang nhóm **Dữ liệu và kiến trúc** khi đã vượt qua đủ bốn mốc tự kiểm ở trên.
+
+<Cards>
+  <Card
+    title="StatefulWidget và vòng đời"
+    href="/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/"
+    description="Bài 1 trong nhóm: làm chủ setState, keys, các callback vòng đời và an toàn bất đồng bộ."
+  />
+  <Card
+    title="Navigator, go_router và deep link"
+    href="/docs/trang-thai-va-dieu-huong/navigator-va-go-router/"
+    description="Bài 4 trong nhóm: chuyển từ Navigator stack sang route khai báo và xử lý deep link."
+  />
+  <Card
+    title="Dữ liệu và kiến trúc"
+    href="/docs/du-lieu-va-kien-truc/"
+    description="Nhóm kế tiếp: kết nối HTTP/JSON, lưu trữ cục bộ, tách Repository/ViewModel và cache offline."
+  />
+</Cards>

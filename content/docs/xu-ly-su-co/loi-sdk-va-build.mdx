@@ -3,8 +3,669 @@ title: "Lỗi SDK, Gradle và Xcode"
 description: "Đọc log và kiểm tra đồng bộ SDK, toolchain và cấu hình bản build."
 ---
 
-Đọc log và kiểm tra đồng bộ SDK, toolchain và cấu hình bản build.
+Bạn vừa pull code mới, nâng Android Studio/Xcode hoặc đổi sang máy khác, gõ `flutter run` hay `flutter build` thì terminal đổ ra hàng trăm dòng đỏ — hoặc thậm chí báo không tìm thấy lệnh `flutter` hay không thấy thiết bị. Phản xạ phổ biến nhất là chạy ngay `flutter clean`, xóa sạch thư mục cache rồi chạy `flutter upgrade` cho hết lỗi. Làm vậy thường xóa mất dấu vết ban đầu, kéo thêm biến số mới vào sự cố và biến một lỗi cấu hình 5 phút thành buổi gỡ rối hàng giờ.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Bài này là **runbook** (sổ tay xử lý sự cố từng bước) giúp bạn khoanh vùng lỗi môi trường và lỗi build theo đúng thứ tự: **chụp dữ kiện trước khi dọn -> đọc lỗi gốc đầu tiên -> kiểm tra `flutter doctor -v` -> rẽ đúng nhánh `PATH`, thiết bị, dependency hoặc toolchain theo target -> quyết định xử lý tại chỗ hay escalation**.
+
+<Callout type="info" title="Phạm vi áp dụng và môi trường kiểm chứng">
+  Dùng bài này khi lệnh CLI không chạy, không nhận thiết bị, `flutter pub get` thất bại hoặc quá trình biên dịch native (Gradle, Xcode, Web, Desktop) dừng lỗi. Nếu ứng dụng đã build và chạy được nhưng sai giao diện, sai state hoặc giật/tăng RAM, hãy chuyển sang [Debug với Flutter DevTools](/docs/xu-ly-su-co/devtools/), [Lỗi layout và state thường gặp](/docs/xu-ly-su-co/loi-layout-va-state/) hoặc [Jank và bộ nhớ](/docs/xu-ly-su-co/jank-va-memory/).
+
+  Các lệnh CLI (`which -a`, `flutter doctor -v`, `flutter devices`, `flutter config --list`, `flutter analyze --suggestions`, `flutter clean --help`), cấu trúc file template Gradle Kotlin DSL và kịch bản lỗi `dart pub get` trong bài đã được kiểm chứng cục bộ trên **Linux x64** với **Flutter 3.50.1** và **Dart 3.14.0**. Các lệnh đặc thù của **Windows** và **macOS/Xcode** được đối chiếu trực tiếp từ tài liệu chính thức của Flutter và Dart, chưa chạy build thực tế trên hai hệ điều hành đó trong phiên kiểm chứng này.
 </Callout>
+
+## Mục lục
+
+- [Nguyên tắc dừng tay trước khi sửa môi trường](#nguyên-tắc-dừng-tay-trước-khi-sửa-môi-trường)
+- [Thu thập dữ kiện trước khi chạy flutter clean](#thu-thập-dữ-kiện-trước-khi-chạy-flutter-clean)
+- [Khoanh vùng từ lỗi đầu tiên và flutter doctor](#khoanh-vùng-từ-lỗi-đầu-tiên-và-flutter-doctor)
+  - [Tìm lỗi gốc đầu tiên trong log dài](#tìm-lỗi-gốc-đầu-tiên-trong-log-dài)
+  - [Đọc kết quả flutter doctor theo đúng target](#đọc-kết-quả-flutter-doctor-theo-đúng-target)
+- [Xử lý sai PATH và lệch phiên bản SDK](#xử-lý-sai-path-và-lệch-phiên-bản-sdk)
+- [Xử lý lỗi không thấy thiết bị](#xử-lý-lỗi-không-thấy-thiết-bị)
+- [Xử lý lỗi dependency resolution](#xử-lý-lỗi-dependency-resolution)
+- [Khoanh vùng lỗi build theo nền tảng đích](#khoanh-vùng-lỗi-build-theo-nền-tảng-đích)
+  - [Android với Gradle, JDK, AGP và Kotlin](#android-với-gradle-jdk-agp-và-kotlin)
+  - [iOS và macOS với Xcode, Swift Package Manager và CocoaPods](#ios-và-macos-với-xcode-swift-package-manager-và-cocoapods)
+  - [Web và Desktop khi thiếu toolchain hoặc dùng sai thư viện](#web-và-desktop-khi-thiếu-toolchain-hoặc-dùng-sai-thư-viện)
+- [Khi nào được dùng flutter clean và cách hoàn tác an toàn](#khi-nào-được-dùng-flutter-clean-và-cách-hoàn-tác-an-toàn)
+- [Khi nào cần escalation và gói dữ kiện bàn giao](#khi-nào-cần-escalation-và-gói-dữ-kiện-bàn-giao)
+  - [Năm tiêu chí cần chuyển cấp xử lý](#năm-tiêu-chí-cần-chuyển-cấp-xử-lý)
+  - [Dữ kiện cần gửi kèm và thông tin bắt buộc phải che](#dữ-kiện-cần-gửi-kèm-và-thông-tin-bắt-buộc-phải-che)
+- [Lỗi dễ gặp khi tự xử lý sự cố SDK và build](#lỗi-dễ-gặp-khi-tự-xử-lý-sự-cố-sdk-và-build)
+- [Bước tự kiểm](#bước-tự-kiểm)
+  - [Kiểm tra PATH và lọc flutter doctor theo đúng target](#kiểm-tra-path-và-lọc-flutter-doctor-theo-đúng-target)
+  - [Chạy kiểm tra ma trận tương thích trên dự án tạm](#chạy-kiểm-tra-ma-trận-tương-thích-trên-dự-án-tạm)
+  - [Luyện đọc lỗi gốc của Pub solver từ một xung đột có kiểm soát](#luyện-đọc-lỗi-gốc-của-pub-solver-từ-một-xung-đột-có-kiểm-soát)
+  - [Thực hành lưu log trước khi flutter clean và dọn sạch thư mục tạm](#thực-hành-lưu-log-trước-khi-flutter-clean-và-dọn-sạch-thư-mục-tạm)
+- [Tài liệu tham khảo và bài tiếp theo](#tài-liệu-tham-khảo-và-bài-tiếp-theo)
+
+## Nguyên tắc dừng tay trước khi sửa môi trường
+
+Trước khi gõ bất kỳ lệnh dọn dẹp hay nâng cấp nào, bạn cần chốt ba ranh giới an toàn. Mục tiêu của runbook là **thay đổi từng biến số một** để biết chính xác bước nào làm bản build xanh trở lại, đồng thời giữ nguyên bằng chứng nếu phải bàn giao cho đồng đội hoặc DevOps.
+
+<Callout type="error" title="Ba thao tác KHÔNG làm theo phản xạ">
+  1. **Không chạy `flutter clean` trước khi lưu log lỗi và cấu hình hiện tại.** Lệnh này xóa `build/` và `.dart_tool/`, cuốn theo file cấu hình sinh tự động, log tạm và cả thư mục symbols release nếu bạn lưu trong `build/`.
+  2. **Không xóa cache toàn cục** như `~/.pub-cache`, `%LOCALAPPDATA%\Pub\Cache`, `~/.gradle/caches`, `~/Library/Developer/Xcode/DerivedData` hay `~/.cocoapods` khi chưa có bằng chứng rõ ràng rằng cache bị hỏng. Xóa sạch cache vừa không chữa được lỗi cấu hình trong repo, vừa buộc máy tải lại hàng gigabyte gói cài đặt và ảnh hưởng đến các dự án khác trên cùng máy.
+  3. **Không chạy `flutter upgrade` hoặc `flutter pub upgrade --major-versions`** trong lúc đang chữa build đỏ. Nâng đồng loạt SDK và toàn bộ thư viện sẽ làm thay đổi ma trận tương thích với đồng đội lẫn CI, khiến bạn không còn phân biệt được đâu là lỗi gốc và đâu là lỗi mới sinh ra.
+</Callout>
+
+## Thu thập dữ kiện trước khi chạy flutter clean
+
+Khi bản build thất bại, bước đầu tiên không phải là sửa file mà là **đóng băng hiện trạng** bằng các lệnh chỉ đọc. Toàn bộ bước này mất chưa tới một phút nhưng giúp bạn đối chiếu chính xác với máy đồng đội hoặc log trên CI.
+
+Phiên lệnh dưới đây gom 5 lệnh kiểm tra chỉ đọc chạy ngay tại thư mục gốc của dự án Flutter. Kết quả minh họa bên dưới được rút gọn và ẩn đường dẫn người dùng từ phiên chạy thực tế trên Linux x64 (Flutter 3.50.1, Dart 3.14.0).
+
+```terminal-session
+title: Chụp hiện trạng môi trường và dự án trước khi sửa hay chạy flutter clean
+description: Kết quả đã ẩn tên tài khoản cục bộ từ phiên chạy thực tế trên Flutter 3.50.1 và Dart 3.14.0 (Linux x64); dùng để đối chiếu cấu trúc tín hiệu cần đọc.
+context:
+  kind: local
+  label: Thư mục dự án Flutter (macOS / Linux)
+  cwd: ~/work/my_flutter_app
+steps:
+  - id: check-path
+    title: Kiểm tra binary flutter và dart đang được gọi
+    command: which -a flutter dart
+    outputs:
+      - stream: stdout
+        text: |-
+          /home/dev/flutter/bin/flutter
+          /home/dev/flutter/bin/dart
+        annotations:
+          - id: same-bin
+            title: Cùng một thư mục SDK
+            description: Cả flutter và dart đều phải trỏ vào cùng thư mục flutter/bin; nếu dart nằm ở /usr/bin hoặc Homebrew, bạn đang bị lệch SDK.
+            ranges: [[1, 2]]
+    expected: Dòng đầu tiên của flutter và dart nằm chung một thư mục bin của Flutter SDK.
+    exitCode: 0
+  - id: doctor-verbose
+    title: Ghi lại báo cáo chi tiết flutter doctor -v
+    command: flutter doctor -v
+    outputs:
+      - stream: stdout
+        collapsed: true
+        text: |-
+          [✓] Flutter (Channel stable, 3.50.1, on Ubuntu 26.04.1 LTS, locale en_US.UTF-8)
+              • Flutter version 3.50.1 on channel stable at /home/dev/flutter
+              • Dart version 3.14.0
+              • Feature flags: ..., enable-swift-package-manager, ...
+          [✓] Android toolchain - develop for Android devices (Android SDK version 36.0.0)
+              • Android SDK at /home/dev/Android/Sdk
+              ! Multiple adb binaries found. This can cause conflicts and device detection issues:
+                  - /home/dev/Android/Sdk/platform-tools/adb
+                  - /usr/lib/android-sdk/platform-tools/adb
+              • Java binary at: /home/dev/.local/opt/android-studio/jbr/bin/java
+              • Java version OpenJDK Runtime Environment (build 25.0.4.1)
+              • All Android licenses accepted.
+          [✓] Chrome - develop for the web
+          [✗] Linux toolchain - develop for Linux desktop
+              ✗ clang++ is required for Linux development.
+        annotations:
+          - id: multi-adb
+            title: Cảnh báo hai bản adb
+            description: Dấu chấm than trong Android toolchain giải thích ngay tình trạng mất kết nối thiết bị hoặc adb tự khởi động lại.
+            ranges: [[7, 9]]
+          - id: unrelated-linux
+            title: Dấu đỏ ngoài target hiện tại
+            description: Nếu bạn chỉ build Android hoặc Web, bỏ qua mục Linux toolchain thay vì cài thêm công cụ không liên quan.
+            ranges: [[14, 15]]
+    expected: Xác định đúng channel, bản Flutter/Dart, đường dẫn JDK/Android SDK và chỉ ghi nhận lỗi thuộc target đang build.
+    exitCode: 0
+  - id: analyze-suggestions
+    title: Kiểm tra ma trận tương thích Java, Gradle, AGP và Kotlin
+    command: flutter analyze --suggestions
+    outputs:
+      - stream: stdout
+        text: |-
+          ┌───────────────────────────────────────────────────────────────────────────┐
+          │ General Info                                                              │
+          │ [✓] App Name: my_flutter_app                                              │
+          │ [✓] Supported Platforms: android, ios, web, macos, linux, windows         │
+          │ [✓] Java/Gradle/KGP/Android Gradle Plugin: compatible java/gradle/agp/kgp │
+          └───────────────────────────────────────────────────────────────────────────┘
+        annotations:
+          - id: gradle-matrix
+            title: Kiểm tra tương thích tự động của Flutter CLI
+            description: Nếu dòng này báo không tương thích, bạn có ngay căn cứ chỉnh đúng cặp Java/Gradle/AGP/KGP thay vì đoán mò.
+            ranges: [[5, 5]]
+    expected: Xác nhận nhanh cấu hình dự án và mức tương thích Java/Gradle/AGP/KGP.
+    exitCode: 0
+  - id: git-snapshot
+    title: Kiểm tra thay đổi cục bộ và lưu log lỗi đầy đủ ra tệp
+    command: |-
+      git rev-parse --short HEAD && git status --short
+      flutter build apk --debug -v > /tmp/flutter-build-error.log 2>&1
+    description: Đổi lệnh flutter build apk --debug sang đúng lệnh đang lỗi của bạn (ví dụ flutter build ios --no-codesign hoặc flutter build web). Trên Windows PowerShell, thay phần chuyển hướng bằng *> $env:TEMP\flutter-build-error.log.
+    expected: Có commit SHA hiện tại, danh sách file đang sửa dở và một tệp log đầy đủ chứa cả stdout lẫn stderr trước khi bạn thử bất kỳ chỉnh sửa nào.
+```
+
+Ngoài tệp log, hãy giữ lại bản sao hoặc kiểm tra trạng thái Git của 4 tệp cấu hình phản ánh trực tiếp bản build: `pubspec.lock`, `android/gradle/wrapper/gradle-wrapper.properties`, `android/settings.gradle.kts` (hoặc `settings.gradle`) và `ios/Podfile.lock` (nếu dự án có CocoaPods). Khi có đủ các dữ kiện này trong tay, bạn mới bắt đầu khoanh vùng.
+
+## Khoanh vùng từ lỗi đầu tiên và flutter doctor
+
+Một lỗi môi trường hoặc cấu hình thường kéo theo một chuỗi dài các thông báo lỗi nối tiếp. Để không đi vòng, hãy đi theo đúng nhánh quyết định từ triệu chứng đầu tiên cho tới lớp nguyên nhân tương ứng.
+
+```d2 title="Luồng khoanh vùng sự cố SDK, thiết bị và build theo đúng target"
+direction: down
+
+start: "Lệnh flutter lỗi hoặc build thất bại\n(Đã lưu log -v và flutter doctor -v)"
+
+path_check: "Gõ flutter / dart có chạy đúng bản SDK?" {shape: diamond}
+fix_path: "Nhánh 1: Sửa PATH & đồng bộ SDK\n(terminal, pubspec.yaml, IDE)"
+
+device_check: "Lỗi là không thấy thiết bị / emulator?" {shape: diamond}
+fix_device: "Nhánh 2: Kiểm tra flutter devices\n(adb / devicectl / flutter config)"
+
+pub_check: "Lỗi xảy ra ngay ở bước pub get / Dart?" {shape: diamond}
+fix_pub: "Nhánh 3: Dependency resolution\n(pub deps, pub outdated, environment.sdk)"
+
+target_split: "Lỗi nằm ở bước build native theo target nào?" {shape: diamond}
+fix_android: "Nhánh 4A: Android\n(JDK, Gradle Wrapper, AGP, Kotlin, compileSdk)"
+fix_ios: "Nhánh 4B: iOS / macOS\n(xcode-select, SwiftPM/CocoaPods, Signing)"
+fix_web_desk: "Nhánh 4C: Web / Desktop\n(dart:io, Chrome, CMake/VS C++ toolchain)"
+
+clean_gate: "Đã sửa đúng nguyên nhân nhưng\nartifact cũ trong build/ còn kẹt?" {shape: diamond}
+scoped_clean: "Chạy flutter clean có kiểm soát\nrồi flutter pub get và build lại"
+escalate: "Chuyển cấp (Escalation)\nkèm gói dữ kiện đã che thông tin nhạy cảm"
+
+start -> path_check
+path_check -> fix_path: "Không"
+path_check -> device_check: "Có"
+
+device_check -> fix_device: "Có"
+device_check -> pub_check: "Không"
+
+pub_check -> fix_pub: "Có"
+pub_check -> target_split: "Không"
+
+target_split -> fix_android: "Android"
+target_split -> fix_ios: "iOS / macOS"
+target_split -> fix_web_desk: "Web / Desktop"
+
+fix_android -> clean_gate
+fix_ios -> clean_gate
+fix_web_desk -> clean_gate
+
+clean_gate -> scoped_clean: "Có"
+clean_gate -> escalate: "Vẫn lỗi / thuộc CI, mạng, quyền ký"
+scoped_clean -> escalate: "Vẫn lỗi trên cùng dữ kiện"
+```
+
+Sơ đồ trên chỉ có một mục tiêu: **không nhảy thẳng vào bước xóa cache hay đoán sửa cấu hình Android/iOS khi các tầng phía trên (`PATH`, thiết bị, `pub get`) chưa sạch**. Hãy đi tuần tự từ trên xuống; hễ tầng nào có lỗi thì dừng lại xử lý dứt điểm tầng đó trước.
+
+### Tìm lỗi gốc đầu tiên trong log dài
+
+Trong log của Gradle hoặc Xcode, 20 dòng cuối màn hình gần như luôn là **lỗi hệ quả** (*cascade error* — lỗi phát sinh chỉ vì bước phía trước đã thất bại). Ví dụ kinh điển là dòng `Gradle task assembleDebug failed with exit code 1` ở cuối màn hình: dòng đó chỉ cho biết Gradle dừng lại, hoàn toàn không nói lý do vì sao nó dừng.
+
+Để tìm **lỗi gốc đầu tiên**, bạn đọc tệp log vừa lưu theo đúng 4 giai đoạn nối tiếp của một lần build Flutter:
+
+1. **Giai đoạn chuẩn bị SDK và Pub**: tìm cụm `version solving failed`, `requires SDK version`, `SocketException` hoặc `HandshakeException`.
+2. **Giai đoạn biên dịch Dart (Frontend Server / Kernel)**: tìm dòng có đường dẫn `lib/...dart:<dòng>:<cột>: Error:` hoặc `Dart library 'dart:io' is not available`.
+3. **Giai đoạn build native Android (Gradle)**: tìm cụm đầu tiên bắt đầu bằng `FAILURE: Build failed with an exception.` rồi đọc ngay khối `* What went wrong:` và dòng `Caused by:` sâu nhất phía dưới.
+4. **Giai đoạn build native iOS/macOS (Xcode / SwiftPM / CocoaPods)**: tìm dòng `error:` đầu tiên trước khối `** BUILD FAILED **` (thường chứa tên file `.swift`, `.m`, `Podfile`, hoặc thông báo `Signing for "Runner" requires a development team`).
+
+Nếu tệp log dài vài nghìn dòng, lọc nhanh mốc lỗi đầu tiên trước khi đọc toàn bộ:
+
+```bash
+# macOS / Linux: tìm 10 dòng quanh mốc lỗi đầu tiên trong tệp log đã lưu
+grep -nE -m 5 "version solving failed|FAILURE: Build failed|What went wrong:|Caused by:|\*\* BUILD FAILED \*\*|error:" /tmp/flutter-build-error.log
+```
+
+Sau khi có số dòng khớp đầu tiên, mở tệp log và đọc từ **10 dòng trước tới 30 dòng sau mốc đó**. Đừng xử lý lỗi thứ 5 khi lỗi thứ 1 chưa được giải quyết.
+
+### Đọc kết quả flutter doctor theo đúng target
+
+`flutter doctor -v` kiểm tra toàn bộ các toolchain mà Flutter hỗ trợ trên hệ điều hành hiện tại, **không lọc theo target bạn đang cần build**. Điều này khiến nhiều người thấy dấu `[✗]` rồi mất thời gian sửa sai chỗ. Dùng bảng sau để đối chiếu đúng mục cần xanh trước khi build:
+
+| Mục trong `flutter doctor -v` | Bắt buộc xanh cho target nào? | Tín hiệu quan trọng cần đọc trong chế độ `-v` |
+| --- | --- | --- |
+| **Flutter** | Mọi target | Channel (`stable`), phiên bản Flutter/Dart, đường dẫn SDK đang dùng, danh sách `Feature flags` (ví dụ `enable-swift-package-manager`). |
+| **Android toolchain** | Chỉ Android | Đường dẫn `Android SDK`, phiên bản `build-tools`, đường dẫn `Java binary` và phiên bản JDK, cảnh báo `Multiple adb binaries found`, trạng thái `Android licenses`. |
+| **Xcode** | Chỉ iOS và macOS (trên macOS) | Phiên bản Xcode, đường dẫn `xcode-select`, trạng thái CocoaPods (nếu dự án còn dùng CocoaPods). |
+| **Chrome** | Chỉ Web (khi chạy/debug trên Chrome) | Đường dẫn executable của Chrome (`CHROME_EXECUTABLE`). |
+| **Linux / Windows / macOS toolchain** | Chỉ ứng dụng Desktop của đúng OS đó | Thiếu `clang++`/`cmake`/`ninja`/`pkg-config` (Linux) hoặc Visual Studio C++ workload (Windows). |
+| **Connected device** | Khi cần chạy trực tiếp (`flutter run`) | Số thiết bị nhận diện được; không chặn lệnh đóng gói thuần như `flutter build apk` hay `flutter build web`. |
+| **Network resources** | Khi tải gói/SDK mới | Cảnh báo firewall, proxy hoặc không truy cập được `pub.dev` / `storage.googleapis.com`. |
+
+Nói ngắn gọn: **chỉ sửa mục `Flutter` cộng thêm đúng một mục toolchain của target bạn đang build**. Các dấu `[✗]` thuộc nền tảng khác hoàn toàn có thể để sau.
+
+## Xử lý sai PATH và lệch phiên bản SDK
+
+Lỗi `PATH` không chỉ xuất hiện dưới dạng `command not found`. Tình huống khó chịu hơn là lệnh `flutter` vẫn chạy, nhưng terminal gọi bản Flutter cài từ năm ngoái trong khi VS Code gọi bản mới, hoặc `dart` lại trỏ vào bản Dart cài độc lập qua Homebrew/apt/Chocolatey. Hệ quả là bạn nhận lỗi cú pháp Dart hoặc lỗi `requires SDK version` dù tin rằng mình đã cài đúng bản.
+
+Mở đúng tab hệ điều hành bạn đang dùng để kiểm tra thứ tự ưu tiên trong `PATH`:
+
+<Tabs items={['macOS và Linux', 'Windows (PowerShell)']}>
+  <Tab value="macOS và Linux">
+    ```bash
+    # Liệt kê TẤT CẢ bản flutter và dart tìm thấy theo thứ tự ưu tiên trong PATH
+    which -a flutter dart
+
+    # Xem từng mục trong PATH trên một dòng riêng
+    echo "$PATH" | tr ':' '\n'
+
+    # Kiểm tra SDK mà lệnh flutter hiện tại thực sự trỏ tới
+    flutter --version
+    ```
+
+    Mục tiêu đạt chuẩn: kết quả dòng đầu tiên của `flutter` và `dart` phải nằm trong **cùng một thư mục `<flutter_sdk>/bin`** (ví dụ `/home/dev/flutter/bin/flutter` và `/home/dev/flutter/bin/dart`). Nếu thấy `/opt/homebrew/bin/dart` hoặc `/usr/bin/dart` đứng trước, hãy di chuyển dòng `export PATH="<flutter_sdk>/bin:$PATH"` lên **sau cùng** trong `~/.zshrc` hoặc `~/.bashrc` (hoặc gỡ bản Dart cài lẻ nếu không cần dùng riêng), rồi mở cửa sổ terminal mới.
+  </Tab>
+  <Tab value="Windows (PowerShell)">
+    ```powershell
+    # Liệt kê tất cả bản flutter và dart tìm thấy trong PATH (dùng where.exe vì where là alias của Where-Object)
+    where.exe flutter
+    where.exe dart
+
+    # Xem từng mục trong PATH trên một dòng riêng
+    $env:Path -split ';'
+
+    # Kiểm tra phiên bản đang kích hoạt
+    flutter --version
+    ```
+
+    Mục tiêu đạt chuẩn: `flutter.bat` và `dart.bat` ở dòng đầu tiên phải cùng nằm trong `<flutter_sdk>\bin`. Ngoài ra, kiểm tra đường dẫn thư mục SDK không nằm trong thư mục yêu cầu quyền quản trị (như `C:\Program Files\`) và không chứa ký tự khoảng trắng gây lỗi cho các script native. Sau khi chỉnh **Environment Variables**, phải đóng và mở lại PowerShell/IDE để biến mới có hiệu lực.
+  </Tab>
+</Tabs>
+
+Khi `PATH` trên terminal đã chuẩn, hãy kiểm tra thêm **lệch bản SDK giữa terminal, repo và IDE** theo 3 điểm đối chiếu:
+
+1. **So `flutter --version` với `environment.sdk` trong `pubspec.yaml`**: nếu dự án yêu cầu `sdk: ^3.10.0` mà máy chạy Dart `3.8.x` (hoặc ngược lại, dự án cũ khóa `<3.5.0` còn máy chạy `3.14.0`), `flutter pub get` sẽ dừng ngay với thông báo `The current Dart SDK version is ...`.
+2. **So với tệp ghim SDK của nhóm**: kiểm tra xem repo có dùng công cụ quản lý nhiều phiên bản như `.fvmrc`, `.tool-versions` (asdf/mise) hoặc workflow CI (`.github/workflows/*.yml`) đang ghim phiên bản Flutter nào. Khi làm chung nhóm, chuyển đúng về bản SDK mà repo ghim thay vì tự nâng `pubspec.yaml`.
+3. **So đường dẫn SDK trong IDE**:
+   - **VS Code**: mở Settings tìm `dart.flutterSdkPath` và `dart.sdkPath`, bảo đảm không bị ghim cứng tới thư mục SDK cũ (nếu có đặt thủ công trong `.vscode/settings.json` hoặc User Settings).
+   - **Android Studio / IntelliJ**: vào **Settings -> Languages & Frameworks -> Flutter**, đối chiếu trường **Flutter SDK path** với đường dẫn in ra từ `which flutter` / `where.exe flutter`.
+
+## Xử lý lỗi không thấy thiết bị
+
+Trước khi kết luận dây cáp hỏng hay phải cài lại IDE, chạy hai lệnh sau để lấy danh sách thiết bị mà Flutter nhìn thấy:
+
+```bash
+# Tăng thời gian chờ lên 15 giây nếu thiết bị/emulator khởi động chậm
+flutter devices --device-timeout=15
+
+# Kiểm tra các máy ảo đã tạo nhưng chưa bật
+flutter emulators
+```
+
+Nếu thiết bị bạn cần vẫn không xuất hiện, chọn đúng tab nền tảng bên dưới để khoanh vùng từng lớp kết nối.
+
+<Tabs items={['Android', 'iOS (macOS)', 'Web và Desktop']}>
+  <Tab value="Android">
+    Chạy `adb devices -l` (Android Debug Bridge — công cụ cầu nối giữa máy tính và thiết bị/emulator Android) để đọc đúng trạng thái kết nối:
+
+    ```bash
+    adb devices -l
+    ```
+
+    Đối chiếu cột trạng thái cạnh mã thiết bị:
+
+    - **`unauthorized`**: điện thoại đã nhận cáp nhưng chưa bấm **Allow USB debugging** trên màn hình. Mở khóa điện thoại, tắt rồi bật lại **USB Debugging** trong **Developer Options**, cắm lại cáp và chấp nhận hộp thoại xác thực khóa RSA.
+    - **`offline`**: phiên daemon `adb` bị treo hoặc cáp truyền dữ liệu kém. Chạy `adb kill-server && adb start-server`, sau đó chạy lại `adb devices -l`; nếu vẫn `offline`, đổi cáp có truyền dữ liệu (không dùng cáp chỉ sạc) và cổng USB trực tiếp trên máy.
+    - **Danh sách trống hoàn toàn**:
+      1. Trên điện thoại, đổi chế độ kết nối USB từ *Charging only* sang **File Transfer (MTP)** hoặc **PTP**.
+      2. Kiểm tra lại mục `Android toolchain` trong `flutter doctor -v`. Nếu thấy cảnh báo **`! Multiple adb binaries found`**, hai bản `adb` khác phiên bản (thường một bản của Android SDK, một bản cài từ package manager hệ điều hành như `/usr/lib/android-sdk/platform-tools/adb`) đang tự tắt tiến trình của nhau. Gỡ bản `adb` thừa hoặc đảm bảo chỉ `$ANDROID_HOME/platform-tools` nằm trong `PATH`.
+      3. Trên Linux, nếu máy Android vẫn không hiện dù đã bật USB Debugging, kiểm tra quyền truy cập USB (`udev rules` cho nhà sản xuất thiết bị và nhóm `plugdev`).
+  </Tab>
+  <Tab value="iOS (macOS)">
+    Nhánh iOS chỉ chạy trên **macOS** cài đầy đủ Xcode. Dùng hai công cụ dòng lệnh của Apple để phân biệt lỗi phía Simulator hay phía iPhone thật:
+
+    ```bash
+    # Kiểm tra iOS Simulator đang mở hoặc khả dụng
+    xcrun simctl list devices available
+
+    # Kiểm tra thiết bị iOS thật kết nối qua Xcode (Xcode 15+)
+    xcrun devicectl list devices
+    ```
+
+    Kiểm tra tuần tự 4 điểm sau:
+
+    1. **Thiếu Simulator Runtime**: nếu `simctl` không có thiết bị nào, mở **Xcode -> Settings -> Components** (hoặc **Platforms** trên các bản Xcode cũ hơn) để tải runtime iOS Simulator tương ứng.
+    2. **Chưa bật Developer Mode trên iPhone thật** (từ iOS 16 trở lên): trên iPhone vào **Settings -> Privacy & Security -> Developer Mode**, bật lên và khởi động lại máy theo yêu cầu của iOS.
+    3. **Chưa tin cậy máy Mac**: rút cắm lại cáp, mở khóa iPhone và bấm **Trust This Computer**, sau đó mở **Xcode -> Window -> Devices and Simulators** để xác nhận Xcode đã hoàn tất bước ghép nối (*Prepare for development*).
+    4. **Gỡ lỗi không dây bị chặn bởi mạng**: khi không thấy iPhone qua Wi-Fi dù đã bật kết nối mạng trong Xcode, cắm cáp trực tiếp để loại trừ nguyên nhân cô lập client (*AP isolation*) trên mạng Wi-Fi văn phòng.
+  </Tab>
+  <Tab value="Web và Desktop">
+    Nếu không thấy `Chrome`, `Edge`, `Linux`, `macOS` hoặc `Windows` trong `flutter devices`, kiểm tra trước bảng cấu hình của Flutter CLI:
+
+    ```bash
+    flutter config --list
+    ```
+
+    - **Target bị tắt thủ công**: nếu thấy `enable-web: false` hoặc `enable-<os>-desktop: false`, bật lại đúng đích bạn cần (ví dụ `flutter config --enable-web`).
+    - **Không tìm thấy trình duyệt cho Web**: đặt biến môi trường `CHROME_EXECUTABLE` trỏ thẳng tới tệp thực thi của Chrome hoặc Chromium nếu bạn cài trình duyệt ở vị trí không mặc định (ví dụ `export CHROME_EXECUTABLE=/usr/bin/chromium` trên Linux).
+    - **Khác hệ điều hành cho Desktop**: Flutter không hỗ trợ biên dịch chéo ứng dụng Desktop sang OS khác. Bạn chỉ thấy đích `linux` trên Linux, `macos` trên macOS và `windows` trên Windows.
+  </Tab>
+</Tabs>
+
+## Xử lý lỗi dependency resolution
+
+**Dependency resolution** (giải ràng buộc phụ thuộc) là bước `flutter pub get` (gọi công cụ `dart pub`) chọn ra một bộ phiên bản thư viện thỏa mãn đồng thời mọi giới hạn trong `pubspec.yaml` của dự án và của tất cả gói bắc cầu (*transitive dependencies* — các gói mà thư viện bạn dùng phụ thuộc vào).
+
+Khi bước này thất bại, đừng vội chạy `flutter pub upgrade --major-versions` hay xóa `pubspec.lock`. Output của Pub solver đã chỉ thẳng cặp gói xung đột — bạn chỉ cần đọc từ cuối câu `Because ...` ngược lên để thấy hai điều kiện mâu thuẫn nhau. Ví dụ dưới đây là hai thông báo thật chạy trên **Dart 3.14.0**:
+
+```text
+# Trường hợp 1: lệch phiên bản Dart SDK trong pubspec.yaml
+The current Dart SDK version is 3.14.0.
+
+Because sdk_mismatch_demo requires SDK version >=3.0.0 <3.5.0, version solving failed.
+
+# Trường hợp 2: hai gói nội bộ / bên thứ ba đòi nguồn hoặc phiên bản xung đột
+Because every version of pkg_b from path depends on core_kit from hosted and conflict_demo depends on core_kit from path, pkg_b from path is forbidden.
+So, because conflict_demo depends on pkg_b from path, version solving failed.
+```
+
+Để truy ra gói nào đang ghim phiên bản cũ và kiểm soát tác động trước khi sửa `pubspec.yaml`, hãy đi theo phiên lệnh bên dưới.
+
+```terminal-session
+title: Khoanh vùng xung đột gói và xử lý có kiểm soát với flutter pub
+description: Các bước đọc đồ thị phụ thuộc trước khi chỉnh pubspec.yaml; tuyệt đối không chạy flutter pub cache clean theo phản xạ.
+context:
+  kind: local
+  label: Thư mục dự án Flutter
+  cwd: ~/work/my_flutter_app
+steps:
+  - id: pub-get
+    title: Chạy lại flutter pub get để đọc nguyên văn câu "Because ..."
+    command: flutter pub get
+    expected: Xác định chính xác tên 2 gói hoặc giới hạn environment.sdk đang mâu thuẫn nhau.
+  - id: pub-deps
+    title: Xem đường dẫn bắc cầu (khi dự án vẫn đang resolve được trước lúc nâng gói)
+    command: flutter pub deps --style=compact
+    description: Nếu xung đột xảy ra khi bạn vừa thêm một gói mới, tạm bỏ dòng mới thêm đó để chạy pub deps và xem gói nào đang ghim phiên bản cũ của thư viện dùng chung (ví dụ intl, http, collection).
+    expected: Nhìn rõ gói trực tiếp nào đang kéo theo phiên bản bị kẹt.
+  - id: pub-outdated
+    title: Xem cột Resolvable so với Latest trước khi quyết định nâng
+    command: flutter pub outdated
+    description: Cột Resolvable cho biết phiên bản cao nhất tương thích với ràng buộc hiện tại; cột Latest là bản mới nhất trên pub.dev nhưng có thể có breaking change.
+    expected: Chọn đúng 1 gói cần cập nhật thay vì nâng toàn bộ dự án.
+  - id: scoped-upgrade
+    title: Nâng có mục tiêu đúng gói liên quan (tùy chọn khi đã xác định rõ nguyên nhân)
+    command: flutter pub upgrade ten_goi_can_nang
+    warning: Kiểm tra git diff pubspec.lock ngay sau lệnh này; không dùng --major-versions khi đang chữa sự cố build.
+    expected: Chỉ gói liên quan và các gói phụ thuộc trực tiếp của nó thay đổi trong pubspec.lock.
+```
+
+Tùy bản chất xung đột bạn vừa đọc được, chọn hành động tương ứng trong bảng sau:
+
+| Nguyên nhân thấy trong log `pub get` | Hành động nên làm | Hành động cần tránh |
+| --- | --- | --- |
+| Lệch `environment.sdk` (`requires SDK version ...`) | Đổi về đúng bản Flutter SDK mà dự án ghim, hoặc chỉ sửa `environment.sdk` khi có kế hoạch nâng cấp toàn dự án. | Chạy `flutter upgrade` lên bản mới nhất trên máy cá nhân khi CI vẫn ở bản cũ. |
+| Hai gói đòi hai dải phiên bản khác nhau của một gói dùng chung (ví dụ `intl`) | Kiểm tra bằng `flutter pub outdated` xem gói nào đã có bản mới hỗ trợ dải phiên bản chung, rồi cập nhật đúng gói đó trong `pubspec.yaml`. | Xóa `pubspec.lock` rồi chạy `flutter pub upgrade --major-versions` làm nhảy phiên bản hàng chục gói khác. |
+| Một plugin bên thứ ba chưa kịp phát hành bản vá tương thích với gói mới | Tạm dùng khối `dependency_overrides` để **chẩn đoán hoặc gỡ nghẽn ngắn hạn**, ghi rõ comment lý do và đường dẫn issue upstream để gỡ bỏ sớm. | Giữ `dependency_overrides` lâu dài lên bản phát hành mà không có test — cơ chế này tắt kiểm tra tương thích phiên bản nên có thể gây lỗi lúc chạy hoặc lúc biên dịch. |
+| Lỗi đọc tệp/checksum bị hỏng trong thư mục cache (`FileSystemException`, `FormatException` bên trong `.pub-cache`) | Chạy `flutter pub cache repair` để tải lại và xác minh sạch các gói đã cache mà không xóa cấu trúc thiết lập khác. | Xóa thủ công toàn bộ `~/.pub-cache` khi lỗi thực ra là xung đột phiên bản trong `pubspec.yaml`. |
+
+## Khoanh vùng lỗi build theo nền tảng đích
+
+Khi `PATH` đúng, thiết bị sẵn sàng và `flutter pub get` đã xanh nhưng lệnh `flutter run` hoặc `flutter build` vẫn thất bại, lỗi lúc này nằm ở **lớp toolchain bản địa** của đúng target bạn đang biên dịch.
+
+### Android với Gradle, JDK, AGP và Kotlin
+
+Đa số lỗi build Android trong Flutter không đến từ code Dart mà đến từ **ma trận tương thích 4 thành phần** bị lệch nhau sau khi bạn cập nhật Android Studio, nâng Flutter hoặc thêm plugin mới:
+
+1. **JDK (Java Development Kit)**: hiển thị ở dòng `Java binary at` và `Java version` trong `flutter doctor -v`. Nếu máy cài nhiều JDK và Flutter chọn nhầm bản quá cũ hoặc quá mới (gây lỗi `UnsupportedClassVersionError` hoặc `Unsupported class file major version`), bạn chỉ định trực tiếp bằng `flutter config --jdk-dir="<duong_dan_jdk>"` (hoặc cài đặt Android Studio JBR chuẩn) thay vì cài đè lung tung.
+2. **Gradle Wrapper**: khai báo tại `android/gradle/wrapper/gradle-wrapper.properties` qua trường `distributionUrl`. Luôn dùng wrapper của chính dự án (`./gradlew`), không chạy lệnh `gradle` cài toàn cục bên ngoài.
+3. **Android Gradle Plugin (AGP)** và **Kotlin Gradle Plugin (KGP)**: khai báo trong khối `plugins { ... }` của `android/settings.gradle.kts` (trên dự án mẫu mới dùng Kotlin DSL) hoặc `android/settings.gradle` / `android/build.gradle` (trên dự án cũ dùng Groovy).
+4. **Thông số SDK Android của ứng dụng**: `compileSdk`, `minSdk`, `targetSdk` và `ndkVersion` trong `android/app/build.gradle.kts` (hoặc `android/app/build.gradle`). Ở template hiện hành, các giá trị này mặc định đọc từ Flutter SDK (`flutter.compileSdkVersion`, `flutter.minSdkVersion`, `flutter.ndkVersion`), nhưng một số plugin native có thể yêu cầu nâng `minSdk`, `compileSdk` hoặc ghim `ndkVersion` cụ thể.
+
+Khi gặp lỗi Gradle, thực hiện đúng 3 bước sau trước khi sửa file:
+
+1. Chạy `flutter analyze --suggestions` để kiểm tra ngay dòng `Java/Gradle/KGP/Android Gradle Plugin`.
+2. Nếu `flutter doctor -v` báo chưa chấp nhận giấy phép Android SDK, chạy `flutter doctor --android-licenses`.
+3. Lấy stack trace đầy đủ trực tiếp từ Gradle Wrapper trong thư mục `android/` để thấy dòng `Caused by:` gốc:
+
+```bash
+# macOS / Linux (chạy từ thư mục gốc dự án Flutter)
+(cd android && ./gradlew :app:assembleDebug --stacktrace)
+
+# Windows PowerShell (chạy từ thư mục gốc dự án Flutter)
+Push-Location android; .\gradlew.bat :app:assembleDebug --stacktrace; Pop-Location
+```
+
+Nếu lỗi báo một plugin yêu cầu phiên bản AGP hoặc Kotlin mới hơn phiên bản đang khai báo (và bạn đã kiểm tra bằng `flutter analyze --suggestions` cũng như đối chiếu `distributionUrl` trong `gradle-wrapper.properties` và bản JDK tương ứng), bạn chỉ cập nhật **đúng cặp phiên bản cần thiết** trong `android/settings.gradle.kts`.
+
+Ví dụ dưới đây **minh họa** một thay đổi có phạm vi hẹp trên `android/settings.gradle.kts` khi nâng đồng bộ AGP và Kotlin plugin theo yêu cầu của dự án (con số phiên bản chỉ để minh họa cú pháp; hãy dùng đúng bộ phiên bản tương thích với Flutter SDK và Gradle Wrapper của dự án bạn theo [hướng dẫn migration Java/Gradle của Flutter](https://docs.flutter.dev/release/breaking-changes/android-java-gradle-migration-guide)):
+
+```code-diff
+title: Minh họa cập nhật đồng bộ AGP và Kotlin trong android/settings.gradle.kts
+language: kotlin
+view: split
+before:
+  label: Trước khi đồng bộ
+  code: |-
+    plugins {
+        id("dev.flutter.flutter-plugin-loader") version "1.0.0"
+        id("com.android.application") version "8.7.3" apply false
+        id("org.jetbrains.kotlin.android") version "2.1.0" apply false
+    }
+after:
+  label: Sau khi đồng bộ (minh họa)
+  code: |-
+    plugins {
+        id("dev.flutter.flutter-plugin-loader") version "1.0.0"
+        id("com.android.application") version "8.9.1" apply false
+        id("org.jetbrains.kotlin.android") version "2.1.20" apply false
+    }
+```
+
+Sau khi sửa `android/settings.gradle.kts`, bạn bắt buộc phải kiểm tra tiếp `android/gradle/wrapper/gradle-wrapper.properties` (xem bản Gradle có hỗ trợ AGP mới chọn không) và chạy lại `flutter analyze --suggestions` trước khi build. Giữ phạm vi thay đổi nhỏ như vậy giúp bạn hoàn tác trong 1 giây bằng `git checkout -- android/settings.gradle.kts` nếu build thử không giải quyết được lỗi gốc.
+
+Hai lỗi Android nhỏ nhưng rất hay gặp khác:
+
+- **`flutter.sdk not set in local.properties` hoặc `SDK location not found`**: `android/local.properties` là tệp sinh riêng cho từng máy (được đưa vào `.gitignore`). Chạy lại `flutter pub get` để Flutter tự tái tạo `local.properties` theo `flutter.sdk` và `ANDROID_HOME` hiện tại; đừng commit tệp này vào Git.
+- **Khóa tệp trong `build/` trên Windows do Gradle daemon còn chạy**: dùng `flutter clean --stop-gradle` (đã lưu log trước) hoặc chạy `.\gradlew.bat --stop` trong thư mục `android/` thay vì xóa tay thư mục `~/.gradle/caches`.
+
+### iOS và macOS với Xcode, Swift Package Manager và CocoaPods
+
+Nhánh iOS và macOS có ranh giới hệ điều hành cứng: **bắt buộc dùng macOS cài Xcode đầy đủ** (không phải chỉ cài Command Line Tools). Trước khi đào sâu log build, kiểm tra hai lệnh sau trên máy Mac:
+
+```bash
+# Phải trỏ vào /Applications/Xcode.app/Contents/Developer
+# KHÔNG phải /Library/Developer/CommandLineTools
+xcode-select -p
+
+# Xác nhận phiên bản Xcode và build number
+xcodebuild -version
+```
+
+Nếu `xcode-select -p` trỏ nhầm sang Command Line Tools hoặc một bản Xcode cũ đã xóa, chỉnh lại đường dẫn (cần quyền `sudo` trên máy Mac cá nhân):
+
+```bash
+sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer
+sudo xcodebuild -runFirstLaunch
+```
+
+Tiếp theo, xác định dự án của bạn đang quản lý thư viện native bằng cơ chế nào. Theo [tài liệu Swift Package Manager của Flutter](https://docs.flutter.dev/packages-and-plugins/swift-package-manager/for-app-developers), từ **Flutter 3.44**, Flutter bật **Swift Package Manager (SwiftPM)** làm mặc định cho các phụ thuộc native iOS/macOS, đồng thời vẫn duy trì **CocoaPods** ở chế độ bảo trì cho những plugin chưa chuyển đổi. Một dự án thực tế có thể đang chạy thuần SwiftPM (không có `ios/Podfile`), thuần CocoaPods (có `ios/Podfile` và `ios/Podfile.lock`), hoặc chạy kết hợp cả hai.
+
+Rà soát đúng 4 nhóm lỗi phổ biến nhất trên nhánh Apple:
+
+1. **Mở nhầm `Runner.xcodeproj` thay vì `Runner.xcworkspace`**: bất cứ khi nào dự án còn dùng CocoaPods, mọi thao tác build, archive hoặc xem lỗi trong Xcode phải mở **`ios/Runner.xcworkspace`**. Mở `.xcodeproj` sẽ làm Xcode không liên kết được các target trong `Pods` và báo lỗi thiếu module (`No such module '...'`).
+2. **Lệch `Podfile.lock` / `Manifest.lock` hoặc `platform :ios` quá thấp** (áp dụng khi dự án có `ios/Podfile`):
+   - Nếu log báo `The sandbox is not in sync with the Podfile.lock`, chạy lại `flutter pub get` rồi vào `ios/` chạy `pod install` (chỉ thêm `--repo-update` khi thiếu phiên bản pod mới trên local specs).
+   - Nếu log báo một pod yêu cầu iOS tối thiểu cao hơn (ví dụ `requires a higher minimum iOS deployment version`), nâng đồng bộ dòng `platform :ios, '...'` trong `ios/Podfile` và mục **Minimum Deployments (`IPHONEOS_DEPLOYMENT_TARGET`)** của target `Runner` trong Xcode cho khớp nhau.
+3. **Lỗi giải gói SwiftPM hoặc lệch cấu hình Xcode sau khi nâng cấp Xcode**:
+   - Đọc rõ cảnh báo `[SwiftPM]` ngay trước bước `xcodebuild` trong log `-v` để xem plugin nào chưa hỗ trợ SwiftPM hoặc lỗi kết nối tải gói Swift.
+   - Đừng nâng Xcode lên bản major mới ngay trong ngày đầu nếu dự án đang ở bản Flutter cũ hơn; hãy đối chiếu trước trang [Breaking changes và release notes của Flutter](https://docs.flutter.dev/release/breaking-changes) để tránh lỗi biên dịch từ compiler Swift/Clang mới.
+   - Khi cần dọn riêng sản phẩm build của workspace Xcode hiện tại (sau khi đã lưu log), dùng cờ có phạm vi hẹp của Flutter là `flutter clean --include-xcode-workspace` thay vì xóa toàn bộ `~/Library/Developer/Xcode/DerivedData` của mọi ứng dụng trên máy.
+4. **Lỗi Signing và Provisioning Profile (`Signing for "Runner" requires a development team`, `Provisioning profile doesn't match`)**:
+   - Với bản chạy thử trên Simulator, ưu tiên kiểm tra bằng `flutter build ios --simulator` hoặc `flutter build ios --no-codesign` để tách riêng lỗi biên dịch code khỏi lỗi chứng chỉ ký.
+   - Với máy thật hoặc bản release, mở `ios/Runner.xcworkspace` kiểm tra tab **Signing & Capabilities** (Team, Bundle Identifier, Capabilities). Quy trình ký phát hành đầy đủ và CI nằm ở bài [Phát hành ứng dụng Android và iOS](/docs/kiem-thu-va-phat-hanh/release-mobile/).
+
+### Web và Desktop khi thiếu toolchain hoặc dùng sai thư viện
+
+Các lỗi build Web và Desktop thường ngắn và trực diện hơn mobile, nên điều quan trọng là không nhầm chúng thành lỗi cache:
+
+- **Flutter Web báo `Error: Dart library 'dart:io' is not available on this platform`** (hoặc lỗi runtime `Unsupported operation: Platform._operatingSystem`): một file trong `lib/` hoặc một gói phụ thuộc đang import trực tiếp `dart:io`, vốn chỉ tồn tại trên VM mobile/desktop. Dùng conditional import (chọn triển khai theo `dart.library.js_interop` / `dart.library.io`) hoặc thay bằng gói hỗ trợ Web; `flutter clean` không bao giờ chữa được lỗi này.
+- **Desktop (Linux, Windows, macOS) dừng ở bước CMake / Ninja / compiler C++**: mở lại đúng mục toolchain của OS đó trong `flutter doctor -v`. Trên Linux, lỗi thiếu `clang++`, `cmake`, `ninja`, `pkg-config` hoặc header GTK (`libgtk-3-dev`) phải được xử lý bằng cách cài đủ gói hệ thống theo hướng dẫn của `flutter doctor -v`. Trên Windows, mở Visual Studio Installer và bảo đảm đã cài workload **Desktop development with C++** kèm thành phần Windows SDK và CMake.
+
+## Khi nào được dùng flutter clean và cách hoàn tác an toàn
+
+Theo kết quả `flutter clean --help`, lệnh `flutter clean` xóa hai thư mục sinh tự động bên trong dự án hiện tại là **`build/`** và **`.dart_tool/`** (và nếu thêm cờ rõ ràng: `--stop-gradle` dừng Gradle daemon, `--include-xcode-workspace` chạy thêm `xcodebuild clean` cho workspace iOS/macOS).
+
+`flutter clean` **không phải lệnh cấm**, nhưng nó chỉ hợp lệ khi bạn đáp ứng đủ cả hai điều kiện: **(1) đã lưu log lỗi gốc và các dữ kiện cần thiết** (đặc biệt là đã sao lưu `build/symbols/` nếu bạn vừa build bản release có `--split-debug-info`), và **(2) bạn có lý do cụ thể nghi ngờ artifact cũ đang kẹt** — ví dụ vừa chuyển nhánh Git đổi cấu trúc plugin native, vừa đổi bản Flutter SDK, vừa sửa `android/settings.gradle.kts` / `ios/Podfile`, hoặc vừa gặp lỗi khóa file `build/` trên Windows.
+
+Khi đạt đủ hai điều kiện đó, chạy dọn gọn trong phạm vi dự án rồi kiểm chứng ngay bằng một lệnh build duy nhất:
+
+```bash
+# Dọn build/ và .dart_tool/ của riêng dự án hiện tại (thêm --stop-gradle nếu bị kẹt daemon trên Windows)
+flutter clean
+flutter pub get
+
+# Chạy lại đúng lệnh build đã lỗi trước đó để so sánh trực tiếp với log cũ
+flutter build apk --debug
+```
+
+Để tránh phá hỏng môi trường làm việc, hãy giữ bảng ranh giới dưới đây làm nguyên tắc chung:
+
+| Thao tác | Có nên làm khi gỡ build? | Điều kiện và giới hạn |
+| --- | --- | --- |
+| `flutter clean` + `flutter pub get` | **Có**, sau khi đã chụp dữ kiện | Chỉ tác động dự án hiện tại (`build/`, `.dart_tool/`). Không thay thế cho việc sửa cấu hình sai. |
+| `flutter clean --stop-gradle` | **Có**, khi Windows khóa file `build/` hoặc đổi JDK | Dừng Gradle daemon chạy nền mà vẫn giữ nguyên `~/.gradle/caches`. |
+| `flutter pub cache repair` | **Chỉ khi có bằng chứng** hỏng tệp trong cache | Dùng khi log báo lỗi đọc/checksum bên trong `.pub-cache`, không dùng cho lỗi `version solving failed`. |
+| Xóa `~/.pub-cache`, `~/.gradle/caches`, `DerivedData`, `~/.cocoapods` | **Không làm theo phản xạ** | Tốn băng thông/thời gian tải lại, ảnh hưởng mọi dự án khác trên máy và hầu như không sửa được lỗi cấu hình repo. Chỉ cân nhắc xóa **đúng thư mục con của một artifact bị hỏng** khi đã xác minh lỗi IO/checksum. |
+| `flutter upgrade` / `flutter pub upgrade --major-versions` | **Không làm trong lúc chữa sự cố** | Luôn tách việc nâng cấp SDK/dependency thành một PR có kế hoạch riêng, kiểm thử đầy đủ trên CI. |
+
+Nếu bạn vừa thử sửa một tệp cấu hình (ví dụ `pubspec.yaml`, `android/settings.gradle.kts`, `android/app/build.gradle.kts`, `ios/Podfile`) mà lỗi gốc không biến mất, **hoàn tác ngay thay đổi đó** trước khi thử hướng tiếp theo để không cộng dồn cấu hình sai:
+
+```bash
+# Xem lại mọi tệp cấu hình vừa thử chỉnh
+git status --short
+git diff
+
+# Hoàn tác đúng một tệp thử nghiệm không hiệu quả
+git checkout -- android/settings.gradle.kts
+```
+
+## Khi nào cần escalation và gói dữ kiện bàn giao
+
+Một runbook tốt không bắt bạn tự xoay xở mãi trong bế tắc. Biết **đúng thời điểm dừng lại và chuyển cấp (escalation)** giúp bảo vệ tiến độ dự án và tránh những chỉnh sửa liều lĩnh trên môi trường dùng chung.
+
+### Năm tiêu chí cần chuyển cấp xử lý
+
+Hãy dừng việc thử nghiệm đơn lẻ và chuyển cấp ngay khi rơi vào một trong 5 trường hợp sau:
+
+1. **Lệch kết quả giữa máy cá nhân và CI trên cùng một commit**: cùng commit SHA, cùng phiên bản Flutter SDK và cùng `pubspec.lock`, nhưng build xanh ở máy cá nhân và đỏ trên CI (hoặc ngược lại). Chuyển cho **DevOps / người phụ trách CI** để kiểm tra runner image, biến môi trường, cache CI và bản Xcode/JDK cài trên runner (xem thêm [Flavors và CI](/docs/kiem-thu-va-phat-hanh/flavors-va-ci/)).
+2. **Lỗi quyền chứng chỉ, keystore hoặc tài khoản phát hành**: thiếu quyền truy cập Upload Keystore, mật khẩu `key.properties`, Apple Developer Team, Provisioning Profile hoặc private Maven/Pub/CocoaPods registry. Chuyển cho **Mobile Release Owner / Tech Lead**; không tự tạo keystore hoặc đổi Bundle Identifier tạm thời trên nhánh chung.
+3. **Bị chặn bởi hạ tầng mạng doanh nghiệp**: `flutter doctor -v` mục `Network resources` báo đỏ hoặc log xuất hiện `HandshakeException`, `PKIX path building failed`, timeout khi tải từ `pub.dev`, `dl.google.com`, `services.gradle.org` hay `repo.maven.apache.org`. Chuyển cho **IT / Network / DevOps** để cấu hình proxy hoặc chứng chỉ CA nội bộ chuẩn.
+4. **Lỗi tái lập được trên dự án sạch tối thiểu**: bạn tạo một dự án mới bằng `flutter create` ngoài repo, chỉ thêm đúng plugin hoặc cấu hình tối thiểu mà lỗi vẫn xảy ra dù `flutter doctor -v` và `flutter analyze --suggestions` đều xanh. Lúc này khả năng cao là bug của plugin hoặc Flutter SDK — trao đổi với **Tech Lead** để chốt phương án workaround và mở bug report theo [hướng dẫn báo lỗi của Flutter](https://docs.flutter.dev/resources/bug-reports).
+5. **Sự cố vượt ngưỡng thời gian chặn việc**: bạn đã đi trọn nhánh chẩn đoán cho đúng target nhưng lỗi gốc không đổi sau một khung thời gian hợp lý (ví dụ 45–60 phút với tác vụ thường, hoặc ngay lập tức nếu đang chặn bản hotfix release). Đưa gói dữ kiện lên trao đổi sớm luôn rẻ hơn sửa mò thêm nửa ngày.
+
+### Dữ kiện cần gửi kèm và thông tin bắt buộc phải che
+
+Khi mở ticket nội bộ, nhắn cho DevOps hoặc báo lỗi upstream, gửi trọn gói 6 mục sau ngay trong tin nhắn đầu tiên để người nhận không phải hỏi lại từng dòng:
+
+1. **Lệnh chính xác gây lỗi** và **tệp log đầy đủ (`-v`)**, kèm đoạn trích 20–30 dòng quanh **lỗi gốc đầu tiên**.
+2. Kết quả **`flutter doctor -v`** và **`flutter analyze --suggestions`**.
+3. **Commit SHA** (`git rev-parse --short HEAD`), tên nhánh và đầu ra **`git diff`** nếu có thay đổi cục bộ.
+4. **Tệp cấu hình liên quan tới đúng target**: `pubspec.yaml` / `pubspec.lock` (lỗi Pub), `android/settings.gradle.kts` + `android/gradle/wrapper/gradle-wrapper.properties` + `android/app/build.gradle.kts` (lỗi Android), hoặc `ios/Podfile` / `ios/Podfile.lock` (lỗi iOS).
+5. **Bối cảnh thay đổi gần nhất**: vừa nâng IDE/Xcode/SDK, vừa thêm plugin nào, lỗi có xảy ra trên máy khác hoặc CI không.
+6. **Danh sách các bước bạn đã thử và đã hoàn tác**, để người hỗ trợ không lặp lại những bước vô ích.
+
+<Callout type="warn" title="Bắt buộc che thông tin nhạy cảm (redaction) trước khi dán log">
+  Không bao giờ dán nguyên văn log `-v`, biến môi trường hoặc tệp cấu hình lên kênh chat chung, Jira hay GitHub Issue trước khi rà và thay bằng chuỗi giữ chỗ như `<REDACTED>`:
+
+  - **Thông tin xác thực mạng và registry**: mật khẩu/token trong `http_proxy`, `https_proxy`, `PUB_HOSTED_URL`, `~/.pub-cache/credentials.json`, token GitHub/GitLab hoặc private Maven/Artifactory.
+  - **Bí mật ký ứng dụng**: nội dung `android/key.properties`, `storePassword`, `keyPassword`, tham số `-P`, đường dẫn hoặc nội dung chuỗi Base64 của file `.jks`, `.keystore`, `.p12`, `.p8`, Apple App Store Connect API Key.
+  - **Thông tin hạ tầng nội bộ** (khi gửi ra ngoài công ty): URL/IP server nội bộ, hostname nội bộ, email cá nhân hoặc đường dẫn chứa tên tài khoản hệ điều hành nếu không cần thiết.
+</Callout>
+
+## Lỗi dễ gặp khi tự xử lý sự cố SDK và build
+
+1. **Chỉ chụp màn hình 10 dòng cuối của log Gradle/Xcode.**
+   Dòng `Gradle task assembleDebug failed with exit code 1` hay `Error (Xcode): Command PhaseScriptExecution failed` chỉ là thông báo kết thúc. Luôn kéo lên trên hoặc tìm lỗi gốc đầu tiên trong tệp log `-v`.
+2. **Sửa toàn bộ dấu `[✗]` trong `flutter doctor -v` bất kể target.**
+   Cài thêm Linux C++ toolchain hay Xcode chỉ để làm xanh hết `flutter doctor` trong khi bạn chỉ build Android/Web sẽ làm tốn hàng giờ và mở rộng thêm bề mặt lỗi không cần thiết.
+3. **Xóa sạch `~/.pub-cache` hoặc `~/.gradle/caches` ngay khi thấy lỗi đỏ.**
+   Nếu nguyên nhân nằm ở `pubspec.yaml` hay `settings.gradle.kts`, xóa cache toàn cục chỉ làm máy tải lại hàng gigabyte rồi dừng ở đúng dòng lỗi y hệt.
+4. **Nâng cấp đồng loạt Flutter SDK, AGP, Gradle và toàn bộ thư viện trong cùng một lần sửa.**
+   Thay đổi 4–5 biến số cùng lúc khiến bạn không thể biết thay đổi nào gây ra lỗi tiếp theo, đồng thời làm lệch môi trường với đồng đội và CI.
+5. **Để quên `dependency_overrides` trong `pubspec.yaml` sau khi thử nghiệm xong.**
+   `dependency_overrides` tắt kiểm tra tương thích phiên bản của Pub solver. Nếu lỡ commit và đẩy lên bản phát hành, sự lệch API giữa các gói có thể chỉ bộc phát thành lỗi ở runtime trên thiết bị người dùng.
+
+## Bước tự kiểm
+
+Thực hành nhanh 4 bước dưới đây trên một **thư mục tạm ngoài dự án thật** để chắc chắn bạn nắm được công cụ chẩn đoán trước khi gặp sự cố thật. Toàn bộ bước này không chạm tới mã nguồn hay cache toàn cục trên máy bạn.
+
+<Steps>
+<Step>
+
+### Kiểm tra PATH và lọc flutter doctor theo đúng target
+
+Chạy `which -a flutter dart` (macOS/Linux) hoặc `where.exe flutter` và `where.exe dart` (Windows PowerShell), xác nhận dòng đầu tiên của cả hai lệnh nằm trong cùng một thư mục `<flutter_sdk>/bin`. Tiếp theo chạy `flutter doctor -v`, ghi rõ ra giấy hoặc ghi chú đúng 2 mục liên quan tới target bạn đang học (ví dụ `Flutter` + `Android toolchain` hoặc `Flutter` + `Chrome`) và xác nhận cả hai đều không có dấu `[✗]`.
+
+</Step>
+<Step>
+
+### Chạy kiểm tra ma trận tương thích trên dự án tạm
+
+Tạo một dự án thử nghiệm trong thư mục tạm ngoài repo thật và chạy công cụ kiểm tra ma trận tự động của Flutter:
+
+```bash
+# macOS / Linux (trên Windows PowerShell dùng $tmp = Join-Path $env:TEMP "triage_lab")
+TMP_DIR=$(mktemp -d)
+cd "$TMP_DIR"
+flutter create triage_lab
+cd triage_lab
+flutter analyze --suggestions
+```
+
+Kết quả đạt yêu cầu: bảng **General Info** hiện dòng `[✓] Java/Gradle/KGP/Android Gradle Plugin: compatible java/gradle/agp/kgp` và bạn tìm thấy đúng 3 tệp `pubspec.yaml`, `android/settings.gradle.kts`, `android/gradle/wrapper/gradle-wrapper.properties` trong thư mục `triage_lab`.
+
+</Step>
+<Step>
+
+### Luyện đọc lỗi gốc của Pub solver từ một xung đột có kiểm soát
+
+Mở `triage_lab/pubspec.yaml`, tạm sửa ràng buộc `environment: sdk:` sang một dải không khớp với bản Dart đang cài trên máy (ví dụ `">=3.0.0 <3.1.0"`), rồi chạy `flutter pub get`.
+
+Kết quả đạt yêu cầu: bạn xác định ngay được hai dòng mấu chốt `The current Dart SDK version is ...` và `Because triage_lab requires SDK version ..., version solving failed.` mà không cần xóa cache hay nâng SDK. Sau đó trả lại `environment: sdk:` về giá trị ban đầu và chạy lại `flutter pub get` để thấy lệnh xanh trở lại.
+
+</Step>
+<Step>
+
+### Thực hành lưu log trước khi flutter clean và dọn sạch thư mục tạm
+
+Trong `triage_lab`, chạy thử quy trình chụp log đầy đủ ra tệp trước khi dọn cục bộ (chọn target đã sẵn sàng trên máy, ví dụ `web` hoặc `apk --debug`):
+
+```bash
+flutter build web -v > "$TMP_DIR/build-check.log" 2>&1
+flutter clean
+flutter pub get
+```
+
+Xác nhận tệp `$TMP_DIR/build-check.log` vẫn còn nguyên sau khi `flutter clean` xóa thư mục `build/` và `.dart_tool/`. Cuối cùng, rời khỏi thư mục tạm và xóa sạch `$TMP_DIR` (`cd ~ && rm -rf "$TMP_DIR"` trên macOS/Linux, hoặc `Remove-Item -Recurse -Force $tmp` trên PowerShell).
+
+</Step>
+</Steps>
+
+## Tài liệu tham khảo và bài tiếp theo
+
+Đối chiếu thêm các hướng dẫn gốc khi gặp thông báo lỗi đặc thù theo từng bản phát hành Flutter, Dart hoặc công cụ bản địa:
+
+- [Troubleshooting installation (docs.flutter.dev)](https://docs.flutter.dev/install/troubleshoot) — Hướng dẫn chính thức của Flutter cho các lỗi `flutter doctor`, nhiều bản Java và Android SDK tools.
+- [Android Java Gradle migration guide (docs.flutter.dev)](https://docs.flutter.dev/release/breaking-changes/android-java-gradle-migration-guide) — Ma trận tương thích Java, Gradle, AGP, Kotlin và cách dùng `flutter analyze --suggestions`.
+- [Swift Package Manager for app developers (docs.flutter.dev)](https://docs.flutter.dev/packages-and-plugins/swift-package-manager/for-app-developers) — Cơ chế quản lý thư viện native iOS/macOS bằng SwiftPM và khả năng tương thích song song với CocoaPods.
+- [Troubleshooting pub (dart.dev)](https://dart.dev/tools/pub/troubleshoot), [Package dependencies (dart.dev)](https://dart.dev/tools/pub/dependencies) và [dart pub cache (dart.dev)](https://dart.dev/tools/pub/cmd/pub-cache) — Cách đọc lỗi giải ràng buộc, quy định về `dependency_overrides` và lệnh `pub cache repair`.
+- [Create useful bug reports (docs.flutter.dev)](https://docs.flutter.dev/resources/bug-reports) — Chuẩn bị gói dữ kiện tối thiểu khi cần mở issue báo lỗi cho Flutter hoặc plugin.
+
+<Cards>
+  <Card
+    title="Cài Flutter SDK và chạy ứng dụng đầu tiên"
+    href="/docs/nen-tang/cai-dat-va-chay-ung-dung/"
+    description="Đối chiếu lại cách cài SDK, cấu hình PATH và kiểm tra thiết bị chuẩn từ đầu theo từng hệ điều hành."
+  />
+  <Card
+    title="Debug với Flutter DevTools"
+    href="/docs/xu-ly-su-co/devtools/"
+    description="Chuyển sang công cụ chẩn đoán UI, log, debugger và bộ nhớ sau khi bản build đã chạy được."
+  />
+  <Card
+    title="Flavors và CI"
+    href="/docs/kiem-thu-va-phat-hanh/flavors-va-ci/"
+    description="Đồng bộ phiên bản SDK, quản lý secret và xử lý khác biệt giữa môi trường cục bộ với pipeline CI."
+  />
+  <Card
+    title="Phát hành ứng dụng Android và iOS"
+    href="/docs/kiem-thu-va-phat-hanh/release-mobile/"
+    description="Kiểm tra ký ứng dụng Android/iOS, lưu trữ file symbols và kiểm soát bản release khi gặp lỗi đóng gói."
+  />
+</Cards>

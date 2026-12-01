@@ -3,8 +3,677 @@ title: "Lưu trữ cục bộ"
 description: "Chọn preferences, file, cơ sở dữ liệu hoặc kho bảo mật theo loại dữ liệu."
 ---
 
-Chọn preferences, file, cơ sở dữ liệu hoặc kho bảo mật theo loại dữ liệu.
+Người dùng mở ứng dụng quản lý nhiệm vụ, chọn bộ lọc "chỉ xem việc chưa xong", thêm vài đầu việc mới rồi tắt app. Nếu toàn bộ dữ liệu chỉ sống trong RAM của các biến Dart, lần mở lại sau mọi thứ đều biến mất. Phản xạ quen thuộc của nhiều bạn mới làm Flutter là ném tất cả — từ cờ giao diện, token đăng nhập cho tới cả danh sách nhiệm vụ chuyển sang chuỗi JSON — vào `SharedPreferences` cho nhanh.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Cách gộp chung đó chạy ổn vào ngày đầu tiên, nhưng sớm để lộ ba rắc rối thực tế: token phiên nằm dạng văn bản thuần trong file cấu hình của máy, mỗi lần sửa một nhiệm vụ bạn phải mã hóa và ghi đè lại cả cục JSON, còn khi thêm một trường dữ liệu mới thì không có cơ chế nâng cấp schema rõ ràng.
+
+Bài này dùng cùng một ứng dụng mẫu — **TaskBoard** — với bốn mảnh dữ liệu quen thuộc (bộ lọc UI, file sao lưu, kho nhiệm vụ và token phiên giả định) để giúp bạn chọn đúng cơ chế lưu trữ cục bộ, phân biệt ba API của `shared_preferences`, xử lý tương thích đa nền tảng, lên kế hoạch migration và đặt đúng kỳ vọng bảo mật cho dữ liệu nhạy cảm.
+
+<Callout type="info" title="Phạm vi và dữ liệu mẫu">
+  Bài giả định bạn đã quen `Future`/`async` và parse JSON ở bài [HTTP và JSON](/docs/du-lieu-va-kien-truc/http-va-json/). Mọi chuỗi token và bản ghi nhiệm vụ trong bài đều là **dữ liệu demo** (`demo_...`), không phải thông tin xác thực thật. Khi tổ chức tầng trừu tượng cho các kho lưu trữ này, bạn có thể đọc nối tiếp sang bài [Repository và ViewModel](/docs/du-lieu-va-kien-truc/repository-va-view-model/).
 </Callout>
+
+## Mục lục
+
+- [Bài toán mẫu: bốn loại dữ liệu trong một ứng dụng nhiệm vụ](#bài-toán-mẫu-bốn-loại-dữ-liệu-trong-một-ứng-dụng-nhiệm-vụ)
+- [Preferences với shared_preferences: phân biệt ba API hiện hành](#preferences-với-shared_preferences-phân-biệt-ba-api-hiện-hành)
+  - [Khi nào chọn Async, khi nào chọn WithCache](#khi-nào-chọn-async-khi-nào-chọn-withcache)
+  - [Di chuyển từ SharedPreferences cũ sang API mới](#di-chuyển-từ-sharedpreferences-cũ-sang-api-mới)
+- [Lưu file cục bộ với path_provider và dart:io](#lưu-file-cục-bộ-với-path_provider-và-dartio)
+  - [Chọn đúng thư mục hệ điều hành](#chọn-đúng-thư-mục-hệ-điều-hành)
+  - [Ghi file nguyên tử và giới hạn trên Web](#ghi-file-nguyên-tử-và-giới-hạn-trên-web)
+- [Cơ sở dữ liệu cục bộ cho kho nhiệm vụ và bài toán migration](#cơ-sở-dữ-liệu-cục-bộ-cho-kho-nhiệm-vụ-và-bài-toán-migration)
+  - [Thiết kế bảng và nâng cấp schema trong sqflite](#thiết-kế-bảng-và-nâng-cấp-schema-trong-sqflite)
+  - [Khi nào cân nhắc Drift thay cho sqflite](#khi-nào-cân-nhắc-drift-thay-cho-sqflite)
+- [Dữ liệu nhạy cảm và kho bảo mật](#dữ-liệu-nhạy-cảm-và-kho-bảo-mật)
+  - [Cơ chế lưu theo từng nền tảng của flutter_secure_storage](#cơ-chế-lưu-theo-từng-nền-tảng-của-flutter_secure_storage)
+  - [Ví dụ lưu token phiên giả định và ranh giới bảo mật](#ví-dụ-lưu-token-phiên-giả-định-và-ranh-giới-bảo-mật)
+- [Đối chiếu tương thích đa nền tảng](#đối-chiếu-tương-thích-đa-nền-tảng)
+- [Những lỗi dễ gặp khi lưu dữ liệu cục bộ](#những-lỗi-dễ-gặp-khi-lưu-dữ-liệu-cục-bộ)
+- [Tự kiểm trước khi chốt thiết kế lưu trữ](#tự-kiểm-trước-khi-chốt-thiết-kế-lưu-trữ)
+  - [Phân loại từng trường dữ liệu trước khi cài package](#phân-loại-từng-trường-dữ-liệu-trước-khi-cài-package)
+  - [Chốt đường nâng cấp và kịch bản đăng xuất](#chốt-đường-nâng-cấp-và-kịch-bản-đăng-xuất)
+  - [Rà tương thích mọi nền tảng đích](#rà-tương-thích-mọi-nền-tảng-đích)
+  - [Chạy kiểm thử tự động cho lớp lưu file và ranh giới lưu trữ](#chạy-kiểm-thử-tự-động-cho-lớp-lưu-file-và-ranh-giới-lưu-trữ)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Bài toán mẫu: bốn loại dữ liệu trong một ứng dụng nhiệm vụ
+
+Hãy hình dung bạn đang xây **TaskBoard**, một ứng dụng ghi chú và theo dõi đầu việc cá nhân. Trên thiết bị của người dùng, ứng dụng cần giữ lại bốn loại dữ liệu có tính chất rất khác nhau:
+
+1. **Bộ lọc UI:** trạng thái lọc đang chọn (`all`, `open`, `done`), cờ ẩn việc đã hoàn thành và kiểu sắp xếp. Dữ liệu nhỏ, đọc ngay khi mở màn hình, mất đi cũng chỉ cần quay về giá trị mặc định.
+2. **File sao lưu hoặc đính kèm:** tệp `tasks_backup.json` người dùng xuất ra, hoặc ảnh chụp hóa đơn đính kèm vào một nhiệm vụ. Dữ liệu mang tính nguyên khối (blob/tệp) và gắn với một đường dẫn cụ thể.
+3. **Kho nhiệm vụ:** danh sách hàng trăm đến hàng nghìn bản ghi `Task` (tiêu đề, trạng thái, mức ưu tiên, hạn chót, ngày cập nhật) cần lọc theo nhiều điều kiện, sắp xếp, cập nhật từng dòng và giữ an toàn khi nâng cấp phiên bản app.
+4. **Token phiên giả định:** chuỗi `demo_refresh_token_...` do máy chủ cấp để làm mới phiên đăng nhập. Kích thước nhỏ như preferences nhưng mang tính nhạy cảm, cần tách khỏi văn bản thuần và xóa sạch khi đăng xuất.
+
+Bốn loại dữ liệu này ánh xạ thẳng sang bốn cơ chế lưu trữ cục bộ tiêu chuẩn trong Flutter.
+
+```d2 title="Phân tuyến bốn loại dữ liệu trong TaskBoard sang đúng lớp lưu trữ cục bộ"
+direction: right
+
+app: "Ứng dụng TaskBoard" {
+  ui_filter: "Bộ lọc UI\n(cờ ẩn việc xong, thứ tự sắp xếp)"
+  backup: "Bản xuất / đính kèm\n(tasks_backup.json, ảnh)"
+  tasks: "Kho nhiệm vụ\n(nhiều bản ghi, lọc và sắp xếp)"
+  token: "Token phiên giả định\n(nhạy cảm, xóa khi đăng xuất)"
+}
+
+prefs: "Preferences\n(shared_preferences)" {shape: cylinder}
+files: "File cục bộ\n(path_provider + dart:io)" {shape: cylinder}
+db: "Cơ sở dữ liệu SQLite\n(sqflite / drift)" {shape: cylinder}
+secure: "Kho bảo mật\n(flutter_secure_storage)" {shape: cylinder}
+
+app.ui_filter -> prefs: "Cặp key-value nhỏ,\nkhông nhạy cảm"
+app.backup -> files: "Tệp nguyên khối / nhị phân,\ncó đường dẫn riêng"
+app.tasks -> db: "Truy vấn, sắp xếp,\ntransaction, migration"
+app.token -> secure: "Mã hóa qua kho hệ điều hành,\ngiới hạn truy cập"
+```
+
+Nếu cần chọn nhanh khi đứng trước một dữ liệu mới, bảng dưới đây tóm tắt các trục đánh đổi quyết định:
+
+| Tiêu chí | Preferences (`shared_preferences`) | File cục bộ (`path_provider` + `dart:io`) | Cơ sở dữ liệu (SQLite: `sqflite` / `drift`) | Kho bảo mật (`flutter_secure_storage`) |
+| --- | --- | --- | --- | --- |
+| **Phù hợp với** | Bộ lọc UI, theme, ngôn ngữ, cờ onboarding | File xuất JSON/CSV, ảnh, PDF, cache nhị phân | Kho nhiệm vụ, giỏ hàng, lịch sử giao dịch cục bộ | Token phiên, khóa mã hóa phụ, bí mật nhỏ theo phiên |
+| **Kiểu dữ liệu** | `int`, `double`, `bool`, `String`, `List<String>` | Mảng byte hoặc văn bản tự định dạng | Bảng có cột, chỉ mục (index), khóa ngoại | Cặp `String` – `String` |
+| **Truy vấn & cập nhật** | Đọc/ghi theo từng key | Đọc/ghi theo tệp; muốn sửa 1 phần thường phải ghi lại cả tệp | `WHERE`, `ORDER BY`, `JOIN`, cập nhật từng dòng, transaction | Đọc/ghi/xóa theo từng key |
+| **Mã hóa mặc định** | Không (lưu văn bản thuần) | Không (trừ khi bạn tự mã hóa trước khi ghi) | Không (muốn mã hóa phải dùng biến thể như SQLCipher) | Có, dựa trên cơ chế bảo mật từng nền tảng |
+| **Độ bền khi ghi** | Ghi xuống đĩa bất đồng bộ, không bảo đảm độ bền giao dịch | Phụ thuộc cách ghi (nên ghi nguyên tử qua file tạm) | Có giao dịch (ACID) và cơ chế nâng cấp schema | Tốt cho khóa nhỏ; không thiết kế để ghi liên tục khối lớn |
+| **Khi nào KHÔNG nên dùng** | Token, mật khẩu, hoặc danh sách lớn cần lọc/sắp xếp | Dữ liệu có cấu trúc thay đổi từng dòng thường xuyên | 2–3 cờ cấu hình đơn giản khiến tốn công thiết lập bảng | Lưu cả danh sách nhiệm vụ hay file lớn |
+
+Mặc định mình chia dứt khoát theo ranh giới trên: **cài đặt nhẹ vào preferences, tệp nguyên khối ra file, danh sách có cấu trúc vào SQLite, và bí mật nhỏ vào secure storage**. Đừng cố ép một công cụ gánh cả bốn vai chỉ để bớt một dòng trong `pubspec.yaml` — chi phí dọn hậu quả lúc nâng cấp app luôn đắt hơn nhiều.
+
+## Preferences với shared_preferences: phân biệt ba API hiện hành
+
+Với **bộ lọc UI** của TaskBoard (chọn lọc `all` / `open` / `done` và cờ `hideCompleted`), [`shared_preferences`](https://pub.dev/packages/shared_preferences) là lựa chọn vừa tay nhất. Tài liệu chính thức của package cũng nêu rõ giới hạn: dữ liệu có thể được ghi xuống đĩa bất đồng bộ và **không có cam kết chắc chắn mọi thao tác ghi đã kịp xuống đĩa ngay khi hàm trả về**, nên đừng dùng nó cho dữ liệu trọng yếu hoặc dữ liệu nhạy cảm.
+
+Điểm dễ nhầm nhất khi đọc các hướng dẫn Flutter cũ là nhiều bài vẫn chỉ nhắc tới `SharedPreferences.getInstance()`. Từ phiên bản `2.3.0` trở đi, `shared_preferences` cung cấp **ba API**, trong đó bản cũ đã được đánh dấu là legacy và sẽ bị deprecate trong tương lai:
+
+| API | Cache trong RAM | Kiểu hàm đọc (`get*`) | Backend mặc định trên Android | Nên chọn khi nào |
+| --- | --- | --- | --- | --- |
+| `SharedPreferences` *(legacy)* | Có (singleton theo isolate) | Đồng bộ | Android `SharedPreferences` cũ | Chỉ giữ tạm trong dự án cũ chờ migrate |
+| `SharedPreferencesAsync` *(hiện hành)* | Không | Bất đồng bộ (`Future`) | **DataStore Preferences** (có thể cấu hình về `SharedPreferences` cũ) | Đọc/ghi qua nhiều isolate, background service hoặc mã native |
+| `SharedPreferencesWithCache` *(hiện hành)* | Có (kèm `allowList` tùy chọn) | Đồng bộ sau khi `create()` | **DataStore Preferences** | Giao diện cần đọc nhanh nhiều lần trên isolate chính, không có tiến trình ngoài sửa chung |
+
+### Khi nào chọn Async, khi nào chọn WithCache
+
+Điểm khác biệt cốt lõi giữa hai API mới nằm ở **bộ nhớ đệm (cache) trong isolate Dart**.
+
+`SharedPreferencesWithCache` tải các key bạn cho phép (qua `allowList`) vào bộ nhớ ngay lúc gọi `SharedPreferencesWithCache.create(...)`. Sau bước khởi tạo đó, mọi lời gọi `getString` hay `getBool` đều chạy đồng bộ, rất tiện khi widget dựng lại mà không cần `FutureBuilder`. Tuy nhiên, cache này thuộc riêng isolate hiện tại. Nếu ứng dụng của bạn có background isolate, plugin chạy engine nền như `firebase_messaging`, hoặc mã Kotlin/Swift tự sửa kho preferences, cache trên isolate chính sẽ bị cũ (stale) cho tới khi bạn gọi `reload()`.
+
+Ngược lại, `SharedPreferencesAsync` không giữ cache trong RAM: mọi lần đọc đều gọi thẳng xuống lớp lưu trữ gốc của hệ điều hành. Đổi lại cho thao tác `await` chậm hơn đôi chút, bạn luôn nhận được giá trị mới nhất bất kể isolate hay tiến trình native nào vừa cập nhật.
+
+Nói ngắn gọn: với **bộ lọc UI** chỉ đọc/ghi trên isolate giao diện của TaskBoard, mình chọn `SharedPreferencesWithCache` kèm `allowList` rõ ràng. Nếu cùng ứng dụng đó có background worker cần đọc cờ đồng bộ từ preferences, mình dùng `SharedPreferencesAsync` cho phần cấu hình dùng chung đó.
+
+```dart title="lib/storage/task_filter_preferences.dart"
+import 'package:shared_preferences/shared_preferences.dart';
+
+enum TaskFilterMode { all, open, done }
+
+class TaskFilterState {
+  const TaskFilterState({
+    required this.mode,
+    required this.hideCompleted,
+  });
+
+  final TaskFilterMode mode;
+  final bool hideCompleted;
+}
+
+class TaskFilterPreferences {
+  TaskFilterPreferences(this._prefs);
+
+  static const _modeKey = 'ui_filter_mode';
+  static const _hideCompletedKey = 'ui_hide_completed';
+
+  static const allowedKeys = <String>{
+    _modeKey,
+    _hideCompletedKey,
+  };
+
+  final SharedPreferencesWithCache _prefs;
+
+  static Future<TaskFilterPreferences> create() async {
+    final prefs = await SharedPreferencesWithCache.create(
+      cacheOptions: const SharedPreferencesWithCacheOptions(
+        // Khóa phạm vi key: tránh nạp thừa hoặc đụng key không thuộc lớp này.
+        allowList: allowedKeys,
+      ),
+    );
+    return TaskFilterPreferences(prefs);
+  }
+
+  TaskFilterState read() {
+    final rawMode = _prefs.getString(_modeKey);
+    final mode = TaskFilterMode.values.firstWhere(
+      (value) => value.name == rawMode,
+      orElse: () => TaskFilterMode.all,
+    );
+    return TaskFilterState(
+      mode: mode,
+      hideCompleted: _prefs.getBool(_hideCompletedKey) ?? false,
+    );
+  }
+
+  Future<void> save(TaskFilterState state) async {
+    await _prefs.setString(_modeKey, state.mode.name);
+    await _prefs.setBool(_hideCompletedKey, state.hideCompleted);
+  }
+
+  Future<void> reset() => _prefs.clear();
+}
+```
+
+Có hai chi tiết nhỏ nhưng rất đáng giữ trong đoạn code trên:
+
+- **`allowList` không chỉ giúp tránh nạp key lạ**, mà còn khóa phạm vi của `_prefs.clear()`. Nhờ có `allowList`, lệnh `reset()` chỉ xóa đúng hai key bộ lọc UI chứ không vô tình quét sạch các key preferences của tính năng khác. Nếu bạn dùng `SharedPreferencesAsync`, hãy luôn truyền `allowList` vào `asyncPrefs.clear(allowList: ...)` vì lý do tương tự.
+- **Luôn có giá trị mặc định an toàn khi parse enum.** Nếu phiên bản app cũ từng lưu một tên bộ lọc đã bị đổi tên, `firstWhere(..., orElse: ...)` giúp ứng dụng rơi về `TaskFilterMode.all` thay vì văng lỗi lúc mở màn hình.
+
+### Di chuyển từ SharedPreferences cũ sang API mới
+
+Nếu dự án của bạn đang dùng `SharedPreferences.getInstance()` (vốn mặc định lưu trên Android `SharedPreferences` với tiền tố `flutter.`) và bạn muốn chuyển sang `SharedPreferencesWithCache` hoặc `SharedPreferencesAsync` (mặc định dùng DataStore Preferences trên Android), đừng chỉ đổi tên class — dữ liệu người dùng cũ sẽ không tự xuất hiện ở kho mới.
+
+Package cung cấp sẵn tiện ích [`migrateLegacySharedPreferencesToSharedPreferencesAsyncIfNecessary`](https://pub.dev/documentation/shared_preferences/latest/util_legacy_to_async_migration_util/migrateLegacySharedPreferencesToSharedPreferencesAsyncIfNecessary.html) để sao chép dữ liệu một lần duy nhất ngay lúc khởi động.
+
+```code-diff
+title: Chuyển bộ lọc UI từ SharedPreferences cũ sang SharedPreferencesWithCache có bước migrate
+language: dart
+view: split
+before:
+  label: Cách cũ (legacy SharedPreferences)
+  code: |-
+    import 'package:shared_preferences/shared_preferences.dart';
+
+    Future<SharedPreferences> initFilterPrefs() async {
+      return SharedPreferences.getInstance();
+    }
+after:
+  label: Cách mới (migrate 1 lần rồi dùng WithCache)
+  code: |-
+    import 'package:shared_preferences/shared_preferences.dart';
+    import 'package:shared_preferences/util/legacy_to_async_migration_util.dart';
+
+    Future<SharedPreferencesWithCache> initFilterPrefs() async {
+      const options = SharedPreferencesOptions();
+      final legacyPrefs = await SharedPreferences.getInstance();
+      await migrateLegacySharedPreferencesToSharedPreferencesAsyncIfNecessary(
+        legacySharedPreferencesInstance: legacyPrefs,
+        sharedPreferencesAsyncOptions: options,
+        migrationCompletedKey: 'taskboard_prefs_v2_migrated',
+      );
+
+      return SharedPreferencesWithCache.create(
+        sharedPreferencesOptions: options,
+        cacheOptions: const SharedPreferencesWithCacheOptions(
+          allowList: {'ui_filter_mode', 'ui_hide_completed'},
+        ),
+      );
+    }
+```
+
+Bạn có thể gọi hàm migration này ở mỗi lần khởi động app mà không sợ ghi đè dữ liệu mới, với một điều kiện bắt buộc: **giữ nguyên `migrationCompletedKey` và không xóa nó trong `clear()`**. Vì key đánh dấu này được lưu ngay trong kho đích, nếu bạn xóa nó đi hoặc cho phép một lệnh `clear()` toàn cục quét mất, lần mở sau hàm sẽ chép ngược lại dữ liệu cũ từ `SharedPreferences` legacy đè lên cài đặt mới của người dùng.
+
+## Lưu file cục bộ với path_provider và dart:io
+
+Preferences gọn gàng cho vài cờ nhỏ, nhưng sẽ trở thành gánh nặng ngay khi bạn cần lưu **tệp sao lưu `tasks_backup.json`**, tệp PDF tải về hay ảnh đính kèm của một nhiệm vụ. Những dữ liệu này vốn là tệp nguyên khối: bạn đọc/ghi theo đường dẫn, có thể chia sẻ ra ngoài hoặc dọn theo dung lượng. Lúc này, kết hợp [`path_provider`](https://pub.dev/packages/path_provider) với [`dart:io`](https://api.dart.dev/dart-io/) theo [Flutter persistence cookbook](https://docs.flutter.dev/cookbook/persistence/reading-writing-files) là hướng đi trực tiếp nhất.
+
+### Chọn đúng thư mục hệ điều hành
+
+Bạn không nên viết cứng đường dẫn như `/sdcard/...` hay `/Users/...` vì mỗi hệ điều hành đều giới hạn ứng dụng trong hộp cát (sandbox) riêng. `path_provider` trả về đúng thư mục được cấp phép, nhưng chọn sai hàm có thể khiến dữ liệu của người dùng bị hệ điều hành xóa sạch mà không báo trước:
+
+| Hàm của `path_provider` | Dùng cho loại tệp nào | Hệ điều hành có tự dọn không | Ghi chú nền tảng |
+| --- | --- | --- | --- |
+| `getApplicationDocumentsDirectory()` | Tệp người dùng tạo hoặc bản xuất cần giữ lâu dài (`tasks_backup.json`) | Không | Trên iOS/macOS thường được sao lưu iCloud trừ khi loại trừ |
+| `getApplicationSupportDirectory()` | Tệp nội bộ do app quản lý (file phụ trợ, thư mục đặt SQLite trên Windows/Linux) | Không | Ẩn khỏi trình quản lý tệp của người dùng |
+| `getTemporaryDirectory()` | Tệp tạm thời sinh ra trong lúc xử lý (file giải nén tạm, bản xem trước) | **Có**, bất kỳ lúc nào khi thiếu bộ nhớ | Không bao giờ cất dữ liệu duy nhất ở đây |
+| `getApplicationCacheDirectory()` | Cache có thể tải lại hoặc tạo lại từ nguồn gốc | **Có**, khi hệ thống cần thu hồi dung lượng | Phù hợp cache ảnh/tệp tải từ mạng |
+
+Quy tắc đơn giản cho TaskBoard: tệp sao lưu nhiệm vụ đặt trong `getApplicationDocumentsDirectory()` (hoặc thư mục do người dùng chọn qua file picker), còn ảnh thumbnail tải về đặt trong `getApplicationCacheDirectory()`.
+
+### Ghi file nguyên tử và giới hạn trên Web
+
+Một lỗi âm thầm rất dễ gặp khi lưu file JSON là gọi thẳng `snapshotFile.writeAsString(json)` lên tệp cũ. Nếu pin sập hoặc hệ điều hành thu hồi tiến trình đúng lúc mới ghi được nửa tệp, tệp cũ đã bị cắt cụt còn dữ liệu mới chưa ghi xong — lần mở sau `jsonDecode` sẽ văng lỗi và người dùng mất trắng bản sao lưu.
+
+Cách xử lý tiêu chuẩn là **ghi nguyên tử (atomic write)**: ghi toàn bộ nội dung mới ra một tệp tạm cùng thư mục (`tasks_backup.json.tmp`) kèm `flush: true`, sau đó gọi `rename()` sang tên tệp đích. Trên cùng một hệ thống tệp, thao tác đổi tên thay thế tệp đích trong một bước duy nhất nên tệp đích luôn ở trạng thái cũ hoàn chỉnh hoặc mới hoàn chỉnh.
+
+Ví dụ dưới đây viết bằng Dart thuần (`dart:io` + `dart:convert`) để bạn tách lớp lưu file khỏi `path_provider` — khi chạy thật bạn truyền `await getApplicationDocumentsDirectory()`, còn khi viết unit test bạn truyền thư mục tạm `Directory.systemTemp.createTemp(...)`.
+
+```dart title="lib/storage/task_snapshot_file_store.dart"
+import 'dart:convert';
+import 'dart:io';
+
+class TaskRecord {
+  const TaskRecord({
+    required this.id,
+    required this.title,
+    required this.done,
+    required this.priority,
+    required this.updatedAtUtc,
+  });
+
+  final int id;
+  final String title;
+  final bool done;
+  final int priority;
+  final DateTime updatedAtUtc;
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'title': title,
+        'done': done,
+        'priority': priority,
+        'updatedAtUtc': updatedAtUtc.toIso8601String(),
+      };
+
+  factory TaskRecord.fromJson(Map<String, Object?> json) {
+    return TaskRecord(
+      id: json['id'] as int,
+      title: json['title'] as String,
+      done: json['done'] as bool,
+      priority: json['priority'] as int,
+      updatedAtUtc: DateTime.parse(json['updatedAtUtc'] as String).toUtc(),
+    );
+  }
+}
+
+class TaskSnapshotFileStore {
+  TaskSnapshotFileStore(this.directory);
+
+  final Directory directory;
+
+  File get _snapshotFile =>
+      File('${directory.path}${Platform.pathSeparator}tasks_backup.json');
+
+  File get _tempFile =>
+      File('${directory.path}${Platform.pathSeparator}tasks_backup.json.tmp');
+
+  /// Ghi ra file tạm rồi rename để tránh hỏng tệp đích nếu app tắt giữa chừng.
+  Future<void> exportTasks(List<TaskRecord> tasks) async {
+    await directory.create(recursive: true);
+    final payload = jsonEncode({
+      'schemaVersion': 1,
+      'exportedAtUtc': DateTime.now().toUtc().toIso8601String(),
+      'items': tasks.map((t) => t.toJson()).toList(),
+    });
+
+    await _tempFile.writeAsString(payload, flush: true);
+    await _tempFile.rename(_snapshotFile.path);
+  }
+
+  /// Trả rỗng nếu chưa từng xuất; ném FormatException nếu tệp bị hỏng cấu trúc.
+  Future<List<TaskRecord>> importTasks() async {
+    if (!await _snapshotFile.exists()) {
+      return const [];
+    }
+    final raw = await _snapshotFile.readAsString();
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map<String, Object?> || decoded['items'] is! List) {
+      throw const FormatException('Cấu trúc file sao lưu không hợp lệ.');
+    }
+    final items = decoded['items'] as List;
+    return items
+        .map((e) => TaskRecord.fromJson(Map<String, Object?>.from(e as Map)))
+        .toList();
+  }
+}
+```
+
+Lưu ý hai giới hạn thực tế trước khi đưa lớp này vào sản phẩm:
+
+- **Không chạy trên Flutter Web.** Cả `dart:io` lẫn `path_provider` đều không hỗ trợ Web (trình duyệt không cấp quyền truy cập trực tiếp hệ thống tệp cục bộ theo kiểu POSIX/Windows). Nếu TaskBoard biên dịch cho cả Web, hãy định nghĩa một interface Dart thuần (ví dụ `abstract interface class TaskBackupStore`) rồi dùng conditional import để nhánh mobile/desktop gọi `TaskSnapshotFileStore`, còn nhánh Web kích hoạt tải tệp xuống trình duyệt hoặc lưu qua IndexedDB.
+- **Đừng parse JSON dung lượng lớn trên UI isolate.** Nếu tệp sao lưu lên tới nhiều megabyte, việc chạy `jsonDecode` trực tiếp trên isolate chính có thể gây rớt khung hình (jank); khi đó hãy đẩy khâu encode/decode sang `Isolate.run(...)` như đã bàn ở bài [Isolates](/docs/dart/isolates/).
+
+## Cơ sở dữ liệu cục bộ cho kho nhiệm vụ và bài toán migration
+
+File JSON rất ổn cho thao tác **xuất/nhập bản sao lưu**, nhưng sẽ nhanh chóng hụt hơi nếu bạn dùng nó làm **kho lưu trữ chính** cho hàng trăm hay hàng nghìn nhiệm vụ. Mỗi lần người dùng đánh dấu hoàn thành một việc, dùng file JSON đồng nghĩa đọc lại cả tệp, parse toàn bộ danh sách, sửa một phần tử rồi serialize và ghi đè lại cả tệp. Khi bạn muốn lọc `chưa xong AND ưu tiên >= 2`, sắp xếp theo hạn chót, hay gắn thêm bảng nhãn (tags) và cập nhật nhiều bảng trong cùng một giao dịch (transaction — đảm bảo hoặc mọi lệnh cùng thành công, hoặc cùng hoàn tác), đó là lúc cơ sở dữ liệu cục bộ bước vào.
+
+Trong hệ sinh thái Flutter, SQLite vẫn là lựa chọn mặc định dễ kiểm soát nhất cho dữ liệu có cấu trúc. Bạn có hai con đường chính: dùng trực tiếp [`sqflite`](https://pub.dev/packages/sqflite) (được dùng trong [hướng dẫn SQLite chính thức của Flutter](https://docs.flutter.dev/cookbook/persistence/sqlite)), hoặc dùng [`drift`](https://pub.dev/packages/drift) xây trên SQLite nếu muốn truy vấn type-safe bằng Dart và luồng dữ liệu tự cập nhật (reactive stream). Các lựa chọn NoSQL cục bộ (như ObjectBox hoặc Hive) có thể hợp với các bộ dữ liệu dạng document ít quan hệ, nhưng khi ứng dụng có nhu cầu lọc đa điều kiện, sắp xếp linh hoạt và migration lâu dài, mô hình bảng quan hệ của SQLite vẫn dễ suy luận và kiểm thử hơn.
+
+### Thiết kế bảng và nâng cấp schema trong sqflite
+
+Khó khăn thật sự của cơ sở dữ liệu cục bộ không nằm ở câu `INSERT` đầu tiên, mà nằm ở **lần phát hành thứ hai** khi bạn cần thêm cột `priority` (độ ưu tiên) vào bảng `tasks` mà không làm mất dữ liệu của người dùng đang cài phiên bản 1.
+
+Với `sqflite`, mỗi lần thay đổi cấu trúc bảng bạn **phải tăng số `version`**. Khi người dùng mới cài đặt app lần đầu, `sqflite` chạy `onCreate`. Khi người dùng cũ cập nhật app từ phiên bản 1 lên phiên bản 2, `sqflite` bỏ qua `onCreate` và chạy `onUpgrade(db, oldVersion, newVersion)`. Hãy đi từng phần trong lớp `TaskDatabase` dưới đây để thấy cách tổ chức hai nhánh này sao cho không bỏ sót trường hợp nào.
+
+```code-walkthrough
+title: Khởi tạo và nâng cấp schema v1 lên v2 an toàn trong sqflite
+language: dart
+snapshots:
+  - id: task-db
+    title: lib/storage/task_database.dart
+    code: |-
+      import 'package:path/path.dart' as p;
+      import 'package:sqflite/sqflite.dart';
+
+      class TaskDatabase {
+        static const _dbName = 'task_board.db';
+        static const _dbVersion = 2;
+        Future<Database>? _dbFuture;
+
+        Future<Database> open() {
+          return _dbFuture ??= _init();
+        }
+
+        Future<Database> _init() async {
+          final dbPath = p.join(await getDatabasesPath(), _dbName);
+          return openDatabase(
+            dbPath,
+            version: _dbVersion,
+            onConfigure: (db) async {
+              await db.execute('PRAGMA foreign_keys = ON');
+            },
+            onCreate: (db, version) async {
+              await db.execute('''
+                CREATE TABLE tasks (
+                  id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  title TEXT NOT NULL,
+                  done INTEGER NOT NULL DEFAULT 0,
+                  priority INTEGER NOT NULL DEFAULT 1,
+                  due_at_ms INTEGER,
+                  updated_at_ms INTEGER NOT NULL
+                )
+              ''');
+              await db.execute(
+                'CREATE INDEX idx_tasks_done_priority ON tasks (done, priority DESC)',
+              );
+            },
+            onUpgrade: (db, oldVersion, newVersion) async {
+              if (oldVersion < 2) {
+                await db.execute(
+                  'ALTER TABLE tasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 1',
+                );
+                await db.execute(
+                  'CREATE INDEX idx_tasks_done_priority ON tasks (done, priority DESC)',
+                );
+              }
+            },
+          );
+        }
+
+        Future<List<Map<String, Object?>>> listOpenTasks({int minPriority = 1}) async {
+          final db = await open();
+          return db.query(
+            'tasks',
+            where: 'done = ? AND priority >= ?',
+            whereArgs: [0, minPriority],
+            orderBy: 'priority DESC, due_at_ms ASC',
+          );
+        }
+      }
+steps:
+  - id: singleton-open
+    snapshot: task-db
+    title: Giữ một Future<Database> duy nhất
+    description: Caching _dbFuture giúp nhiều màn hình gọi open() cùng lúc không kích hoạt mở DB trùng lặp. Đừng mở rồi đóng DB sau mỗi câu query.
+    ranges: [[7, 11]]
+  - id: enable-fk
+    snapshot: task-db
+    title: Bật khóa ngoại trong onConfigure
+    description: SQLite tắt kiểm tra khóa ngoại theo mặc định trên mỗi kết nối. Bật PRAGMA foreign_keys = ON trong onConfigure đảm bảo ràng buộc có hiệu lực trước onCreate và onUpgrade.
+    ranges: [[18, 20]]
+  - id: fresh-install
+    snapshot: task-db
+    title: onCreate tạo thẳng schema mới nhất (v2)
+    description: Người dùng cài mới không chạy onUpgrade, nên onCreate phải tạo đầy đủ cột priority và index ở phiên bản hiện tại.
+    ranges: [[21, 35]]
+  - id: step-upgrade
+    snapshot: task-db
+    title: Nâng cấp tuần tự bằng điều kiện oldVersion < N
+    description: Dùng từng khối if (oldVersion < 2), sau này thêm if (oldVersion < 3)... giúp người dùng nhảy cóc từ v1 lên v3 vẫn đi qua đủ các bước nâng cấp mà không mất dữ liệu.
+    ranges: [[36, 45]]
+  - id: safe-query
+    snapshot: task-db
+    title: Truy vấn có tham số và ánh xạ kiểu SQLite
+    description: Truyền giá trị qua whereArgs thay vì nối chuỗi để tránh lỗi cú pháp và SQL injection. SQLite không có kiểu bool hay DateTime riêng, nên lưu bool là 0/1 và thời gian là số nguyên milliseconds UTC.
+    ranges: [[49, 57]]
+```
+
+Khi làm việc với `sqflite` ngoài thực tế, bạn cần giữ thêm bốn kỷ luật bắt buộc (đều được nhấn mạnh trong tài liệu chính thức của package):
+
+1. **Không bao giờ dùng `DROP TABLE` để "nâng cấp nhanh" trên production.** Cách đó chỉ tiện khi còn đang thử nghiệm nội bộ; khi đã có người dùng thật, mọi thay đổi bảng phải đi qua `ALTER TABLE` hoặc tạo bảng mới, chép dữ liệu sang rồi đổi tên bảng trong cùng giao dịch.
+2. **Luôn `await` mọi câu lệnh bên trong `onCreate` và `onUpgrade`.** Nếu quên `await` một câu `db.execute(...)`, `openDatabase` vẫn có thể kết thúc và ghi nhận số phiên bản mới dù bảng hoặc index chưa được tạo xong.
+3. **Bên trong `db.transaction((txn) async { ... })`, chỉ dùng `txn`, tuyệt đối không gọi `db`.** Gọi ngược vào `db` bên trong một transaction đang khóa sẽ gây deadlock (ứng dụng treo cứng và in cảnh báo sau 10 giây). Riêng `onCreate` và `onUpgrade` đã tự chạy trong một transaction, nên bạn dùng trực tiếp tham số `db` được truyền vào hai callback này.
+4. **Hỗ trợ Windows, Linux và Web cần thêm companion package.** Bản `sqflite` gốc chỉ tự chạy trên Android, iOS và macOS. Nếu ứng dụng chạy cả Windows/Linux hoặc bạn muốn chạy unit test SQLite trên Dart VM mà không cần emulator, hãy thêm [`sqflite_common_ffi`](https://pub.dev/packages/sqflite_common_ffi) (hoặc `sqflite_ffi`), khởi tạo `sqfliteFfiInit()`, gán `databaseFactory = databaseFactoryFfi` trong `main()`, và đặt thư mục lưu qua `getApplicationSupportDirectory()`. Với Web, `sqflite_common_ffi_web` ở mức thử nghiệm dùng `sqlite3.wasm` + IndexedDB và cần chạy lệnh setup để chép tệp WASM vào thư mục `web/`.
+
+Để yên tâm trước khi phát hành một bản migration, đừng chỉ test trên máy cài mới. Hãy viết một bài unit test (với `sqflite_common_ffi` và `inMemoryDatabasePath` hoặc một thư mục tạm): mở DB ở `version: 1`, chèn vài dòng nhiệm vụ mẫu, đóng lại, mở lại cùng đường dẫn với `version: 2`, rồi xác nhận dữ liệu cũ còn nguyên và cột `priority` mang giá trị mặc định `1`.
+
+### Khi nào cân nhắc Drift thay cho sqflite
+
+Nếu kho nhiệm vụ chỉ có 1–3 bảng nhỏ và bạn đã quen viết SQL trực tiếp, `sqflite` là đủ gọn. Ngược lại, khi ứng dụng phình ra nhiều bảng, có nhiều câu `JOIN` phức tạp, cần UI tự cập nhật theo dạng `Stream` mỗi khi dữ liệu thay đổi, hoặc cần chạy ổn định trên cả mobile, desktop và Web mà không tự viết mã nối từng nền tảng, mình nghiêng về [`drift`](https://pub.dev/packages/drift). Drift biên dịch câu truy vấn ngay lúc build (phát hiện sai tên cột/kiểu dữ liệu trước khi chạy app), hỗ trợ sinh code test migration giữa các phiên bản schema và có sẵn hỗ trợ isolate nền. Đổi lại, bạn chấp nhận thêm bước code generation (`build_runner`) vào quy trình phát triển.
+
+## Dữ liệu nhạy cảm và kho bảo mật
+
+Quay lại mảnh dữ liệu thứ tư của TaskBoard: **token phiên giả định** dùng để xin cấp lại access token khi hết hạn. Vì sao bạn không nên lưu chuỗi này vào `SharedPreferences` hay bảng SQLite thông thường?
+
+Lý do rất thực tế: cả `SharedPreferences` (tệp XML/DataStore trên Android, tệp `.plist` trên iOS/macOS, `localStorage` trên Web) lẫn tệp `.db` của SQLite mặc định đều lưu **văn bản thuần (plaintext)**. Bất kỳ ai trích xuất được bản sao lưu chưa mã hóa, truy cập thư mục dữ liệu trên thiết bị desktop dùng chung, hoặc kiểm tra tệp trên máy đã root/jailbreak đều đọc trực tiếp được chuỗi token đó.
+
+Để tách dữ liệu nhạy cảm khỏi văn bản thuần, gói phổ biến nhất trong Flutter là [`flutter_secure_storage`](https://pub.dev/packages/flutter_secure_storage). Nó không tự chế một kho lưu riêng tách biệt với hệ điều hành, mà ủy quyền việc bảo vệ khóa cho cơ chế bảo mật gốc của từng nền tảng.
+
+### Cơ chế lưu theo từng nền tảng của flutter_secure_storage
+
+Hiểu lớp bên dưới của từng hệ điều hành sẽ giúp bạn tránh các lỗi khó hiểu lúc đóng gói và phát hành:
+
+- **iOS và macOS (Keychain Services):** Dữ liệu được lưu vào Keychain của Apple. Bạn có thể cấu hình `IOSOptions(accessibility: ...)` (ví dụ `KeychainAccessibility.first_unlock` nếu app cần đọc token trong tác vụ nền sau khi máy đã mở khóa ít nhất một lần). Hai điểm cần chú ý đặc biệt: trên **iOS**, mục lưu trong Keychain **có thể vẫn tồn tại sau khi người dùng gỡ app và cài lại**; còn trên **macOS**, chế độ Data Protection Keychain mặc định đòi hỏi quyền `keychain-access-groups` (và provisioning profile), nếu không cần chia sẻ Keychain giữa các app bạn có thể tắt nó bằng `MacOsOptions(usesDataProtectionKeychain: false)` để dùng Keychain cũ.
+- **Android (RSA OAEP + AES-GCM & Android Keystore):** Từ phiên bản `10.0.0` trở đi (yêu cầu Android SDK 23+), `flutter_secure_storage` chuyển sang dùng cipher tùy chỉnh mặc định **RSA OAEP (bọc khóa) + AES-GCM (mã hóa dữ liệu)**, đồng thời cung cấp `AndroidOptions.biometric(...)` dùng khóa AES trong Android Keystore. Tùy chọn `encryptedSharedPreferences` cũ dựa trên thư viện Jetpack Security đã bị deprecate ở v10 và gỡ bỏ ở v11. Khi nâng cấp từ v9 lên v10+, plugin có tùy chọn tự động migrate (`migrateOnAlgorithmChange` mặc định bật, và có `migrateWithBackup: true` để tạo bản dự phòng tránh mất dữ liệu nếu app sập giữa quá trình đổi thuật toán). Một bẫy kinh điển trên Android là **Auto Backup**: Google Drive có thể sao lưu tệp SharedPreferences chứa bản mã hóa, nhưng khóa giải mã trong Android Keystore thì không được sao lưu sang máy mới, dẫn tới lỗi `InvalidKeyException` khi giải mã sau lúc khôi phục. Bạn cần tắt Auto Backup hoặc loại trừ tệp của plugin trong cấu hình Android backup.
+- **Windows:** Dữ liệu được mã hóa bằng **DPAPI** (`CryptProtectData`) gắn với tài khoản người dùng Windows hiện tại rồi lưu xuống tệp (kèm khả năng tương thích ngược dữ liệu Credential Manager cũ). Khi build trên Windows cần cài thành phần C++ ATL trong Visual Studio Build Tools.
+- **Linux:** Sử dụng `libsecret` kết nối tới dịch vụ keyring của môi trường desktop (`gnome-keyring`, `kwallet`). Máy build cần gói `libsecret-1-dev` và máy chạy cần `libsecret-1-0` cùng keyring đang hoạt động.
+- **Web (thử nghiệm — cẩn trọng cao):** Plugin mã hóa bằng **WebCrypto** rồi lưu chuỗi mã hóa vào `localStorage`, chỉ hoạt động trên HTTPS hoặc `localhost`. Chính tài liệu của package cảnh báo đây là triển khai thử nghiệm: trên trình duyệt không có Keychain/Keystore tách biệt khỏi môi trường JavaScript, nên nếu trang web dính lỗ hổng XSS (Cross-Site Scripting — chèn mã JavaScript độc hại), kẻ tấn công vẫn có thể truy cập hoặc lạm dụng dữ liệu đó.
+
+### Ví dụ lưu token phiên giả định và ranh giới bảo mật
+
+Đoạn mã dưới đây bọc `FlutterSecureStorage` sau một interface `SessionTokenStore` gọn gàng. Mọi giá trị minh họa đều dùng tiền tố `demo_` và có nhánh tự phục hồi nếu bản mã hóa bị hỏng sau khi khôi phục máy.
+
+```dart title="lib/storage/session_token_store.dart"
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+abstract interface class SessionTokenStore {
+  Future<String?> readRefreshToken();
+  Future<void> saveRefreshToken(String token);
+  Future<void> clearSession();
+}
+
+class SecureSessionTokenStore implements SessionTokenStore {
+  SecureSessionTokenStore({FlutterSecureStorage? storage})
+      : _storage = storage ??
+            FlutterSecureStorage(
+              // Từ flutter_secure_storage v10+: mặc định dùng RSA OAEP + AES-GCM.
+              aOptions: const AndroidOptions(),
+              iOptions: const IOSOptions(
+                accessibility: KeychainAccessibility.first_unlock_this_device,
+              ),
+              mOptions: defaultTargetPlatform == TargetPlatform.macOS
+                  ? const MacOsOptions(usesDataProtectionKeychain: false)
+                  : MacOsOptions.defaultOptions,
+            );
+
+  static const _refreshTokenKey = 'demo_session_refresh_token';
+  final FlutterSecureStorage _storage;
+
+  @override
+  Future<String?> readRefreshToken() async {
+    try {
+      return await _storage.read(key: _refreshTokenKey);
+    } on PlatformException {
+      // Ví dụ sau khi khôi phục backup trên Android mà khóa Keystore cũ không còn:
+      // xóa mục hỏng và buộc người dùng đăng nhập lại thay vì crash liên tục.
+      await _storage.delete(key: _refreshTokenKey);
+      return null;
+    }
+  }
+
+  @override
+  Future<void> saveRefreshToken(String token) async {
+    await _storage.write(key: _refreshTokenKey, value: token);
+  }
+
+  @override
+  Future<void> clearSession() async {
+    await _storage.delete(key: _refreshTokenKey);
+  }
+}
+
+// Minh họa sử dụng với dữ liệu demo (KHÔNG phải token thật):
+Future<void> demoSaveSession(SessionTokenStore store) async {
+  const demoToken = 'demo_refresh_token_example_only_not_for_production';
+  await store.saveRefreshToken(demoToken);
+}
+```
+
+<Callout type="warn" title="Secure storage nâng rào cản, không hứa bảo mật tuyệt đối">
+  Lưu token trong `flutter_secure_storage` giúp tránh lộ văn bản thuần trên ổ đĩa và tận dụng cơ chế mã hóa của hệ điều hành, nhưng **không phải lớp giáp bất khả xâm phạm**:
+
+  - Trên thiết bị đã root/jailbreak, thiết bị đang gắn debugger, hoặc khi tiến trình bị đọc bộ nhớ RAM lúc đang chạy, dữ liệu vẫn có thể bị trích xuất.
+  - Trên Flutter Web, `WebCrypto` + `localStorage` không chống được XSS. Với ứng dụng Web, phương án tiêu chuẩn hơn cho phiên đăng nhập là để backend cấp cookie `HttpOnly`, `Secure`, `SameSite` thay vì lưu token dài hạn trong trình duyệt.
+  - **Tuyệt đối không nhúng bí mật tĩnh** (khóa API trả phí, khóa bí mật ký JWT, mật khẩu cơ sở dữ liệu backend) vào mã nguồn ứng dụng Flutter rồi cất vào secure storage. Ứng dụng client luôn là môi trường người dùng kiểm soát; chỉ lưu token phiên ngắn hạn, có thời hạn hết hiệu lực và có thể thu hồi từ phía máy chủ ngay khi phát hiện bất thường hoặc khi người dùng đăng xuất.
+</Callout>
+
+## Đối chiếu tương thích đa nền tảng
+
+Nếu ứng dụng Flutter của bạn nhắm tới hơn hai nền tảng mobile (ví dụ chạy thêm Windows, macOS, Linux hoặc Web), đừng chờ tới lúc build release mới phát hiện plugin không chạy trên một nền tảng đích. Bảng dưới đây tóm tắt trạng thái hỗ trợ và việc cần chuẩn bị thêm cho cả bốn nhóm lưu trữ (bạn có thể đọc thêm về thiết kế đa nền tảng ở bài [Web và Desktop](/docs/da-nen-tang/web-va-desktop/)):
+
+| Lớp lưu trữ | Android | iOS | macOS | Windows | Linux | Web |
+| --- | --- | --- | --- | --- | --- | --- |
+| **`shared_preferences`** (`Async` / `WithCache`) | Hỗ trợ (DataStore / SharedPrefs) | Hỗ trợ (`NSUserDefaults`) | Hỗ trợ (`NSUserDefaults`) | Hỗ trợ (tệp trong `AppData`) | Hỗ trợ (tệp trong `XDG_DATA_HOME`) | Hỗ trợ (`localStorage`) |
+| **`path_provider` + `dart:io`** | Hỗ trợ | Hỗ trợ | Hỗ trợ | Hỗ trợ | Hỗ trợ | **Không hỗ trợ** (cần tải tệp qua trình duyệt hoặc IndexedDB) |
+| **SQLite (`sqflite`)** | Hỗ trợ sẵn | Hỗ trợ sẵn | Hỗ trợ sẵn | Cần `sqflite_common_ffi` / `sqflite_ffi` | Cần `sqflite_common_ffi` / `sqflite_ffi` | Thử nghiệm qua `sqflite_common_ffi_web` (WASM + IndexedDB) |
+| **SQLite (`drift`)** | Hỗ trợ | Hỗ trợ | Hỗ trợ | Hỗ trợ | Hỗ trợ | Hỗ trợ (SQLite WASM / IndexedDB) |
+| **`flutter_secure_storage`** | Hỗ trợ (API 23+; chú ý Auto Backup) | Hỗ trợ (Keychain; có thể còn sau khi gỡ app) | Hỗ trợ (Keychain; chú ý entitlement) | Hỗ trợ (DPAPI; cần C++ ATL lúc build) | Hỗ trợ (`libsecret` + keyring) | Thử nghiệm (`WebCrypto` + `localStorage`, HTTPS/localhost; rủi ro XSS) |
+
+Quy tắc giữ mã nguồn sạch trên nhiều nền tảng là **không gọi trực tiếp plugin lưu trữ bên trong Widget hay ViewModel**. Hãy định nghĩa các interface Dart thuần (`FilterStore`, `TaskLocalStore`, `SessionTokenStore`) ngay trong tầng ứng dụng. Khi cần thay backend cho Web (chẳng hạn dùng cookie phía server thay vì `flutter_secure_storage`, hoặc tải tệp qua trình duyệt thay vì `dart:io`), bạn chỉ đổi phần cài đặt ở biên mà không phải sửa màn hình nào.
+
+## Những lỗi dễ gặp khi lưu dữ liệu cục bộ
+
+Dưới đây là năm lỗi xuất hiện thường xuyên nhất khi triển khai lưu trữ cục bộ trong Flutter và cách xử lý dứt điểm:
+
+1. **Đọc giá trị cũ khi dùng `SharedPreferences` hoặc `SharedPreferencesWithCache` ở nhiều isolate.**
+   *Nguyên nhân:* Cache của `SharedPreferences` nằm trong RAM của từng isolate. Khi một background handler (như thông báo đẩy hoặc tác vụ nền) ghi giá trị mới, isolate giao diện vẫn đọc bản cũ trong cache.
+   *Cách sửa:* Chuyển các key dùng chung giữa nhiều isolate sang `SharedPreferencesAsync`, hoặc gọi `reload()` trước khi đọc nếu thực sự cần cache đồng bộ.
+2. **Ứng dụng crash khi giải mã token sau lúc cài lại trên Android (`InvalidKeyException` / `BadPaddingException`).**
+   *Nguyên nhân:* Android Auto Backup khôi phục tệp SharedPreferences đã mã hóa của `flutter_secure_storage`, nhưng khóa trong Android Keystore của thiết bị cũ không được chuyển sang.
+   *Cách sửa:* Tắt Auto Backup (`android:allowBackup="false"`) hoặc cấu hình quy tắc backup loại trừ riêng tệp của plugin trong `AndroidManifest.xml`, đồng thời bọc lệnh `read()` bằng `try/catch (PlatformException)` để xóa khóa hỏng và đưa người dùng về màn hình đăng nhập.
+3. **Người dùng gỡ app trên iOS rồi cài lại nhưng vẫn còn đăng nhập phiên cũ.**
+   *Nguyên nhân:* Dữ liệu trong iOS Keychain không bị hệ điều hành xóa tự động khi gỡ ứng dụng, trong khi `NSUserDefaults` (`shared_preferences`) thì bị xóa sạch.
+   *Cách sửa:* Ở lần khởi động đầu tiên, kiểm tra một cờ nhỏ trong `shared_preferences` (ví dụ `has_launched_before`). Nếu chưa có cờ này, gọi `secureStorage.deleteAll()` trước khi đặt cờ thành `true`.
+4. **Deadlock trong `sqflite` hoặc thiếu bảng sau khi nâng cấp ứng dụng.**
+   *Nguyên nhân:* Gọi đối tượng `db` gốc thay vì `txn` bên trong `db.transaction((txn) ...)`, quên `await` một câu lệnh trong `onCreate`/`onUpgrade`, hoặc sửa bảng mà quên tăng `version`.
+   *Cách sửa:* Luôn dùng `txn` bên trong transaction, kiểm tra kỹ mọi `await` trong callback tạo/nâng cấp bảng, và viết unit test nâng cấp từ `v1` lên `v2` bằng `sqflite_common_ffi`.
+5. **Gãy bản build Web vì import `dart:io`, hoặc hỏng tệp sao lưu khi app bị tắt đột ngột.**
+   *Nguyên nhân:* Import trực tiếp `dart:io` trong file dùng chung cho cả Web, và ghi thẳng chuỗi JSON đè lên tệp đích thay vì ghi qua tệp tạm.
+   *Cách sửa:* Tách lớp lưu tệp sau interface + conditional import cho Web; luôn ghi ra tệp `.tmp` với `flush: true` rồi `rename()` sang tệp đích.
+
+## Tự kiểm trước khi chốt thiết kế lưu trữ
+
+Trước khi merge một tính năng có lưu dữ liệu xuống thiết bị, bạn có thể tự rà nhanh qua bốn bước sau:
+
+<Steps>
+<Step>
+
+### Phân loại từng trường dữ liệu trước khi cài package
+
+Liệt kê mọi dữ liệu cần lưu của tính năng và gắn đúng một trong bốn nhãn: **cài đặt nhẹ** (preferences), **tệp nguyên khối** (file), **dữ liệu có cấu trúc cần lọc/sắp xếp** (SQLite), hay **bí mật phiên** (secure storage). Nếu thấy mình định lưu danh sách hàng trăm đối tượng hoặc token vào `shared_preferences`, hãy dừng lại và tách ngay từ đầu.
+
+</Step>
+<Step>
+
+### Chốt đường nâng cấp và kịch bản đăng xuất
+
+Kiểm tra hai tình huống dễ bị bỏ quên nhất: (1) người dùng nâng cấp từ phiên bản app trước thì dữ liệu cũ migrate thế nào (`migrationCompletedKey` cho preferences, `onUpgrade` cho SQLite), và (2) khi người dùng bấm **Đăng xuất**, token trong secure storage cùng kho nhiệm vụ riêng tư có bị xóa sạch mà vẫn giữ nguyên bộ lọc UI (hoặc đặt lại có chủ đích) hay không.
+
+</Step>
+<Step>
+
+### Rà tương thích mọi nền tảng đích
+
+Đối chiếu lại bảng đa nền tảng ở trên với danh sách nền tảng trong dự án của bạn. Nếu có Web, chắc chắn không có file dùng chung nào import trực tiếp `dart:io`, và phương án lưu phiên trên Web không dựa vào lời hứa bảo mật tuyệt đối từ `localStorage`.
+
+</Step>
+<Step>
+
+### Chạy kiểm thử tự động cho lớp lưu file và ranh giới lưu trữ
+
+Bạn có thể chạy ngay một kịch bản kiểm thử bằng Dart thuần (không cần mở máy ảo) để xác minh cơ chế ghi nguyên tử của `TaskSnapshotFileStore` và nhánh xử lý tệp JSON hỏng. Đặt mã `TaskRecord` và `TaskSnapshotFileStore` ở mục file cùng hàm `main()` sau vào một tệp tạm rồi chạy `dart --enable-asserts run`:
+
+```dart title="test_task_snapshot_store.dart"
+import 'dart:io';
+// Nhập TaskRecord và TaskSnapshotFileStore từ ví dụ ở phần lưu file cục bộ.
+
+Future<void> main() async {
+  final dir = await Directory.systemTemp.createTemp('task_snapshot_check_');
+  try {
+    final store = TaskSnapshotFileStore(dir);
+    assert((await store.importTasks()).isEmpty, 'Chưa có file phải trả rỗng');
+
+    final sample = [
+      TaskRecord(
+        id: 1,
+        title: 'Kiểm tra migration SQLite v1 -> v2',
+        done: false,
+        priority: 2,
+        updatedAtUtc: DateTime.utc(2026, 1, 15, 9, 30),
+      ),
+      TaskRecord(
+        id: 2,
+        title: 'Xóa token demo khi đăng xuất',
+        done: true,
+        priority: 1,
+        updatedAtUtc: DateTime.utc(2026, 1, 15, 10, 0),
+      ),
+    ];
+
+    await store.exportTasks(sample);
+    final loaded = await store.importTasks();
+    assert(loaded.length == 2 && loaded.first.priority == 2);
+
+    // Ghi đè lần hai xác nhận rename() thay thế tệp cũ gọn gàng.
+    await store.exportTasks([sample.first]);
+    final reloaded = await store.importTasks();
+    assert(reloaded.length == 1);
+
+    // Mô phỏng tệp hỏng JSON phải báo lỗi tường minh thay vì trả dữ liệu sai.
+    await File('${dir.path}${Platform.pathSeparator}tasks_backup.json')
+        .writeAsString('{corrupted json');
+    var threwFormatError = false;
+    try {
+      await store.importTasks();
+    } on FormatException {
+      threwFormatError = true;
+    }
+    assert(threwFormatError, 'Tệp hỏng phải ném FormatException');
+
+    stdout.writeln('Kiểm tra lưu file cục bộ thành công.');
+  } finally {
+    await dir.delete(recursive: true);
+  }
+}
+```
+
+</Step>
+</Steps>
+
+## Bước tiếp theo
+
+Sau khi đã chọn đúng nơi cất dữ liệu trên thiết bị, bước quan trọng tiếp theo là giấu các chi tiết `shared_preferences`, `sqflite` và `flutter_secure_storage` đằng sau lớp Repository để màn hình không phụ thuộc trực tiếp vào plugin lưu trữ, rồi kết hợp kho cục bộ với API từ xa cho kịch bản mất mạng.
+
+<Cards>
+  <Card
+    title="Repository và ViewModel"
+    href="/docs/du-lieu-va-kien-truc/repository-va-view-model/"
+    description="Tách UI khỏi nguồn dữ liệu bằng repository, service và UI state."
+  />
+  <Card
+    title="Cache và offline-first"
+    href="/docs/du-lieu-va-kien-truc/cache-va-offline/"
+    description="Thiết kế tải từ cache, đồng bộ nền và xử lý dữ liệu cũ."
+  />
+  <Card
+    title="HTTP và JSON"
+    href="/docs/du-lieu-va-kien-truc/http-va-json/"
+    description="Gọi API, chuyển đổi JSON và phân biệt lỗi mạng, HTTP và dữ liệu."
+  />
+  <Card
+    title="Web và Desktop"
+    href="/docs/da-nen-tang/web-va-desktop/"
+    description="Những khác biệt cần xử lý khi đưa ứng dụng Flutter lên trình duyệt và máy tính."
+  />
+</Cards>

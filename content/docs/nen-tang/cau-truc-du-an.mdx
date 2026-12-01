@@ -3,8 +3,631 @@ title: "Cấu trúc dự án và pubspec.yaml"
 description: "Tìm điểm vào chương trình, khai báo dependencies và tài nguyên ứng dụng."
 ---
 
-Tìm điểm vào chương trình, khai báo dependencies và tài nguyên ứng dụng.
+Vừa chạy xong `flutter create`, bạn mở thư mục dự án ra và thấy hàng loạt thư mục: `android`, `ios`, `linux`, `macos`, `web`, `windows`, `lib`, `test`, kèm theo `.dart_tool`, `pubspec.yaml`, `pubspec.lock`, `analysis_options.yaml`... Tổng cộng hơn 130 tệp ngay từ phút đầu. Rất dễ lúng túng: viết code ở đâu, file nào tuyệt đối không nên sửa tay, file nào commit lên Git, và tại sao thêm một tấm ảnh vào dự án mà chạy lên vẫn báo `Unable to load asset`?
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Bài này dùng chính ứng dụng mặc định sinh ra từ `flutter create my_first_app` để bóc tách từng nhóm thư mục, giải thích cách `pubspec.yaml` nối với `pubspec.lock`, phân biệt rạch ròi `dependencies` với `dev_dependencies`, và hướng dẫn bạn khai báo một asset thật rồi tự kiểm chứng trọn vẹn trên máy.
+
+<Callout type="info" title="Phạm vi bài này">
+  Các cây thư mục, đoạn mã và kết quả dòng lệnh trong bài được kiểm chứng trực tiếp trên **Flutter 3.50.1** (kèm **Dart 3.14.0**). Nếu bạn chưa cài SDK hoặc chưa chạy thử ứng dụng đầu tiên, hãy xem trước bài [Cài Flutter SDK và chạy ứng dụng đầu tiên](/docs/nen-tang/cai-dat-va-chay-ung-dung/).
 </Callout>
+
+## Mục lục
+
+- [Toàn cảnh thư mục từ flutter create](#toàn-cảnh-thư-mục-từ-flutter-create)
+- [Điểm vào chương trình lib/main.dart và thư mục test](#điểm-vào-chương-trình-libmaindart-và-thư-mục-test)
+- [Thư mục nền tảng và các file sinh tự động](#thư-mục-nền-tảng-và-các-file-sinh-tự-động)
+  - [Thư mục nền tảng cần đụng tới khi nào](#thư-mục-nền-tảng-cần-đụng-tới-khi-nào)
+  - [File sinh tự động nào bỏ qua, file nào phải commit](#file-sinh-tự-động-nào-bỏ-qua-file-nào-phải-commit)
+- [Vai trò của pubspec.yaml và pubspec.lock](#vai-trò-của-pubspecyaml-và-pubspeclock)
+  - [Tại sao ứng dụng phải commit pubspec.lock](#tại-sao-ứng-dụng-phải-commit-pubspeclock)
+- [Phân biệt dependencies và dev_dependencies](#phân-biệt-dependencies-và-dev_dependencies)
+- [Khai báo asset thật với YAML và thụt lề đúng](#khai-báo-asset-thật-với-yaml-và-thụt-lề-đúng)
+  - [Tạo thư mục assets và hai tệp tài nguyên thật](#tạo-thư-mục-assets-và-hai-tệp-tài-nguyên-thật)
+  - [Khai báo asset trong pubspec.yaml đúng thụt lề](#khai-báo-asset-trong-pubspecyaml-đúng-thụt-lề)
+  - [Đọc và hiển thị asset trong lib/main.dart và kiểm thử trong test/asset_test.dart](#đọc-và-hiển-thị-asset-trong-libmaindart-và-kiểm-thử-trong-testasset_testdart)
+- [Cách xác minh thay đổi sau khi sửa pubspec.yaml](#cách-xác-minh-thay-đổi-sau-khi-sửa-pubspecyaml)
+- [Lỗi dễ gặp khi làm việc với cấu trúc dự án và pubspec.yaml](#lỗi-dễ-gặp-khi-làm-việc-với-cấu-trúc-dự-án-và-pubspecyaml)
+- [Tự kiểm nhanh sau bài này](#tự-kiểm-nhanh-sau-bài-này)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Toàn cảnh thư mục từ flutter create
+
+Khi bạn chạy `flutter create my_first_app`, Flutter tạo ra 131 tệp cho cả 6 nền tảng đích. Bạn không cần nhớ hết tất cả; chỉ cần gom chúng thành **4 vùng trách nhiệm** như danh sách thu gọn dưới đây:
+
+```text
+my_first_app/
+  lib/                      # Mã nguồn ứng dụng Dart (viết code ở đây mỗi ngày)
+    main.dart
+  test/                     # Unit test và widget test
+    widget_test.dart
+  pubspec.yaml              # Bản kê khai tên gói, SDK, dependencies và assets
+  pubspec.lock              # Khóa phiên bản thực tế của toàn bộ cây gói (pub sinh tự động)
+  analysis_options.yaml     # Luật kiểm tra tĩnh (linter) cho flutter analyze
+  .gitignore                # Danh sách file sinh tự động không đưa lên Git
+  .metadata                 # Metadata nội bộ do Flutter CLI quản lý
+  android/                  # Vỏ dự án Android (Gradle Kotlin DSL, MainActivity)
+  ios/                      # Vỏ dự án iOS (Xcode, Runner, Info.plist)
+  web/                      # Vỏ ứng dụng Web (index.html, manifest.json, icons)
+  linux/                    # Vỏ ứng dụng Linux desktop (CMake, runner)
+  macos/                    # Vỏ ứng dụng macOS desktop (Xcode, Runner)
+  windows/                  # Vỏ ứng dụng Windows desktop (CMake, runner)
+  .dart_tool/               # File sinh tự động bởi Dart/Pub (không commit)
+  build/                    # Sản phẩm biên dịch sinh ra khi run/build (không commit)
+```
+
+Nhìn theo góc độ công việc hằng ngày, gần như toàn bộ thời gian học Dart và xây dựng giao diện của bạn chỉ xoay quanh `lib/`, `test/` và `pubspec.yaml`. Bảng dưới đây giúp bạn tra nhanh vai trò và quy tắc Git cho từng mục:
+
+| Thư mục / Tệp | Vai trò chính | Có sửa tay thường xuyên? | Commit vào Git? |
+| --- | --- | --- | --- |
+| `lib/` | Toàn bộ mã Dart đóng gói vào ứng dụng | Có (chính) | Có |
+| `test/` | Bài kiểm thử tự động cho logic và widget | Có | Có |
+| `pubspec.yaml` | Khai báo gói, phiên bản SDK, thư viện, assets, fonts | Có (hoặc qua `flutter pub add`) | Có |
+| `pubspec.lock` | Phiên bản chính xác + SHA-256 của mọi gói đã phân giải | Không (để `pub` cập nhật) | **Có** (với ứng dụng) |
+| `analysis_options.yaml` | Cấu hình luật lint kích hoạt từ `flutter_lints` | Thỉnh thoảng | Có |
+| `android/`, `ios/`, `web/`, `linux/`, `macos/`, `windows/` | Vỏ tích hợp hệ điều hành (runner, quyền, icon, build native) | Chỉ khi cấu hình riêng từng OS | Có |
+| `.metadata` | Dấu mốc nhận diện cấu trúc dự án cho Flutter CLI | Không | Có |
+| `.dart_tool/`, `build/`, `.idea/`, `*.iml` | Cache phân giải gói, kết quả build, cấu hình IDE cục bộ | Không | **Không** (đã có trong `.gitignore`) |
+
+Một dự án Flutter không phải là tập hợp file rời rạc mà vận hành quanh `pubspec.yaml`. Sơ đồ dưới đây cho thấy dữ liệu chảy từ file cấu hình và mã nguồn sang các file sinh tự động như thế nào mỗi khi bạn chạy lệnh `flutter pub get` hoặc `flutter run` / `flutter build`.
+
+```d2 title="Liên kết giữa pubspec.yaml, mã nguồn và các file sinh tự động"
+direction: right
+
+author: "Bạn chỉnh sửa" {
+  pubspec: "pubspec.yaml\n(tên gói, dependencies, assets)"
+  lib: "lib/main.dart\n(mã nguồn ứng dụng)"
+  assets: "assets/\n(ảnh, JSON, font)"
+  test: "test/widget_test.dart\n(kiểm thử tự động)"
+}
+
+pub_cmd: "flutter pub get" {shape: hexagon}
+build_cmd: "flutter run / build / test" {shape: hexagon}
+
+generated: "Công cụ sinh tự động" {
+  lock: "pubspec.lock\n(commit với app)"
+  dart_tool: ".dart_tool/package_config.json\n(bỏ qua trong Git)"
+  build_dir: "build/flutter_assets/\n& gói thực thi (bỏ qua)"
+}
+
+platforms: "Vỏ nền tảng\nandroid/ ios/ web/\nlinux/ macos/ windows/"
+
+author.pubspec -> pub_cmd: "Khai báo dải phiên bản"
+pub_cmd -> generated.lock: "Chốt phiên bản & SHA-256"
+pub_cmd -> generated.dart_tool: "Ánh xạ đường dẫn gói trên máy"
+
+author.lib -> build_cmd: "Biên dịch mã Dart"
+author.assets -> build_cmd: "File tài nguyên gốc"
+author.pubspec -> build_cmd: "Danh sách assets được phép đóng gói"
+generated.dart_tool -> build_cmd: "Tìm thư viện khi import"
+platforms -> build_cmd: "Cấu hình runner từng OS"
+build_cmd -> generated.build_dir: "Đóng gói bundle & binary"
+
+author.test -> build_cmd: "Chạy qua flutter test"
+```
+
+Điểm cần chú ý nhất trong sơ đồ là **hai nhánh lệnh tách biệt**. Lệnh `flutter pub get` đọc `pubspec.yaml` để giải quyết thư viện, ghi `pubspec.lock` và `.dart_tool/package_config.json`. Còn việc gom ảnh, JSON hay font vào `build/flutter_assets/` chỉ diễn ra ở bước `flutter run`, `flutter build` hoặc `flutter test`. Bạn sẽ thấy hệ quả trực tiếp của tách biệt này ở phần khai báo asset phía sau.
+
+## Điểm vào chương trình lib/main.dart và thư mục test
+
+Trong một dự án Flutter, mọi mã nguồn tạo nên ứng dụng người dùng cuối đều nằm bên trong `lib/`. Khi chạy `flutter run`, Flutter mặc định tìm hàm `main()` trong `lib/main.dart` làm điểm khởi động duy nhất. Nếu sau này dự án có nhiều cấu hình chạy khác nhau (như môi trường phát triển và sản phẩm), bạn vẫn có thể chỉ định file khác bằng cờ `-t` (ví dụ `flutter run -t lib/main_dev.dart`), nhưng quy ước mặc định luôn là `lib/main.dart`.
+
+Ở thư mục ngang hàng, `test/` chứa các bài kiểm thử tự động chạy bằng `flutter test`. Mã trong `test/` không bao giờ bị đóng gói vào file APK, IPA hay bản web phát hành cho người dùng. Nhờ tách hẳn khỏi `lib/`, file test được phép dùng các thư viện kiểm thử như `flutter_test` hay `mocktail` mà không làm phình kích thước ứng dụng.
+
+Hãy đi từng bước qua `lib/main.dart` và `test/widget_test.dart` mặc định (đã bỏ bớt phần bình luận hướng dẫn dài để dễ nhìn) để thấy hai file này nối với nhau thế nào:
+
+```code-walkthrough
+title: Đọc điểm vào lib/main.dart và bài test mặc định test/widget_test.dart
+language: dart
+snapshots:
+  - id: main-dart
+    title: lib/main.dart
+    code: |-
+      import 'package:material_ui/material_ui.dart';
+
+      void main() {
+        runApp(const MyApp());
+      }
+
+      class MyApp extends StatelessWidget {
+        const MyApp({super.key});
+
+        @override
+        Widget build(BuildContext context) {
+          return MaterialApp(
+            title: 'Flutter Demo',
+            theme: ThemeData(
+              colorScheme: .fromSeed(seedColor: Colors.deepPurple),
+            ),
+            home: const MyHomePage(title: 'Flutter Demo Home Page'),
+          );
+        }
+      }
+
+      class MyHomePage extends StatefulWidget {
+        const MyHomePage({super.key, required this.title});
+
+        final String title;
+
+        @override
+        State<MyHomePage> createState() => _MyHomePageState();
+      }
+
+      class _MyHomePageState extends State<MyHomePage> {
+        int _counter = 0;
+
+        void _incrementCounter() {
+          setState(() {
+            _counter++;
+          });
+        }
+
+        @override
+        Widget build(BuildContext context) {
+          return Scaffold(
+            appBar: AppBar(
+              backgroundColor: Theme.of(context).colorScheme.inversePrimary,
+              title: Text(widget.title),
+            ),
+            body: Center(
+              child: Column(
+                mainAxisAlignment: .center,
+                children: [
+                  const Text('You have pushed the button this many times:'),
+                  Text(
+                    '$_counter',
+                    style: Theme.of(context).textTheme.headlineMedium,
+                  ),
+                ],
+              ),
+            ),
+            floatingActionButton: FloatingActionButton(
+              onPressed: _incrementCounter,
+              tooltip: 'Increment',
+              child: const Icon(Icons.add),
+            ),
+          );
+        }
+      }
+  - id: widget-test
+    title: test/widget_test.dart
+    code: |-
+      import 'package:flutter_test/flutter_test.dart';
+      import 'package:material_ui/material_ui.dart';
+
+      import 'package:my_first_app/main.dart';
+
+      void main() {
+        testWidgets('Counter increments smoke test', (WidgetTester tester) async {
+          await tester.pumpWidget(const MyApp());
+
+          expect(find.text('0'), findsOneWidget);
+          expect(find.text('1'), findsNothing);
+
+          await tester.tap(find.byIcon(Icons.add));
+          await tester.pump();
+
+          expect(find.text('0'), findsNothing);
+          expect(find.text('1'), findsOneWidget);
+        });
+      }
+steps:
+  - id: entry-point
+    snapshot: main-dart
+    title: Điểm vào duy nhất main() và runApp()
+    description: Dart chạy hàm main() đầu tiên. Hàm runApp() nhận widget gốc MyApp rồi gắn nó vào cây giao diện của Flutter.
+    ranges: [[3, 5]]
+  - id: root-app
+    snapshot: main-dart
+    title: Widget gốc MyApp cấu hình toàn ứng dụng
+    description: MyApp trả về MaterialApp để đặt tiêu đề, bảng màu (ThemeData) và chỉ định màn hình khởi đầu qua thuộc tính home.
+    ranges: [[7, 20]]
+  - id: state-and-ui
+    snapshot: main-dart
+    title: Trạng thái _counter và nút bấm kích hoạt vẽ lại
+    description: Khi người dùng chạm FloatingActionButton, _incrementCounter() gọi setState() để tăng _counter và báo Flutter gọi lại build().
+    ranges: [[31, 38], [59, 63]]
+  - id: test-imports
+    snapshot: widget-test
+    title: Cách test import ngược vào mã trong lib/
+    description: File test nạp flutter_test (từ dev_dependencies) và gọi thẳng mã sản phẩm bằng tên gói khai báo trong pubspec.yaml là package:my_first_app/main.dart.
+    ranges: [[1, 4]]
+  - id: test-flow
+    snapshot: widget-test
+    title: Dựng widget trong bộ nhớ và mô phỏng thao tác chạm
+    description: tester.pumpWidget() gắn MyApp mà không cần mở điện thoại hay trình duyệt. Sau tester.tap(), lời gọi tester.pump() dựng khung hình kế tiếp để kiểm tra số đổi từ 0 sang 1.
+    ranges: [[7, 18]]
+```
+
+Có hai chi tiết dễ làm người đọc bất ngờ nếu từng xem hướng dẫn Flutter đời cũ:
+
+- **Dòng import `package:material_ui/material_ui.dart`:** Từ template Flutter 3.50 trở đi, dự án mới tách gói `material_ui` vào `dependencies` thay vì chỉ import `package:flutter/material.dart`. Cách tổ chức widget `MaterialApp`, `Scaffold`, `AppBar` vẫn giữ nguyên.
+- **Cú pháp viết gọn `.fromSeed(...)` và `.center`:** Đây là tính năng *dot shorthand* của Dart hiện đại — trình biên dịch tự suy ra kiểu enum/constructor từ kiểu tham số (`ColorScheme.fromSeed`, `MainAxisAlignment.center`) nên bạn không phải lặp lại tên kiểu dài dòng.
+
+Một chi tiết nữa đáng nhớ ngay từ đầu: dòng `import 'package:my_first_app/main.dart';` dùng đúng chuỗi `my_first_app` nằm ở trường `name:` của `pubspec.yaml`. Khi bạn thêm file mới như `lib/screens/home_screen.dart`, cả file khác trong `lib/` lẫn file trong `test/` đều có thể import bằng `package:my_first_app/screens/home_screen.dart`.
+
+## Thư mục nền tảng và các file sinh tự động
+
+### Thư mục nền tảng cần đụng tới khi nào
+
+Sáu thư mục `android/`, `ios/`, `web/`, `linux/`, `macos/`, `windows/` đóng vai trò là **lớp vỏ khởi chạy (platform runner)** để từng hệ điều hành biết cách nạp Flutter Engine và chạy mã Dart của bạn. Mỗi thư mục tuân theo chuẩn công cụ gốc của hệ điều hành đó:
+
+- **`android/`:** Dùng Gradle Kotlin DSL (`android/app/build.gradle.kts`, `android/settings.gradle.kts`) cùng lớp khởi chạy `MainActivity.kt` và khai báo quyền trong `AndroidManifest.xml`.
+- **`ios/` và `macos/`:** Dùng dự án Xcode (`Runner.xcworkspace`, `Runner.xcodeproj`) và tệp cấu hình `Info.plist`.
+- **`web/`:** Gồm `index.html`, `manifest.json` và bộ biểu tượng trình duyệt trong `web/icons/`.
+- **`linux/` và `windows/`:** Dùng `CMakeLists.txt` và mã C++ trong thư mục `runner/` để tạo cửa sổ desktop.
+
+Khi mới học Dart và xây dựng widget, **mình khuyên bạn không cần mở hay chỉnh sửa các thư mục nền tảng này**. Đổi lại, khi ứng dụng đi vào sản phẩm thật, bạn sẽ cần mở chúng trong bốn tình huống phổ biến: đổi tên hiển thị và biểu tượng ứng dụng, đổi mã định danh (`applicationId` trên Android / `Bundle Identifier` trên iOS), khai báo quyền hệ thống (camera, vị trí, micro), hoặc cấu hình ký ứng dụng trước khi phát hành.
+
+Nếu dự án của bạn hiện chỉ nhắm web và Android, bạn thậm chí không cần giữ 4 thư mục nền tảng còn lại cho rối mắt — có thể tạo gọn bằng `flutter create --platforms=android,web my_first_app`, rồi bổ sung nền tảng khác về sau bằng `flutter create --platforms=ios .` mà không ảnh hưởng tới `lib/`.
+
+### File sinh tự động nào bỏ qua, file nào phải commit
+
+Người mới rất dễ phân vân khi chạy `git status` và thấy nhiều thư mục ẩn hoặc file mới xuất hiện sau lần chạy đầu tiên. Quy tắc chia làm ba nhóm rõ ràng dựa theo [khuyến nghị của Dart về các tệp không nên commit](https://dart.dev/tools/pub/private-files):
+
+1. **Sinh tự động và bỏ qua trong Git (đã có sẵn trong `.gitignore`):**
+   - `.dart_tool/`: Chứa `package_config.json` (ánh xạ từng package tới đường dẫn cache trên máy bạn), `package_graph.json` và file tạm của công cụ Dart/Flutter. Đường dẫn trong đây gắn chặt với hệ thống tệp cục bộ, commit lên sẽ hỏng máy đồng đội.
+   - `build/`: Chứa toàn bộ sản phẩm biên dịch và `build/flutter_assets/`. Có thể xóa sạch bất cứ lúc nào bằng `flutter clean`.
+   - `.flutter-plugins-dependencies`, `.widget_preview/`, `.idea/`, `*.iml`: File sinh bởi công cụ plugin, bản xem trước widget hoặc IDE cục bộ.
+2. **Sinh sẵn khi tạo dự án và giữ lại trong Git:**
+   - `.metadata`: Ghi nhận revision/channel và các nền tảng được kích hoạt để Flutter CLI biết dự án này thuộc cấu trúc nào khi nâng cấp. Không sửa tay, nhưng vẫn giữ trong Git.
+   - `analysis_options.yaml`: Bật bộ quy tắc lint khuyến nghị (`include: package:flutter_lints/flutter.yaml`) và loại trừ các thư mục nền tảng/build khỏi phạm vi phân tích Dart.
+3. **Sinh tự động nhưng ứng dụng vẫn phải commit:** Đó chính là `pubspec.lock`. Hãy xem kỹ cơ chế của cặp `pubspec.yaml` – `pubspec.lock` ở phần ngay dưới đây.
+
+## Vai trò của pubspec.yaml và pubspec.lock
+
+Nếu `lib/main.dart` là nơi chương trình bắt đầu chạy, thì `pubspec.yaml` là **bản kê khai trung tâm** nói cho cả Dart SDK lẫn Flutter biết dự án này tên là gì, cần phiên bản Dart nào, dùng thư viện nào và đóng gói những tài nguyên nào.
+
+Dưới đây là cấu trúc rút gọn từ `pubspec.yaml` thật mà `flutter create my_first_app` sinh ra trên Flutter 3.50.1 (đã lược bỏ các dòng bình luận giải thích):
+
+```yaml
+name: my_first_app
+description: "A new Flutter project."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  cupertino_icons: ^1.0.8
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+```
+
+Mỗi khối trong file này đảm nhận một việc cụ thể (xem đầy đủ danh sách trường tại [The pubspec file của Dart](https://dart.dev/tools/pub/pubspec) và [Flutter pubspec options](https://docs.flutter.dev/tools/pubspec)):
+
+- **`name`:** Tên gói ở dạng `snake_case` (chữ thường và dấu gạch dưới). Chuỗi này quyết định đường dẫn `import 'package:my_first_app/...'` trong toàn bộ dự án.
+- **`publish_to: 'none'`:** Khóa an toàn để bạn không vô tình đẩy mã nguồn ứng dụng riêng tư lên kho công khai [pub.dev](https://pub.dev) bằng lệnh `dart pub publish`.
+- **`version: 1.0.0+1`:** Gồm hai phần cách nhau bằng dấu `+`. Phần trước (`1.0.0`) là tên phiên bản hiển thị cho người dùng (`versionName` trên Android, `CFBundleShortVersionString` trên iOS). Phần sau (`1`) là số hiệu bản build tăng dần mỗi lần nộp lên store (`versionCode` trên Android, `CFBundleVersion` trên iOS).
+- **`environment.sdk: ^3.14.0`:** Dải phiên bản Dart SDK tương thích. Dấu mũ `^` (*caret syntax*) nghĩa là chấp nhận từ `3.14.0` đến trước phiên bản major kế tiếp (`<4.0.0`) để tránh thay đổi phá vỡ tương thích. Với các gói có phiên bản `0.x.y` như `^0.20.3`, dấu `^` chỉ cho phép nâng tới `<0.21.0` vì trước bản `1.0.0`, thay đổi ở chữ số thứ hai có thể phá vỡ API.
+- **`dependencies` và `dev_dependencies`:** Danh sách thư viện từ [pub.dev](https://pub.dev) hoặc từ ngay Flutter SDK (`sdk: flutter`).
+- **`flutter:`:** Khối dành riêng cho Flutter để bật bộ icon Material (`uses-material-design: true`), khai báo `assets:` và `fonts:`.
+
+### Tại sao ứng dụng phải commit pubspec.lock
+
+Khi bạn ghi `intl: ^0.20.3` trong `pubspec.yaml`, bạn mới chỉ nói *dải phiên bản chấp nhận được*, chưa chốt con số duy nhất. Hôm nay `flutter pub get` có thể tải `0.20.3`, nhưng tuần sau nếu tác giả phát hành `0.20.4`, máy của đồng đội hoặc máy chủ CI chạy lại `flutter pub get` mà không có lockfile sẽ kéo bản `0.20.4` về — dẫn đến cảnh "máy mình chạy ngon, lên CI lại lỗi".
+
+`pubspec.lock` giải quyết đúng vấn đề đó. Mỗi lần `flutter pub get` chạy xong, trình quản lý gói `pub` ghi xuống `pubspec.lock` **phiên bản chính xác** kèm mã băm kiểm tra toàn vẹn `sha256` của toàn bộ gói trực tiếp lẫn gói bắc cầu (*transitive dependencies* — gói mà thư viện của bạn lại phụ thuộc vào). Một trích đoạn thực tế trong `pubspec.lock` sau khi thêm `intl` và `mocktail` trông như sau:
+
+```yaml
+packages:
+  intl:
+    dependency: "direct main"
+    description:
+      name: intl
+      sha256: "1ca20c894b1717686a2319b8548763d812bc0aabdac580420a44c5178c57a867"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.20.3"
+  mocktail:
+    dependency: "direct dev"
+    description:
+      name: mocktail
+      sha256: "5e1bf53cc7baa8062a33b84424deb61513858ea05c601b8509e683815b5914aa"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.5"
+  path:
+    dependency: transitive
+    # ...
+```
+
+Chốt lại cách làm việc với `pubspec.lock` theo [tài liệu chính thức của Dart](https://dart.dev/tools/pub/private-files):
+
+- **Với ứng dụng Flutter (application package):** Luôn **commit `pubspec.lock` vào Git** để mọi thành viên và pipeline CI dựng ra cùng một cây gói. Trên CI, bạn có thể dùng `flutter pub get --enforce-lockfile` để chặn build nếu `pubspec.lock` lệch khỏi `pubspec.yaml`.
+- **Với thư viện dùng chung (library package đăng lên pub.dev):** Thường **không** commit `pubspec.lock` vì người dùng thư viện cần phân giải theo phiên bản mới nhất tương thích với ứng dụng của họ.
+- **Tuyệt đối không sửa tay `pubspec.lock`.** Muốn đổi hoặc nâng phiên bản, hãy sửa `pubspec.yaml` (hoặc dùng `flutter pub add` / `flutter pub upgrade`) rồi để `pub` tự sinh lại lockfile.
+
+## Phân biệt dependencies và dev_dependencies
+
+Giả sử bạn cần hai thư viện mới cho ứng dụng: `intl` để định dạng tiền tệ và ngày tháng trên màn hình người dùng, và `mocktail` để giả lập dữ liệu trong các bài unit test. Đặt cả hai vào `dependencies` có chạy được không? Chạy thì vẫn chạy, nhưng bạn đang tự làm mờ ranh giới giữa mã sản phẩm và công cụ phát triển.
+
+| Tiêu chí | `dependencies` | `dev_dependencies` |
+| --- | --- | --- |
+| Mục đích | Mã chạy trực tiếp trong ứng dụng người dùng cuối | Công cụ phục vụ viết test, lint, sinh mã lúc phát triển |
+| Ví dụ điển hình | `flutter`, `material_ui`, `cupertino_icons`, `intl`, `http` | `flutter_test`, `flutter_lints`, `mocktail`, `build_runner` |
+| Được import ở đâu? | Cả `lib/` và `test/` | Chỉ trong `test/` hoặc công cụ phát triển — **không** dùng trong `lib/` |
+| Đóng gói vào bản release? | Có | Không |
+| Nhãn trong `pubspec.lock` | `"direct main"` | `"direct dev"` |
+| Lệnh thêm khuyến nghị | `flutter pub add intl` | `flutter pub add --dev mocktail` |
+
+**Quan điểm rõ ràng để đỡ phải đoán:**
+
+- Hễ một file trong `lib/` cần `import` thư viện đó, đặt nó vào `dependencies`.
+- Nếu thư viện chỉ dùng trong `test/`, trong `analysis_options.yaml`, hoặc để sinh mã ở bước build cục bộ, đặt nó vào `dev_dependencies`.
+- Ưu tiên chạy `flutter pub add <tên-gói>` hoặc `flutter pub add --dev <tên-gói>` thay vì tự gõ tay vào `pubspec.yaml`. Lệnh CLI tự chọn phiên bản tương thích với Dart SDK hiện tại, chèn đúng vị trí thụt lề và cập nhật luôn `pubspec.lock` (xem thêm tại [Using packages](https://docs.flutter.dev/packages-and-plugins/using-packages) và [Package dependency management](https://docs.flutter.dev/packages-and-plugins/dependency-management)).
+
+Chuyện gì xảy ra nếu bạn lỡ `import 'package:flutter_test/flutter_test.dart';` bên trong một file thuộc `lib/`? Khi chạy `flutter analyze`, bộ kiểm tra tĩnh sẽ cảnh báo ngay lập tức:
+
+```text
+info • The imported package 'flutter_test' isn't a dependency of the importing package.
+Try adding a dependency for 'flutter_test' in the 'pubspec.yaml' file • lib/bad_import_demo.dart:1:8 • depend_on_referenced_packages
+```
+
+Cảnh báo `depend_on_referenced_packages` chính là lưới an toàn giúp bạn không vô tình kéo thư viện chỉ dành cho test vào mã sản phẩm.
+
+## Khai báo asset thật với YAML và thụt lề đúng
+
+Khác với mã Dart trong `lib/` được trình biên dịch tự nhận diện theo lệnh `import`, mọi tệp tài nguyên tĩnh như ảnh PNG/JPEG/WebP, tệp JSON cấu hình hay font chữ **chỉ được đóng gói vào ứng dụng khi bạn khai báo tường minh trong `pubspec.yaml`**.
+
+YAML nhạy cảm tuyệt đối với khoảng trắng thụt lề. Trong `pubspec.yaml`, quy ước chuẩn là **2 dấu cách (space) cho mỗi cấp** và **không bao giờ dùng phím Tab**. Cụ thể:
+
+- `flutter:` bắt đầu ở **cột 0** (0 dấu cách).
+- `assets:` nằm bên trong `flutter:`, thụt **2 dấu cách** (thẳng hàng với `uses-material-design: true`).
+- Từng dòng `- <đường-dẫn>` thuộc danh sách `assets:` thụt **4 dấu cách**.
+
+Hãy thực hành ngay trên dự án `my_first_app` bằng cách thêm một ảnh thật (`assets/images/logo.png`) và một tệp cấu hình thật (`assets/config/app_info.json`), sau đó hiển thị ảnh trên màn hình và đọc tệp JSON trong test.
+
+<Steps>
+<Step>
+
+### Tạo thư mục assets và hai tệp tài nguyên thật
+
+Đặt thư mục `assets/` ngay tại thư mục gốc dự án (ngang hàng với `lib/` và `pubspec.yaml`, không đặt bên trong `lib/`):
+
+```text
+my_first_app/
+  assets/
+    images/
+      logo.png          # Đặt một tệp ảnh PNG thật của bạn tại đây
+    config/
+      app_info.json
+  lib/
+  pubspec.yaml
+```
+
+Tạo tệp `assets/config/app_info.json` với nội dung:
+
+```json
+{
+  "appName": "My First App",
+  "env": "local"
+}
+```
+
+</Step>
+<Step>
+
+### Khai báo asset trong pubspec.yaml đúng thụt lề
+
+Mở `pubspec.yaml`, tìm khối `flutter:` ở gần cuối file và thêm mục `assets:` ngay dưới `uses-material-design: true`. Bản so sánh dưới đây cho thấy chính xác 3 dòng cần thêm và vị trí thụt lề của từng dòng:
+
+```code-diff
+title: Thêm mục assets dưới khóa flutter trong pubspec.yaml
+language: yaml
+contextLines: 2
+before:
+  label: Trước khi khai báo
+  code: |-
+    flutter:
+      uses-material-design: true
+after:
+  label: Sau khi khai báo đúng thụt lề
+  code: |-
+    flutter:
+      uses-material-design: true
+
+      assets:
+        - assets/images/logo.png
+        - assets/config/
+```
+
+Ví dụ trên cố ý minh họa cả **hai cách khai báo hợp lệ** theo [hướng dẫn Adding assets and images của Flutter](https://docs.flutter.dev/ui/assets/assets-and-images):
+
+- **Khai báo từng tệp cụ thể (`- assets/images/logo.png`):** Rõ ràng, tránh đóng gói nhầm ảnh nháp hay tệp rác trong cùng thư mục. Ngoài ra, nếu bạn có ảnh độ phân giải cao theo quy ước `assets/images/2.0x/logo.png` hay `3.0x/logo.png`, Flutter tự nhận diện các biến thể này mà bạn chỉ cần khai báo đường dẫn gốc `assets/images/logo.png`.
+- **Khai báo cả thư mục (`- assets/config/`):** Bắt buộc có **dấu `/` ở cuối**. Flutter sẽ gom mọi tệp nằm trực tiếp bên trong `assets/config/`, nhưng **không đệ quy vào thư mục con**. Nghĩa là nếu bạn khai báo `- assets/`, tệp `assets/images/logo.png` sẽ **không** được gom — bạn vẫn phải khai báo `- assets/images/`.
+
+</Step>
+<Step>
+
+### Đọc và hiển thị asset trong lib/main.dart và kiểm thử trong test/asset_test.dart
+
+Trong `_MyHomePageState.build` của `lib/main.dart`, thêm `Image.asset` ngay đầu danh sách `children` của `Column`:
+
+```dart
+children: [
+  Image.asset('assets/images/logo.png', width: 48, height: 48),
+  const SizedBox(height: 12),
+  const Text('You have pushed the button this many times:'),
+  Text(
+    '$_counter',
+    style: Theme.of(context).textTheme.headlineMedium,
+  ),
+],
+```
+
+Tiếp theo, tạo tệp `test/asset_test.dart` để kiểm chứng tự động cả việc hiển thị ảnh lẫn đọc tệp JSON qua `rootBundle` (bộ tải tài nguyên gốc của Flutter trong `package:flutter/services.dart`):
+
+```dart
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:my_first_app/main.dart';
+
+void main() {
+  testWidgets('Loads declared image and config assets', (WidgetTester tester) async {
+    await tester.pumpWidget(const MyApp());
+    expect(find.byType(Image), findsOneWidget);
+
+    final rawJson = await rootBundle.loadString('assets/config/app_info.json');
+    final info = jsonDecode(rawJson) as Map<String, dynamic>;
+    expect(info['appName'], 'My First App');
+  });
+}
+```
+
+</Step>
+</Steps>
+
+Lưu ý quan trọng khi tham chiếu đường dẫn trong code Dart: chuỗi truyền vào `Image.asset(...)` hoặc `rootBundle.loadString(...)` luôn tính tương đối từ thư mục gốc dự án, dùng dấu gạch chéo `/` kể cả trên Windows, và phải **khớp chính xác từng ký tự hoa – thường** với tên tệp thật trên đĩa.
+
+## Cách xác minh thay đổi sau khi sửa pubspec.yaml
+
+Nhiều người mới sửa xong `pubspec.yaml`, chạy `flutter pub get`, thấy dòng `Got dependencies!` là yên tâm đóng cửa sổ terminal — rồi tới lúc chạy app mới bất ngờ vì lỗi không tải được ảnh.
+
+Lý do rất đơn giản: `flutter pub get` chỉ kiểm tra tính hợp lệ của YAML và phân giải thư viện. Trong thử nghiệm thực tế trên Flutter 3.50.1, kể cả khi `assets:` bị đặt nhầm ra cột 0 (ngoài khối `flutter:`) hoặc trỏ tới một tệp không tồn tại (`assets/images/missing.png`), **`flutter pub get` vẫn trả về mã thoát `0` (`Got dependencies!`)**.
+
+Vì vậy, sau khi thêm dependency hoặc khai báo asset, bạn cần đi đủ bộ kiểm chứng 4 lớp: đồng bộ gói (`flutter pub get`), kiểm tra tĩnh (`flutter analyze`), kiểm tra đóng gói tài nguyên (`flutter build bundle`), và chạy test thực tế (`flutter test`).
+
+Phiên lệnh dưới đây là kết quả ghi nhận trực tiếp trên máy Ubuntu Linux với Flutter 3.50.1 (Dart 3.14.0) cho đúng dự án `my_first_app` ở trên:
+
+```terminal-session
+title: Thêm dependency, khai báo asset và xác minh trọn bộ
+description: Ghi nhận trực tiếp trên Flutter 3.50.1 (Dart 3.14.0). Các gói phụ thuộc có sẵn phiên bản mới hơn có thể hiển thị khác tùy thời điểm chạy.
+context:
+  kind: local
+  label: Ubuntu Linux
+  cwd: ~/work/my_first_app
+steps:
+  - id: add-dep
+    title: Thêm runtime dependency vào dependencies
+    command: flutter pub add intl
+    outputs:
+      - stream: stdout
+        text: |-
+          Resolving dependencies...
+          Downloading packages...
+            intl 0.20.3 (from transitive dependency to direct dependency)
+          Changed 1 dependency!
+    expected: intl xuất hiện dưới mục dependencies trong pubspec.yaml và được ghi nhãn "direct main" trong pubspec.lock.
+    exitCode: 0
+  - id: add-dev-dep
+    title: Thêm dev dependency vào dev_dependencies
+    command: flutter pub add --dev mocktail
+    outputs:
+      - stream: stdout
+        text: |-
+          Resolving dependencies...
+          Downloading packages...
+          + mocktail 1.0.5
+          Changed 1 dependency!
+    expected: mocktail xuất hiện dưới mục dev_dependencies trong pubspec.yaml và có nhãn "direct dev" trong pubspec.lock.
+    exitCode: 0
+  - id: pub-get
+    title: Đồng bộ sau khi sửa tay mục assets trong pubspec.yaml
+    command: flutter pub get
+    outputs:
+      - stream: stdout
+        text: |-
+          Resolving dependencies...
+          Got dependencies!
+    expected: Cú pháp YAML hợp lệ và .dart_tool/package_config.json được cập nhật.
+    exitCode: 0
+  - id: analyze
+    title: Kiểm tra lỗi tĩnh, import sai vùng và quy tắc lint
+    command: flutter analyze
+    outputs:
+      - stream: stdout
+        text: |-
+          Analyzing my_first_app...
+          No issues found! (ran in 0.8s)
+    expected: Không có lỗi hay cảnh báo depend_on_referenced_packages.
+    exitCode: 0
+  - id: build-bundle
+    title: Xác minh Flutter tìm thấy và đóng gói đúng mọi asset
+    command: flutter build bundle
+    outputs:
+      - stream: stdout
+        text: |-
+          # Kiểm tra kết quả đóng gói tại build/flutter_assets/assets/
+          build/flutter_assets/assets/images/logo.png
+          build/flutter_assets/assets/config/app_info.json
+    expected: Lệnh kết thúc thành công (exit 0) và hai tệp xuất hiện trong build/flutter_assets/. Nếu đường dẫn asset sai, bước này sẽ báo "No file or variants found for asset".
+    exitCode: 0
+  - id: test
+    title: Chạy widget test để xác nhận asset tải được ở runtime
+    command: flutter test
+    outputs:
+      - stream: stdout
+        text: |-
+          00:00 +2: All tests passed!
+    expected: Cả test/widget_test.dart và test/asset_test.dart đều pass, chứng tỏ ảnh và file JSON đã nạp thành công qua AssetBundle.
+    exitCode: 0
+```
+
+Còn nếu ứng dụng của bạn đang chạy sẵn bằng `flutter run` thì sao? Hãy nhớ ranh giới này để khỏi mất công gỡ lỗi oan:
+
+- **Hot reload (`r`):** Chỉ nạp lại mã Dart thay đổi bên trong `lib/`. Nó **không** đăng ký thêm thư viện mới hoặc khai báo `assets:` mới trong `pubspec.yaml`.
+- **Hot restart (`R`) hoặc dừng rồi chạy lại `flutter run`:** Sau khi thêm mục `assets:` mới, thêm gói mới, hoặc đặc biệt là thêm plugin có mã native (Android/iOS/desktop), hãy dừng phiên chạy hiện tại (`q`) rồi chạy lại `flutter run` để Flutter đóng gói lại toàn bộ bundle và phần native.
+
+## Lỗi dễ gặp khi làm việc với cấu trúc dự án và pubspec.yaml
+
+<Callout type="warn" title="Bẫy số 1: đặt assets: ngang hàng với flutter:">
+  Nếu bạn viết `assets:` ở cột 0 thay vì thụt 2 dấu cách bên dưới `flutter:`, tệp YAML vẫn đúng cú pháp nên `flutter pub get` **không báo lỗi**. Nhưng khi chạy ứng dụng hoặc `flutter test`, Flutter sẽ ném ngoại lệ:
+
+  `Unable to load asset: "assets/images/logo.png". The asset does not exist or has empty data.`
+
+  *Cách xử lý:* Đặt `assets:` thụt đúng 2 dấu cách dưới `flutter:` (thẳng hàng `uses-material-design: true`) và các dòng `- ...` thụt 4 dấu cách, dùng hoàn toàn phím Space.
+</Callout>
+
+Ngoài bẫy thụt lề trên, đây là những lỗi thường gặp nhất khi chỉnh cấu trúc dự án và `pubspec.yaml`:
+
+- **Dùng phím Tab trong `pubspec.yaml`:** Đặc tả YAML cấm dùng ký tự Tab để thụt lề. Hãy bật chế độ chèn Space (2 khoảng trắng) cho tệp `.yaml` trong IDE; nếu `flutter pub get` báo lỗi phân tích ở dòng đầu một khối, kiểm tra ngay xem có lẫn ký tự Tab hay không.
+- **Sai chính tả, sai chữ hoa/thường hoặc thiếu tệp trên đĩa:** `flutter pub get` bỏ qua, nhưng `flutter build bundle` sẽ dừng ngay với thông báo `Error detected in pubspec.yaml: No file or variants found for asset: ...`. Linux, Android và iOS phân biệt chữ hoa – thường (`Logo.png` khác `logo.png`), nên đừng chỉ dựa vào máy Windows hay macOS để kết luận đường dẫn đã đúng.
+- **Tưởng khai báo `- assets/` sẽ gom luôn thư mục con:** Khai báo thư mục trong Flutter chỉ áp dụng cho một cấp trực tiếp. Nếu có `assets/images/logo.png` và `assets/config/app_info.json`, bạn phải khai báo riêng từng thư mục con (`- assets/images/` và `- assets/config/`).
+- **Import gói `dev_dependencies` vào trong `lib/`:** Mã có thể chạy tạm lúc dev nhưng `flutter analyze` sẽ báo `depend_on_referenced_packages` và bản build phát hành có thể hỏng. Nếu thật sự cần dùng trong mã ứng dụng, chuyển gói đó sang `dependencies` bằng `flutter pub add`.
+- **Sửa tay `pubspec.lock` hoặc file trong `.dart_tool/`:** Thay đổi sẽ bị ghi đè ngay ở lần chạy `flutter pub get` tiếp theo, hoặc tệ hơn là làm lệch hash kiểm tra toàn vẹn. Luôn sửa `pubspec.yaml` rồi chạy `flutter pub get` (hoặc `flutter clean && flutter pub get` khi nghi ngờ cache build bị cũ).
+- **Quên khởi động lại `flutter run` sau khi thêm dependency/asset mới:** Bấm hot reload (`r`) rồi thắc mắc tại sao ảnh vẫn lỗi. Hãy dừng hẳn tiến trình cũ và chạy lại `flutter run`.
+
+## Tự kiểm nhanh sau bài này
+
+Trước khi chuyển sang nhóm bài ngôn ngữ Dart, hãy mở dự án `my_first_app` của chính bạn và tự kiểm 5 việc sau:
+
+1. Mở `lib/main.dart`, chỉ ra được hàm `main()`, widget gốc truyền vào `runApp(...)` và lớp `State` nơi gọi `setState(...)`.
+2. Mở `.gitignore` ở thư mục gốc và xác nhận `.dart_tool/` và `/build/` đang được bỏ qua, trong khi `pubspec.lock` **không** nằm trong `.gitignore`.
+3. Chạy `flutter pub add intl` rồi `flutter pub add --dev mocktail`, mở `pubspec.yaml` và `pubspec.lock` để đối chiếu nhãn `"direct main"` và `"direct dev"`.
+4. Tạo một tệp thật trong `assets/config/app_info.json`, khai báo đúng thụt lề dưới `flutter: assets:` trong `pubspec.yaml`, rồi chạy đủ chuỗi `flutter pub get` → `flutter analyze` → `flutter build bundle` → `flutter test`.
+5. Thử cố tình đẩy dòng `assets:` ra cột 0 một lần rồi chạy lại `flutter test` để tự thấy tận mắt lỗi `Unable to load asset`, sau đó sửa lại về 2 dấu cách cho test pass.
+
+## Bước tiếp theo
+
+Bạn đã nắm xong bản đồ toàn bộ thư mục nền tảng và cách làm chủ `pubspec.yaml`. Từ đây, bạn có thể quay lại kiểm tra bước cài đặt/chạy ứng dụng nếu cần, hoặc bước thẳng sang học ngôn ngữ Dart để viết logic vững tay trước khi đào sâu vào widget.
+
+<Cards>
+  <Card
+    title="Cài Flutter SDK và chạy ứng dụng đầu tiên"
+    href="/docs/nen-tang/cai-dat-va-chay-ung-dung/"
+    description="Ôn lại bước cài SDK, đọc kết quả flutter doctor và phân biệt hot reload với hot restart."
+  />
+  <Card
+    title="Kiểu dữ liệu và null safety"
+    href="/docs/dart/kieu-du-lieu-va-null-safety/"
+    description="Bắt đầu nhóm bài Dart: hiểu type inference, giá trị nullable và cách tránh lỗi null ngay lúc biên dịch."
+  />
+  <Card
+    title="Lộ trình ngôn ngữ Dart"
+    href="/docs/dart/"
+    description="Xem toàn bộ 6 bài học Dart trước khi bước vào phần xây dựng giao diện bằng widget."
+  />
+</Cards>

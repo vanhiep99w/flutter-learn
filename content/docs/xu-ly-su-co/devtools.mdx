@@ -3,8 +3,1299 @@ title: "Debug với Flutter DevTools"
 description: "Dùng Inspector, logging và debugger để thu hẹp phạm vi lỗi."
 ---
 
-Dùng Inspector, logging và debugger để thu hẹp phạm vi lỗi.
+Một buổi chiều chuẩn bị gửi bản thử nghiệm cho nhóm, màn hình danh sách nhiệm vụ **TaskBoard** bỗng phát sinh liền bốn rắc rối: dòng tiêu đề dài bị tràn ngang kèm sọc vàng-đen trên máy màn hình nhỏ; bấm lọc từ khóa nhưng danh sách trả về khác kỳ vọng; cuộn nhanh qua 1.500 mục thì khung hình khựng cục; và nếu mở rồi đóng trang chi tiết nhiều lần, ứng dụng nặng dần theo thời gian. Phản xạ quen thuộc là rải hàng chục dòng `print()`, đoán mò rồi sửa đại một widget — cách làm này vừa tốn thời gian vừa dễ sửa nhầm chỗ.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+**Flutter DevTools** (còn gọi là Dart DevTools — cả hai tên chỉ cùng một bộ công cụ) giúp bạn nhìn trực tiếp cây widget, log có cấu trúc, call stack khi tạm dừng, thời gian dựng từng khung hình (frame) và đối tượng đang nằm trên bộ nhớ. Bài này đi theo đúng thứ tự xử lý ngoài thực tế: từ triệu chứng cụ thể chọn đúng **build mode** và **target**, mở DevTools từ IDE hoặc CLI, rồi đi trọn quy trình thao tác kèm bước tự kiểm chứng kết quả cho **Inspector**, **Logging & Debugger**, **Performance** (kèm **Chrome DevTools** cho Web) và **Memory**.
+
+<Callout type="info" title="Phạm vi và môi trường kiểm chứng">
+  Bài này tập trung vào quy trình chẩn đoán bằng công cụ trong Flutter DevTools và cách chuẩn bị mã nguồn để đọc được tín hiệu rõ ràng. Các phân tích sâu hơn về nguyên nhân jank, tối ưu danh sách lớn và vòng đời lỗi layout/state nằm ở hai bài liền kề [Jank và bộ nhớ](/docs/xu-ly-su-co/jank-va-memory/) và [Lỗi layout và state thường gặp](/docs/xu-ly-su-co/loi-layout-va-state/).
+
+  Toàn bộ lệnh CLI (`dart devtools --help`, `flutter run --help`), mã ứng dụng mẫu `devtools_lab` và 3 bài kiểm thử tự kiểm trong bài đã được kiểm chứng cục bộ trên **Flutter 3.50.1**, **Dart 3.14.0** và **DevTools 2.61.0** (`flutter analyze` không có cảnh báo, `flutter test -r expanded` pass 3/3). Từ Flutter 3.47 trở đi, template `flutter create` dùng `import 'package:material_ui/material_ui.dart';`; nếu máy bạn dùng Flutter bản cũ hơn, chỉ cần đổi dòng đó thành `import 'package:flutter/material.dart';` mà giữ nguyên phần mã còn lại.
 </Callout>
+
+## Mục lục
+
+- [Bắt đầu từ triệu chứng: chọn đúng mode, target và tab DevTools](#bắt-đầu-từ-triệu-chứng-chọn-đúng-mode-target-và-tab-devtools)
+  - [Bốn triệu chứng điển hình và lối rẽ công cụ](#bốn-triệu-chứng-điển-hình-và-lối-rẽ-công-cụ)
+  - [Vì sao không được đo hiệu năng ở debug mode](#vì-sao-không-được-đo-hiệu-năng-ở-debug-mode)
+- [Mở và kết nối Flutter DevTools từ IDE hoặc CLI](#mở-và-kết-nối-flutter-devtools-từ-ide-hoặc-cli)
+- [Khoanh vùng lỗi giao diện bằng Flutter Inspector](#khoanh-vùng-lỗi-giao-diện-bằng-flutter-inspector)
+  - [Đọc Widget Tree, Widget Explorer và Flex Explorer](#đọc-widget-tree-widget-explorer-và-flex-explorer)
+  - [Dùng thanh Visual Debugging để soi repaint và ảnh quá cỡ](#dùng-thanh-visual-debugging-để-soi-repaint-và-ảnh-quá-cỡ)
+  - [Sửa lỗi tràn dòng và cô lập vùng vẽ lại trên TaskBoard](#sửa-lỗi-tràn-dòng-và-cô-lập-vùng-vẽ-lại-trên-taskboard)
+- [Thu hẹp lỗi logic bằng Logging view và Debugger](#thu-hẹp-lỗi-logic-bằng-logging-view-và-debugger)
+  - [Ghi log có cấu trúc thay vì rải print](#ghi-log-có-cấu-trúc-thay-vì-rải-print)
+  - [Đặt breakpoint có điều kiện và dừng khi gặp exception](#đặt-breakpoint-có-điều-kiện-và-dừng-khi-gặp-exception)
+- [Chẩn đoán chậm và giật bằng Performance view và Chrome DevTools](#chẩn-đoán-chậm-và-giật-bằng-performance-view-và-chrome-devtools)
+  - [Phân biệt việc của UI thread và Raster thread](#phân-biệt-việc-của-ui-thread-và-raster-thread)
+  - [Quy trình đo trên thiết bị thật hoặc desktop bằng Performance view](#quy-trình-đo-trên-thiết-bị-thật-hoặc-desktop-bằng-performance-view)
+  - [Gắn mốc Timeline riêng cho hàm nghi ngờ](#gắn-mốc-timeline-riêng-cho-hàm-nghi-ngờ)
+  - [Đo hiệu năng Flutter Web bằng Chrome DevTools](#đo-hiệu-năng-flutter-web-bằng-chrome-devtools)
+- [Điều tra bộ nhớ bằng Memory view khi có dấu hiệu bất thường](#điều-tra-bộ-nhớ-bằng-memory-view-khi-có-dấu-hiệu-bất-thường)
+  - [Bốn khái niệm cốt lõi trước khi đọc biểu đồ bộ nhớ](#bốn-khái-niệm-cốt-lõi-trước-khi-đọc-biểu-đồ-bộ-nhớ)
+  - [Quy trình Diff Snapshots tìm rò rỉ sau khi mở đóng màn hình](#quy-trình-diff-snapshots-tìm-rò-rỉ-sau-khi-mở-đóng-màn-hình)
+  - [Sửa hai mẫu rò rỉ phổ biến trong Flutter](#sửa-hai-mẫu-rò-rỉ-phổ-biến-trong-flutter)
+- [Ứng dụng mẫu để tự thực hành cả bốn quy trình](#ứng-dụng-mẫu-để-tự-thực-hành-cả-bốn-quy-trình)
+- [Lỗi dễ gặp khi dùng Flutter DevTools](#lỗi-dễ-gặp-khi-dùng-flutter-devtools)
+- [Bước tự kiểm](#bước-tự-kiểm)
+  - [Chạy 3 bài test tự kiểm trên mã mẫu](#chạy-3-bài-test-tự-kiểm-trên-mã-mẫu)
+  - [Tự kiểm chứng trực tiếp trên DevTools](#tự-kiểm-chứng-trực-tiếp-trên-devtools)
+- [Tài liệu tham khảo và bài tiếp theo](#tài-liệu-tham-khảo-và-bài-tiếp-theo)
+
+## Bắt đầu từ triệu chứng: chọn đúng mode, target và tab DevTools
+
+Mở sai công cụ hoặc đo trên sai chế độ biên dịch (build mode) là lý do phổ biến nhất khiến bạn mất hàng giờ mà vẫn kết luận sai. Trước khi chạm vào bất kỳ nút nào trên DevTools, bạn cần trả lời hai câu hỏi: **triệu chứng hiện tại thuộc nhóm nào**, và **bạn đang chạy trên nền tảng đích nào**?
+
+### Bốn triệu chứng điển hình và lối rẽ công cụ
+
+Sơ đồ dưới đây đi từ triệu chứng quan sát được trên màn hình tới đúng chế độ chạy và tab chẩn đoán tương ứng, tách riêng nhánh Mobile/Desktop với nhánh Web khi đo hiệu năng.
+
+```d2 title="Chọn build mode, target và tab DevTools theo triệu chứng lỗi"
+direction: right
+
+symptom: "Triệu chứng trên ứng dụng" {
+  ui: "Lỗi bố cục, tràn khung,\nvẽ lại bất thường"
+  logic: "Sai state, nhánh gọi lạ,\nexception bất ngờ"
+  jank: "Cuộn giật, phản hồi chậm\n(UI jank)"
+  mem: "RAM tăng dần, app chậm\nhoặc bị OS tắt (OOM)"
+}
+
+mode: "Build mode & target phù hợp" {
+  debug: "Debug mode (flutter run)\nEmulator, Simulator, máy thật,\nDesktop hoặc Chrome"
+  profile_native: "Profile mode (flutter run --profile)\nMobile: BẮT BUỘC máy thật\nDesktop: máy hiện tại"
+  profile_web: "Web Profile\nflutter run -d chrome --profile\n(thêm --wasm nếu dùng Wasm)"
+}
+
+tool: "Công cụ kiểm tra" {
+  inspector: "Flutter DevTools:\nWidget Inspector"
+  log_dbg: "Flutter DevTools:\nLogging & Debugger"
+  perf_native: "Flutter DevTools:\nPerformance & CPU Profiler"
+  perf_web: "Chrome DevTools:\nPerformance & Memory panel"
+  mem_view: "Flutter DevTools:\nMemory view\n(Diff Snapshots / Trace)"
+}
+
+symptom.ui -> mode.debug
+symptom.logic -> mode.debug
+symptom.jank -> mode.profile_native: "Mobile / Desktop"
+symptom.jank -> mode.profile_web: "Web"
+symptom.mem -> mode.debug: "Điều tra leak ban đầu\nhoặc trên máy ảo"
+symptom.mem -> mode.profile_native: "Đo footprint sát thực tế\ntrên máy thật / Desktop"
+
+mode.debug -> tool.inspector
+mode.debug -> tool.log_dbg
+mode.debug -> tool.mem_view
+mode.profile_native -> tool.perf_native
+mode.profile_native -> tool.mem_view
+mode.profile_web -> tool.perf_web
+```
+
+Nhìn theo chiều từ trái sang phải, ranh giới phân công rất rạch ròi. Nếu bạn chỉ cần tìm nguyên nhân một dòng chữ bị tràn khung hay một biến bị gán `null`, **debug mode** là nơi nhanh nhất vì còn nguyên hot reload, assertions và vị trí tạo widget. Ngược lại, hễ câu hỏi chuyển sang "tại sao cuộn bị giật" hay "hàm lọc này tốn bao nhiêu thời gian", bạn phải rời khỏi debug mode ngay lập tức.
+
+### Vì sao không được đo hiệu năng ở debug mode
+
+Flutter có ba chế độ biên dịch chính — **debug**, **profile** và **release** — và mỗi chế độ đánh đổi tốc độ lấy khả năng kiểm tra theo cách khác nhau (chi tiết tại [Flutter's build modes](https://docs.flutter.dev/testing/build-modes)):
+
+| Tiêu chí | Debug mode (`flutter run`) | Profile mode (`flutter run --profile`) | Release mode (`flutter run --release`) |
+| --- | --- | --- | --- |
+| **Biên dịch (Mobile / Desktop)** | JIT — tối ưu cho hot reload, không tối ưu tốc độ chạy | AOT — tốc độ gần sát bản release | AOT — tối ưu tối đa, xóa thông tin debug |
+| **Biên dịch (Web)** | `dartdevc`, không minify, không tree-shaking | `dart2js` (hoặc `dart2wasm` khi thêm `--wasm`), có tree-shaking, giữ tên symbol để đọc trace | `dart2js` / `dart2wasm`, minify và strip symbol |
+| **Target cho phép trên Mobile** | Máy thật, Android Emulator, iOS Simulator | **Chỉ máy thật** (bị vô hiệu trên Emulator/Simulator) | **Chỉ máy thật** |
+| **Widget Inspector & Debugger** | Có đầy đủ (`--track-widget-creation` chỉ chạy ở debug) | **Không có** Widget Inspector và widget rebuild tracking | **Không kết nối được** DevTools |
+| **Đo Performance / Frame time** | **Không đáng tin** (nhiều overhead kiểm tra & assert) | **Đúng mục đích** (Mobile/Desktop dùng Flutter DevTools; Web dùng Chrome DevTools) | Chỉ đo trải nghiệm cuối hoặc tải thực tế, không gắn DevTools |
+
+Mình thấy nhiều bạn thấy danh sách hơi giật trên Android Emulator ở debug mode rồi vội viết lại cả kiến trúc state hoặc thêm `RepaintBoundary` khắp nơi. Thực tế, debug mode vừa chạy JIT vừa bật hàng loạt `assert`, còn máy ảo thì chia sẻ CPU/GPU với máy tính chủ theo cách không giống điện thoại thật.
+
+Nói ngắn gọn: **sửa layout, soi state và đặt breakpoint ở debug mode; hễ đo chậm hay giật thì chuyển sang `--profile` trên máy thật (hoặc desktop), còn Web thì mở Chrome DevTools.**
+
+## Mở và kết nối Flutter DevTools từ IDE hoặc CLI
+
+DevTools đã đi kèm sẵn trong Flutter SDK (qua bản Dart SDK tích hợp), bạn không cần cài thêm package rời cho dự án. Mỗi cách chạy dưới đây đều dẫn về cùng một giao diện DevTools; mặc định mình khuyên mở ngay từ IDE khi đang debug hằng ngày, và dùng CLI khi cần chỉ định cờ đặc biệt như `--profile`, `--trace-startup` hoặc kết nối lại một phiên đang chạy.
+
+<Tabs items={['VS Code', 'Android Studio / IntelliJ', 'CLI (flutter run / dart devtools)']}>
+  <Tab value="VS Code">
+    1. Cài hai extension chính thức là **Dart** (`Dart-Code.dart-code`) và **Flutter** (`Dart-Code.flutter`).
+    2. Mở thư mục gốc của dự án (thư mục chứa `pubspec.yaml`), chọn thiết bị ở góc dưới phải rồi nhấn **Run > Start Debugging** (`F5`).
+    3. Sau khi ứng dụng chạy xong, mở Command Palette (`F1` hoặc `Ctrl+Shift+P` / `Cmd+Shift+P`) và gõ `Dart: Open DevTools`. Bạn có thể chọn mở thẳng một tab cụ thể (như **Open Widget Inspector Page**, **Open Performance Page**) hoặc **Open DevTools in Web Browser**.
+    4. Mặc định VS Code nhúng DevTools ngay trong một tab editor. Nếu muốn luôn mở ra trình duyệt rộng rãi hơn, chỉnh cài đặt `dart.embedDevTools` thành `false` (và tùy chỉnh vị trí bằng `dart.devToolsLocation`), hoặc bấm biểu tượng `{}` cạnh chữ **Dart** trên thanh trạng thái dưới cùng.
+  </Tab>
+  <Tab value="Android Studio / IntelliJ">
+    1. Cài **Flutter plugin** trong mục **Settings / Preferences > Plugins**.
+    2. Kết nối thiết bị hoặc bật máy ảo, sau đó chạy ứng dụng bằng nút **Run**, **Debug** hoặc **Run > Profile...** (khi cần đo hiệu năng trên máy thật).
+    3. Khi ứng dụng đã khởi chạy, bấm biểu tượng **Open DevTools** ngay trên thanh công cụ của khung **Run**, khung **Debug**, hoặc trong menu **More Actions** của cửa sổ **Flutter Inspector**.
+    4. Bạn cũng có thể mở hộp **Find Action** (`Cmd+Shift+A` trên macOS hoặc `Ctrl+Shift+A` trên Windows/Linux) rồi tìm **Open DevTools**. Nếu mở bằng cách này mà chưa gắn vào phiên chạy nào, hãy dán đường dẫn Dart VM Service vào hộp **Connect to a running app** trên giao diện DevTools.
+  </Tab>
+  <Tab value="CLI (flutter run / dart devtools)">
+    Chạy ứng dụng từ terminal, `flutter run` sẽ tự bật dịch vụ DevTools đi kèm và in ra hai URL cục bộ: một là **Dart VM Service URI**, hai là **URL DevTools đã đính sẵn `?uri=...`**. Bạn chỉ cần mở URL thứ hai bằng Chrome (hoặc trình duyệt Chromium). Nếu muốn bật máy chủ DevTools độc lập trước rồi mới dán VM Service URI vào sau, dùng lệnh `dart devtools`.
+  </Tab>
+</Tabs>
+
+Phiên lệnh dưới đây minh họa các lệnh CLI bạn sẽ dùng nhiều nhất khi làm việc với DevTools theo từng mục tiêu. Các đường dẫn và security token trong phần output bên dưới chỉ mang tính **minh họa cấu trúc in ra trên terminal** theo tài liệu chính thức [Run DevTools from the command line](https://docs.flutter.dev/tools/devtools/cli) — cổng (port) và mã token thực tế thay đổi mỗi lần bạn khởi chạy lại ứng dụng.
+
+```terminal-session
+title: Khởi chạy app theo đúng build mode và mở DevTools từ CLI
+description: Các lệnh khởi chạy theo mục tiêu debug, profile native và profile web; phần output là cấu trúc minh họa, không phải log đo từ một máy cụ thể.
+context:
+  kind: local
+  label: Flutter CLI
+  cwd: ~/work/devtools_lab
+steps:
+  - id: debug-run
+    title: Chạy debug mode để dùng Inspector, Logging và Debugger
+    command: flutter run
+    outputs:
+      - stream: stdout
+        text: |-
+          # Minh họa cấu trúc URL in ra sau khi build xong (port và token thay đổi mỗi lần chạy):
+          A Dart VM Service on <device> is available at: http://127.0.0.1:51830/<token>/
+          The Flutter DevTools debugger and profiler on <device> is available at:
+          http://127.0.0.1:9100?uri=http://127.0.0.1:51830/<token>/
+    expected: Mở liên kết thứ hai trong trình duyệt để vào DevTools đã kết nối sẵn với ứng dụng.
+  - id: profile-native
+    title: Chạy profile mode trên thiết bị thật hoặc desktop để đo Performance
+    command: flutter run --profile -d <device_id>
+    expected: Thay <device_id> bằng ID thiết bị thật hoặc desktop từ lệnh `flutter devices`. Không dùng Android Emulator hoặc iOS Simulator cho profile mode.
+  - id: profile-web
+    title: Chạy profile mode trên Chrome để đo Web bằng Chrome DevTools
+    command: flutter run -d chrome --profile
+    expected: Mở Chrome DevTools (F12) > tab Performance để ghi trace. Thêm `--wasm` nếu bạn muốn đo bản WebAssembly.
+  - id: standalone-devtools
+    title: Mở riêng máy chủ DevTools khi muốn tự kết nối qua VM Service URI
+    command: dart devtools
+    outputs:
+      - stream: stdout
+        text: |-
+          # Minh họa địa chỉ mặc định (có thể đổi bằng --port=<port>):
+          Serving DevTools at http://127.0.0.1:9100
+    expected: Mở địa chỉ in ra rồi dán Dart VM Service URI của ứng dụng đang chạy vào ô Connect.
+```
+
+<Callout type="warn" title="Mỗi lần dừng và chạy lại app, security token trong URL sẽ đổi">
+  Đường dẫn `http://127.0.0.1:9100?uri=http://127.0.0.1:<port>/<token>/` chứa một mã bảo mật ngẫu nhiên cho riêng phiên chạy đó. Nếu bạn tắt hẳn `flutter run` rồi chạy lại (khác với hot reload `r` hay hot restart `R`), tab DevTools cũ sẽ báo mất kết nối. Đừng F5 lại URL cũ — hãy mở link mới in trên terminal hoặc dán VM Service URI mới vào hộp **Connect**.
+</Callout>
+
+Ngoài ra, hãy kiểm tra nhanh `which dart` (hoặc `where dart` trên Windows) nếu bạn chạy `dart devtools` thủ công. Khi `dart` trên `PATH` trỏ nhầm tới một bản Dart SDK cài rời cũ hơn bản đi kèm Flutter SDK, DevTools mở lên có thể lệch phiên bản với Flutter của bạn.
+
+## Khoanh vùng lỗi giao diện bằng Flutter Inspector
+
+Quay lại triệu chứng đầu tiên trên **TaskBoard**: trên màn hình rộng 320 px, dòng nhiệm vụ hiện dải sọc vàng-đen báo `A RenderFlex overflowed by ... pixels on the right`, còn trên thanh `AppBar` có một đồng hồ đếm giây chạy liên tục. Thay vì đoán xem widget nào đang thiếu giới hạn chiều ngang, bạn dùng **Flutter Inspector** ở **debug mode** để soi trực tiếp cây widget và hộp `constraints`.
+
+### Đọc Widget Tree, Widget Explorer và Flex Explorer
+
+Nguyên tắc vàng của layout Flutter là **"constraints đi xuống, size đi ngược lên"** (xem thêm [Constraints và layout](/docs/giao-dien/constraints-va-layout/)). Khi một widget tràn khung hoặc biến mất không rõ lý do, hai trường bạn cần xem đầu tiên trong **Widget Explorer** (khung bên phải Inspector) là `constraints` và `size`.
+
+<Steps>
+<Step>
+
+#### Bật Select Widget Mode và chọn đúng phần tử lỗi trên màn hình
+
+Trên thanh công cụ của **Flutter Inspector**, bấm biểu tượng **Select Widget Mode** rồi chạm (hoặc click) trực tiếp vào thẻ nhiệm vụ đang bị tràn khung trên ứng dụng. Cây **Widget Tree** bên trái sẽ tự cuộn tới đúng node widget đó. Nhớ bấm tắt **Select Widget Mode** sau khi chọn xong để thao tác bấm nút trong app hoạt động bình thường trở lại.
+
+</Step>
+<Step>
+
+#### Lọc nhiễu giữa widget của bạn và implementation widgets
+
+Mặc định, Widget Tree chỉ hiện các widget được tạo trong thư mục dự án của bạn nên cây rất gọn. Khi bạn nghi lỗi đến từ lớp bọc bên trong một widget Material (như `ListTile`, `InkWell`, `RichText` bên trong `Text`), bấm nút **Show implementation widgets** để hiện thêm các widget nội bộ của framework (hiển thị chữ nhạt và gom thành nhóm thu gọn).
+
+</Step>
+<Step>
+
+#### Soi constraints trong Widget Explorer và chỉnh thử bằng Flex Explorer
+
+Chọn `Row` chứa dòng nhiệm vụ, rồi nhìn sang khung **Widget Explorer** bên phải:
+
+- **Widget properties tab**: xem nhanh khung thu nhỏ hiển thị `width`, `height`, `padding` cùng danh sách thuộc tính khác giá trị mặc định.
+- **Render object tab**: xem `constraints` cha truyền xuống và `size` thực tế RenderObject nhận được.
+- **Flex explorer tab** (tự hiện khi chọn `Row`, `Column`, `Flex` hoặc con trực tiếp của chúng): hiển thị rõ `mainAxis`, `crossAxis`, hệ số `flex`, chế độ `FlexFit` (`loose` / `tight`), viền đỏ cho ràng buộc bị vi phạm và sọc vàng cho vùng overflow.
+
+Điểm rất tiện của **Flex Explorer** là bạn có thể đổi thử `mainAxisAlignment`, `crossAxisAlignment`, `flex` (từ `null`, `0` đến `5`) hoặc `fit` ngay trên dropdown để xem giao diện trên thiết bị phản ứng tức thì. Tuy nhiên, **thay đổi trong Flex Explorer không tự ghi vào mã nguồn và sẽ mất khi bạn hot reload** — khi đã tìm ra cấu hình đúng, bạn phải sửa lại trong file `.dart`.
+
+</Step>
+</Steps>
+
+### Dùng thanh Visual Debugging để soi repaint và ảnh quá cỡ
+
+Ngay trên thanh công cụ Inspector có năm nút bật/tắt trực quan cực kỳ hữu ích khi debug giao diện mà không cần sửa code:
+
+| Nút trên Inspector | Cờ tương ứng trong code | Khi nào nên bật | Dấu hiệu cần quan sát |
+| --- | --- | --- | --- |
+| **Show guidelines** | `debugPaintSizeEnabled` | Nghi có padding ẩn, căn lề lệch hoặc vùng chạm không khớp mắt nhìn | Khung hộp màu xanh ngọc, vùng padding màu xanh nhạt, mũi tên vàng chỉ alignment, spacer xám |
+| **Show baselines** | `debugPaintBaselinesEnabled` | Chữ nhiều cỡ đặt cạnh nhau trong `Row` trông bị lệch hàng | Đường baseline chữ Latin màu xanh lá sáng (và đường ideographic màu cam cho chữ CJK) |
+| **Slow animations** | `timeDilation = 5.0` | Hiệu ứng chuyển cảnh chạy quá nhanh, khó thấy điểm khựng hoặc giật layout | Mọi animation chạy chậm đi 5 lần để soi từng bước chuyển trạng thái |
+| **Highlight repaints** | `debugRepaintRainbowEnabled` | Nghi một widget đổi liên tục (đồng hồ, spinner, progress bar) đang kéo cả màn hình vẽ lại theo | Mỗi layer vẽ lại sẽ đổi màu viền cầu vồng; nếu vùng tĩnh không hề đổi dữ liệu mà viền vẫn nhấp nháy màu theo vùng động, bạn cần cô lập bằng `RepaintBoundary` |
+| **Highlight oversized images** | `debugInvertOversizedImages` | Nghi ảnh decode quá lớn so với khung hiển thị, gây tốn RAM và nặng raster | Ảnh có kích thước decode vượt nhiều lần kích thước hiển thị bị đảo màu và lật ngược, đồng thời in cảnh báo kích thước ra console |
+
+### Sửa lỗi tràn dòng và cô lập vùng vẽ lại trên TaskBoard
+
+Trên ứng dụng mẫu `devtools_lab`, nếu bạn đặt `Text(task.title)` trần trong `Row`, `Row` truyền ràng buộc chiều ngang không giới hạn (*unbounded width*) xuống `Text`, khiến chuỗi dài đẩy tràn khỏi cạnh phải. Đồng thời, nếu `LiveClockBadge` cập nhật mỗi giây nằm chung layer vẽ với phần còn lại của `AppBar`, khi bật **Highlight repaints** bạn sẽ thấy viền cầu vồng nháy rộng ra ngoài chiếc badge.
+
+Đoạn so sánh dưới đây sửa đúng hai vấn đề vừa quan sát được trên Inspector:
+
+```code-diff
+title: Bọc Expanded để hết overflow và tách RepaintBoundary cho đồng hồ đếm giây
+language: dart
+view: split
+before:
+  label: Trước — Overflow trên màn hình hẹp và repaint không cô lập
+  code: |-
+    // Trong TaskRowCard: Text dài không bị giới hạn chiều ngang trong Row
+    Row(
+      children: <Widget>[
+        CircleAvatar(radius: 14, child: Text('P${task.priority}')),
+        const SizedBox(width: 12),
+        Text(task.title),
+        const SizedBox(width: 8),
+        Text(task.assignee),
+      ],
+    )
+
+    // Trong LiveClockBadge: vẽ chung layer với widget xung quanh
+    DecoratedBox(
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.secondaryContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        child: Text('${_elapsedSeconds}s'),
+      ),
+    )
+after:
+  label: Sau — Giới hạn bằng Expanded và cô lập bằng RepaintBoundary
+  code: |-
+    // Trong TaskRowCard: Expanded chia phần chiều ngang còn lại cho tiêu đề
+    Row(
+      children: <Widget>[
+        CircleAvatar(radius: 14, child: Text('P${task.priority}')),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            task.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(task.assignee),
+      ],
+    )
+
+    // Trong LiveClockBadge: cô lập layer vẽ của badge thay đổi mỗi giây
+    RepaintBoundary(
+      key: const Key('clock-repaint-boundary'),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.secondaryContainer,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          child: Text('${_elapsedSeconds}s'),
+        ),
+      ),
+    )
+```
+
+Sau khi sửa và hot reload, đừng dừng ở cảm giác "chắc ổn rồi". Hãy mở lại **Flex Explorer** để xác nhận không còn sọc vàng overflow, và bật lại **Highlight repaints** để thấy viền đổi màu mỗi giây chỉ còn bám sát đúng quanh khung `LiveClockBadge`. Lưu ý thêm là đừng bọc `RepaintBoundary` tràn lan cho mọi widget tĩnh, vì mỗi boundary tạo thêm một compositor layer và tiêu tốn thêm bộ nhớ đồ họa — chỉ đặt khi bạn đã thấy rõ vùng vẽ lại lan không cần thiết.
+
+## Thu hẹp lỗi logic bằng Logging view và Debugger
+
+Xong phần giao diện, bạn gặp triệu chứng thứ hai: gõ từ khóa vào ô tìm kiếm nhưng danh sách lọc không khớp kỳ vọng, hoặc một màn hình ném ngoại lệ ở nhánh ít gặp. Nếu bạn chỉ dùng `print()` rải khắp nơi, log của app sẽ trộn lẫn với log hệ thống, bị Android cắt bớt khi in quá dày trong một nhịp, và chẳng cho bạn thấy biến cục bộ ở các hàm gọi bên trên.
+
+### Ghi log có cấu trúc thay vì rải print
+
+Theo [hướng dẫn debug từ mã nguồn của Flutter](https://docs.flutter.dev/testing/code-debugging#add-logging-to-your-application), bạn nên chọn đúng cơ chế ghi log theo mục đích:
+
+- **`developer.log(...)`** (từ `dart:developer`): lựa chọn mặc định mình khuyên dùng khi kết hợp với **Logging view** của DevTools. Bạn đặt `name` để phân nhóm lọc (ví dụ `'taskboard.filter'`), và nếu muốn đính kèm dữ liệu có cấu trúc, hãy truyền chuỗi `jsonEncode(...)` vào tham số `error:`. DevTools Logging view nhận diện chuỗi JSON ở tham số `error` và hiển thị dưới dạng cây dữ liệu dễ đọc trong khung chi tiết bên phải.
+- **`debugPrint(...)`** (từ `package:flutter/foundation.dart`): dùng khi bạn chỉ cần in nhanh một đoạn dài ra console mà không bị Android logcat cắt dòng do throttling. Điểm dễ quên: `debugPrint()` **vẫn chạy ở release mode** nếu bạn không bọc trong `if (kDebugMode)` hoặc gán lại `debugPrint = (String? message, {int? wrapWidth}) {};` ở bản release.
+- **`print(...)`**: chỉ nên dùng tạm lúc thử nghiệm nhanh và xóa trước khi commit; trên Android lượng log lớn rất dễ bị rớt dòng.
+
+Đoạn mã dưới đây (trích từ `TaskDiagnosticsController` trong ứng dụng mẫu) ghi nhận đầy đủ ngữ cảnh mỗi lần lọc mà chỉ chạy ở debug mode:
+
+```dart
+import 'dart:convert';
+import 'dart:developer' as developer;
+import 'package:flutter/foundation.dart';
+
+if (kDebugMode) {
+  developer.log(
+    'Filtered task list',
+    name: 'taskboard.filter',
+    error: jsonEncode(<String, Object>{
+      'query': _query,
+      'total': _allTasks.length,
+      'matched': _visibleTasks.length,
+      'run': _filterRuns,
+    }),
+  );
+}
+```
+
+Khi mở tab **Logging** trong DevTools, ngoài log bạn tự ghi, bạn còn thấy các sự kiện mặc định từ Dart runtime và Flutter framework như sự kiện **GC (garbage collection)**, **frame**, `stdout` và `stderr`. Bạn có thể lọc theo `taskboard.filter`, bấm vào một dòng log để xem JSON đã bung cấu trúc ở khung chi tiết, và bấm **Clear logs** trước khi tái hiện lại thao tác mới cho sạch màn hình.
+
+### Đặt breakpoint có điều kiện và dừng khi gặp exception
+
+Log cho bạn biết *chuyện gì đã xảy ra*, còn **Debugger** cho bạn dừng đúng thời điểm chuyện đó đang xảy ra để kiểm tra từng biến và từng frame trong call stack. Bạn có thể đặt breakpoint trực tiếp trong VS Code / Android Studio (tiện nhất khi sửa code cùng lúc) hoặc ngay trong tab **Debugger** của Flutter DevTools.
+
+Trong tab **Debugger** của DevTools:
+
+1. Bấm **Libraries** (góc trên phải) hoặc nhấn `Ctrl+P` / `Cmd+P` để tìm file `.dart` cần soi, sau đó click vào lề số dòng để đặt breakpoint.
+2. Khi thực thi chạm breakpoint, khung **Call stack** hiện chuỗi hàm đang gọi trên isolate hiện tại, còn khung **Variables** cho phép mở từng thuộc tính đối tượng (di chuột qua một đối tượng sẽ gọi `toString()` của nó).
+3. Dùng ba nút điều hướng **Step in** (đi vào trong hàm), **Step over** (đi qua dòng hiện tại), **Step out** (thoát khỏi hàm hiện tại) và **Resume** để tiếp tục chạy.
+4. Khi lỗi là một ngoại lệ không rõ vị trí ném, đổi dropdown **Ignore** ở phía trên khung Debugger sang **Break on unhandled exceptions** (dừng ở ngoại lệ chưa được `try/catch` bắt) hoặc **Break on all exceptions** (dừng ở mọi ngoại lệ, kể cả đã được bắt).
+
+Trong vòng lặp 1.500 nhiệm vụ, đặt breakpoint thường sẽ khiến bạn phải bấm **Resume** cả nghìn lần mới tới đúng mục lỗi. Lúc đó, hãy dùng **conditional breakpoint** trong IDE, hoặc chèn tạm breakpoint bằng mã nguồn với `developer.debugger(when: ...)` trong `dart:developer`:
+
+```dart
+import 'dart:developer' as developer;
+
+void inspectTask(TaskItem item) {
+  // Chỉ tạm dừng khi có debugger đang gắn và đúng điều kiện cần soi
+  developer.debugger(when: item.id == 42 && item.priority == 1);
+}
+```
+
+<Callout type="warn" title="Hot restart sẽ xóa breakpoint đặt trong DevTools Debugger">
+  Theo [tài liệu Debugger của Flutter](https://docs.flutter.dev/tools/devtools/debugger), khi bạn thực hiện **Hot Restart** (`R`), các user breakpoint đặt trực tiếp trên giao diện DevTools Debugger sẽ bị xóa. Nếu bạn cần giữ breakpoint xuyên suốt nhiều lần restart, hãy đặt breakpoint ngay trên trình soạn thảo của VS Code hoặc Android Studio — IDE sẽ tự đồng bộ lại breakpoint sau mỗi lần restart.
+</Callout>
+
+## Chẩn đoán chậm và giật bằng Performance view và Chrome DevTools
+
+Bây giờ tới triệu chứng thứ ba: cuộn hoặc lọc danh sách 1.500 mục trên **TaskBoard** thấy khựng khung hình. Lúc này bạn **dừng debug mode** và chuyển sang **profile mode** trên đúng target: điện thoại thật cho Mobile, máy tính hiện tại cho Desktop, hoặc Chrome với cờ `--profile` cho Web.
+
+### Phân biệt việc của UI thread và Raster thread
+
+Để đọc được biểu đồ khung hình mà không đoán mò, bạn cần hiểu hai luồng chính tạo nên mỗi frame trong Flutter (đã giới thiệu ở mức kiến trúc tại [Kiến trúc Flutter](/docs/nen-tang/kien-truc-flutter/)):
+
+- **UI thread** chạy mã Dart trong Dart VM — gồm cả mã ứng dụng của bạn lẫn Flutter framework (`build()`, layout, tạo **layer tree**, tức cây lệnh vẽ độc lập với phần cứng).
+- **Raster thread** (trước đây gọi là GPU thread) chạy mã đồ họa của Flutter Engine (Impeller hoặc Skia). Nó nhận layer tree từ UI thread rồi chuyển thành lệnh vẽ lên GPU. Bạn không viết mã chạy trực tiếp trên raster thread, nhưng các widget bạn chọn (như `Opacity`, `ClipPath`, bóng đổ `PhysicalModel`, hoặc `saveLayer()`) quyết định luồng này nhẹ hay nặng.
+
+```d2 title="Đường đi một frame qua UI thread và Raster thread"
+direction: right
+
+ui_thread: "UI Thread (Dart VM)" {
+  build: "Widget build()\n& tính toán Dart"
+  layout: "RenderObject\nlayout & paint"
+  layer_tree: "Tạo Layer Tree"
+  build -> layout -> layer_tree
+}
+
+raster_thread: "Raster Thread (Flutter Engine)" {
+  compositor: "Impeller / Skia\nxử lý Clip, Opacity, Shadow"
+  gpu: "Gửi lệnh vẽ lên GPU"
+  compositor -> gpu
+}
+
+screen: "Hiển thị khung hình\n(Ngân sách lý thuyết:\n~16.67 ms ở 60 Hz,\n~8.33 ms ở 120 Hz)"
+
+ui_thread.layer_tree -> raster_thread.compositor: "Chuyển Layer Tree"
+raster_thread.gpu -> screen: "Vẽ lên màn hình"
+```
+
+Nếu một trong hai luồng tốn thời gian vượt ngân sách khung hình của màn hình đích (khoảng 16.67 ms cho màn hình 60 Hz, hoặc 8.33 ms cho màn hình 120 Hz), khung hình đó bị trễ và người dùng thấy hiện tượng **jank** (giật, khựng). Ý nghĩa thực hành rất rõ: **cột UI cao thì soi mã Dart / widget build / layout; cột Raster cao thì soi hiệu ứng đồ họa / shader / lớp vẽ.**
+
+### Quy trình đo trên thiết bị thật hoặc desktop bằng Performance view
+
+Trên Mobile (thiết bị thật) và Desktop, mở tab **Performance** của Flutter DevTools rồi đi tuần tự theo năm bước sau:
+
+<Steps>
+<Step>
+
+#### Khởi chạy profile mode và làm nóng ứng dụng
+
+Chạy `flutter run --profile -d <device_id>` trên thiết bị thật (hoặc desktop), sau đó mở tab **Performance** trên DevTools. Lướt qua màn hình một lượt trước khi bắt đầu ghi nhận để loại trừ nhiễu lúc mới khởi động app.
+
+</Step>
+<Step>
+
+#### Tái hiện đúng thao tác bị giật rồi bấm Pause biểu đồ
+
+Thực hiện đúng hành động gây khựng (ví dụ gõ liên tục vào ô lọc hoặc vuốt nhanh danh sách). Ngay khi thấy các cột đỏ xuất hiện trên **Flutter frames chart**, bấm nút **Pause** ở góc phải biểu đồ để dữ liệu đứng yên, không bị các frame mới đẩy trôi.
+
+</Step>
+<Step>
+
+#### Chọn một frame đỏ và phân loại theo cặp cột UI / Raster
+
+Mỗi frame trên biểu đồ là một cặp cột: một cột cho **UI** và một cột cho **Raster**. Frame vượt ngưỡng ngân sách được phủ màu đỏ; riêng frame có **shader compilation** (biên dịch shader lần đầu trên backend Skia) được đánh dấu màu **đỏ đậm**. Click vào frame chậm nhất rồi mở tab **Frame analysis** ngay bên dưới để đọc các gợi ý chẩn đoán tự động mà DevTools phát hiện cho đúng frame đó.
+
+</Step>
+<Step>
+
+#### Đào sâu đúng nhánh nguyên nhân (Enhance Tracing hoặc More debugging options)
+
+- **Nếu cột UI cao:** mở menu **Enhance Tracing** rồi bật từng cờ cần thiết — **Track Widget Builds**, **Track Layouts**, hoặc **Track Paints** — sau đó lặp lại thao tác để lấy frame mới và bấm sang tab **Timeline events**. Bạn sẽ thấy tên widget đang `build()` hoặc `RenderObject` đang layout chiếm bề rộng lớn nhất trên dòng thời gian. Nếu phần tốn thời gian nằm trong hàm xử lý dữ liệu Dart thuần thay vì build widget, chuyển tiếp sang tab **CPU Profiler**, bấm **Record**, lặp lại thao tác rồi bấm **Stop** để đọc **Flame Chart** / **Bottom Up**.
+- **Nếu cột Raster cao:** mở **More debugging options** và thử **tắt lần lượt từng lớp vẽ**: **Render Clip layers**, **Render Opacity layers**, hoặc **Render Physical Shape layers** (bóng đổ, elevation). Tái hiện lại đúng thao tác đó và so sánh chiều cao cột Raster mới với trước khi tắt. Nếu tắt một tùy chọn làm thời gian Raster giảm rõ rệt, bạn đã khoanh đúng nhóm hiệu ứng gây nghẽn GPU.
+
+</Step>
+<Step>
+
+#### Sửa mã, đo lại cùng kịch bản và lưu snapshot đối chiếu
+
+Trước khi sửa, bạn có thể bấm nút **Export** (góc trên phải biểu đồ Performance) để lưu file snapshot JSON từ DevTools làm mốc "trước khi sửa". Sau khi áp dụng bản sửa và khởi chạy lại `--profile`, lặp lại đúng thao tác, so sánh chiều cao cặp cột UI/Raster trên chính thiết bị đó (và có thể kéo-thả lại file snapshot cũ vào DevTools để đối chiếu). Lưu ý DevTools chỉ hỗ trợ import đúng file do chính DevTools export.
+
+</Step>
+</Steps>
+
+<Callout type="info" title="Lưu ý về Widget Rebuild Tracking ở profile mode">
+  Từ DevTools 2.61.0 (đi kèm Flutter 3.50), bảng Performance hiển thị thông báo rõ rằng **widget rebuild tracking** không khả dụng khi chạy ở profile mode (vì theo dõi vị trí tạo widget `--track-widget-creation` chỉ bật ở debug mode). Tuy vậy, cờ **Enhance Tracing > Track Widget Builds** và các sự kiện `Timeline` vẫn hoạt động trong profile mode để bạn xem tên widget và thời lượng `build()` trực tiếp trên dòng thời gian.
+</Callout>
+
+### Gắn mốc Timeline riêng cho hàm nghi ngờ
+
+Trên **Timeline events**, một frame phức tạp có hàng chục sự kiện của framework lồng nhau. Để biết chính xác hàm lọc hay hàm đồng bộ của bạn chiếm bao nhiêu phần trong frame đỏ đó (mà không cần đoán), bạn chèn mốc đánh dấu từ `dart:developer` ngay trong mã nguồn:
+
+- Dùng **`Timeline.startSync('tên_mốc')`** kết hợp `try { ... } finally { Timeline.finishSync(); }` cho hàm đồng bộ (đặt `finishSync()` trong `finally` để không bao giờ bị lệch cặp start/finish khi hàm ném lỗi).
+- Dùng **`TimelineTask`** (`task.start(...)` ... `try { ... } finally { task.finish(); }`) cho tác vụ bất đồng bộ (`Future` / `async`), vì một tác vụ `async` có thể tạm nhường event loop rồi mới chạy tiếp.
+
+Đoạn so sánh dưới đây vừa tách việc lọc/sắp xếp 1.500 mục ra khỏi `build()` (tránh tính lại mỗi lần widget cha rebuild), vừa gắn mốc `TaskBoard.filterTasks` để quan sát trực tiếp trong **Timeline events** (hoặc trong **Chrome DevTools Performance** khi chạy Web):
+
+```code-diff
+title: Tách tính toán lọc khỏi build() và gắn mốc Timeline để đo chính xác
+language: dart
+view: split
+before:
+  label: Trước — Lọc và sort lại 1.500 mục ngay trong build()
+  code: |-
+    @override
+    Widget build(BuildContext context) {
+      // Mỗi lần widget rebuild (kể cả khi query không đổi),
+      // toàn bộ danh sách lại bị duyệt và sort lại trên UI thread.
+      final List<TaskItem> items = allTasks
+          .where((TaskItem item) =>
+              item.title.toLowerCase().contains(query.toLowerCase()))
+          .toList()
+        ..sort((TaskItem a, TaskItem b) => a.priority.compareTo(b.priority));
+
+      return ListView.builder(
+        itemCount: items.length,
+        itemBuilder: (BuildContext context, int index) =>
+            TaskRowCard(task: items[index], onTap: () {}),
+      );
+    }
+after:
+  label: Sau — Chỉ tính lại khi query đổi và gắn mốc Timeline
+  code: |-
+    void _recomputeVisibleTasks() {
+      developer.Timeline.startSync('TaskBoard.filterTasks');
+      try {
+        _filterRuns++;
+        final String keyword = _query.toLowerCase();
+        final List<TaskItem> filtered = keyword.isEmpty
+            ? List<TaskItem>.of(_allTasks)
+            : _allTasks
+                .where((TaskItem item) =>
+                    item.title.toLowerCase().contains(keyword) ||
+                    item.assignee.toLowerCase().contains(keyword))
+                .toList(growable: false);
+
+        filtered.sort(
+          (TaskItem a, TaskItem b) => a.priority.compareTo(b.priority),
+        );
+        _visibleTasks = filtered;
+      } finally {
+        developer.Timeline.finishSync();
+      }
+    }
+```
+
+Khi mở **Timeline events** trên Flutter DevTools (nhớ bật tùy chọn ghi **Dart** trong **Performance settings** nếu đang tắt), khối mang nhãn `TaskBoard.filterTasks` sẽ hiện rõ ngay trên dòng thời gian của UI thread để bạn đối chiếu trực tiếp trước và sau khi tối ưu.
+
+### Đo hiệu năng Flutter Web bằng Chrome DevTools
+
+Đây là điểm khác biệt quan trọng nhất giữa Web và Mobile/Desktop mà tài liệu chính thức nhấn mạnh tại [Debug performance for web apps](https://docs.flutter.dev/perf/web-performance): **tab Performance và CPU Profiler của Flutter DevTools không dùng cho Flutter Web, và Flutter DevTools cũng không kết nối được vào ứng dụng Flutter Web ở profile mode.**
+
+Thay vì mở Flutter DevTools, Flutter Web đẩy trực tiếp các sự kiện timeline của framework (và cả các mốc `Timeline` / `TimelineTask` bạn tự viết bằng `dart:developer`) sang **Chrome DevTools Performance panel**.
+
+<Steps>
+<Step>
+
+#### Bật cờ tracing tùy chọn trong main() (nếu cần soi sâu build/layout/paint)
+
+Trước khi chạy profile trên Chrome, bạn có thể tạm bật các cờ top-level trong `main()` tùy theo nghi ngờ:
+
+- `debugProfileBuildsEnabledUserWidgets = true;` — ghi mốc timeline cho các `Widget` do dự án của bạn viết (gọn hơn `debugProfileBuildsEnabled`, vốn ghi mọi widget kể cả nội bộ framework).
+- `debugProfileLayoutsEnabled = true;` — ghi mốc layout của từng `RenderObject`.
+- `debugProfilePaintsEnabled = true;` — ghi mốc paint của từng `RenderObject`.
+
+Nhớ tắt các cờ này sau khi đo xong để không cộng thêm chi phí ghi trace vào các lần kiểm tra tiếp theo.
+
+</Step>
+<Step>
+
+#### Chạy đúng lệnh theo chỉ số cần đo
+
+- Đo CPU, dựng frame và bộ nhớ runtime: `flutter run -d chrome --profile` (thêm `--wasm` nếu bạn đang nhắm WebAssembly; profile mode giữ tối ưu gần release nhưng vẫn giữ tên symbol và WasmGC type name trong trace/heap snapshot).
+- Đo bản build tĩnh trên staging: `flutter build web --profile` (thêm `--wasm` nếu cần).
+- Đo dung lượng tải xuống và thời gian tải trang ban đầu (cold start): dùng bản release `flutter build web` hoặc `flutter build web --wasm` kết hợp tab **Network** của Chrome DevTools, vì bản `--profile` không minify nên dung lượng file sẽ lớn hơn thực tế.
+
+</Step>
+<Step>
+
+#### Ghi trace và đọc đúng dấu hiệu trên Chrome DevTools
+
+Mở Chrome DevTools (`F12`), chuyển sang tab **Performance**, bấm **Record**, thực hiện đúng thao tác bị chậm (như gõ lọc hoặc cuộn danh sách) rồi bấm **Stop**:
+
+- Quan sát làn **Main** (và WebAssembly worker thread nếu bật cross-origin isolation) quanh thời điểm tương tác chậm để tìm **long tasks**, các đoạn build/layout đồng bộ kéo dài, mốc `TaskBoard.filterTasks`, hoặc tạm dừng thu gom rác của V8.
+- Nếu đánh giá **Core Web Vitals**: lưu ý với ứng dụng Flutter Web toàn trang, Chrome thường gắn **LCP** (Largest Contentful Paint) cho phần tử loading HTML hoặc canvas ban đầu chứ không phải widget bên trong Flutter — bạn có thể đặt thêm mốc `window.performance` khi frame Flutter đầu tiên xong. Với **INP** (Interaction to Next Paint), soi chính các long tasks trên Main thread quanh cú click/gõ phím.
+- Nếu cần soi bộ nhớ trên bản Web/Wasm, chuyển sang tab **Memory** của Chrome DevTools và chụp **Heap snapshot** (ở chế độ `--profile` hoặc `flutter build web --wasm --no-strip-wasm` để giữ tên kiểu WasmGC).
+
+</Step>
+</Steps>
+
+## Điều tra bộ nhớ bằng Memory view khi có dấu hiệu bất thường
+
+Không phải ứng dụng nào cũng cần mở tab **Memory** mỗi ngày. Bạn nên mở **Memory view** của Flutter DevTools khi có dấu hiệu cụ thể: bộ nhớ thiết bị tăng liên tục sau mỗi lần ra/vào một màn hình, ứng dụng chậm dần sau thời gian dài sử dụng, ảnh hoặc dữ liệu lớn khiến tiến trình bị hệ điều hành đóng bất ngờ (OOM — Out of Memory), hoặc bạn vừa viết mã làm việc với `StreamSubscription`, `AnimationController`, `Image` cache lớn hay `Timer`.
+
+### Bốn khái niệm cốt lõi trước khi đọc biểu đồ bộ nhớ
+
+Đọc sai chỉ số bộ nhớ rất dễ dẫn tới tối ưu nhầm chỗ. Trước khi bấm chụp snapshot, hãy nắm bốn khái niệm ngắn gọn từ [tài liệu Memory view của Flutter](https://docs.flutter.dev/tools/devtools/memory):
+
+1. **Retaining path (đường giữ tham chiếu):** chuỗi tham chiếu nối từ **root object** của ứng dụng tới một đối tượng trên heap. Chừng nào còn ít nhất một retaining path, đối tượng vẫn ở trạng thái *reachable* và **GC (Garbage Collector)** không thể giải phóng nó.
+2. **Shallow size vs Retained size:** *Shallow size* chỉ là kích thước bản thân đối tượng và các con trỏ tham chiếu trực tiếp bên trong nó; *Retained size* bao gồm cả dung lượng mọi đối tượng khác bị giữ sống chỉ vì đối tượng đó chưa được giải phóng. Khi săn rò rỉ, **Retained size** là cột cho bạn thấy tác hại thật sự.
+3. **Memory leak vs Memory bloat:** *Memory leak* (rò rỉ bộ nhớ) xảy ra khi ứng dụng giữ tham chiếu tới những thứ đáng lẽ đã hết vòng đời (như quên `cancel()` một `StreamSubscription`), khiến RAM tăng dần không dừng theo số lần thao tác. *Memory bloat* (phình bộ nhớ) là dùng nhiều RAM hơn cần thiết (như tải ảnh gốc độ phân giải 4K cho một avatar 48×48 px) dù vẫn có thể giải phóng được sau đó.
+4. **Dart/Flutter Heap vs Dart/Flutter Native vs RSS:** trên biểu đồ tổng quan (lấy mẫu mặc định mỗi 500 ms), **Dart/Flutter Heap** là đối tượng Dart/Flutter trong heap; **Dart/Flutter Native** là bộ nhớ native bên ngoài Dart heap (ví dụ ảnh đã decode hoặc buffer đọc file được nối qua finalizer); **Raster Cache** là lớp đệm vẽ của engine; còn **RSS (Resident Set Size)** là tổng RAM tiến trình đang giữ trên hệ điều hành (gồm cả thư viện dùng chung, stack và heap).
+
+### Quy trình Diff Snapshots tìm rò rỉ sau khi mở đóng màn hình
+
+Một đường biểu đồ đi lên nhẹ rồi hạ xuống theo hình răng cưa là hành vi bình thường của GC — đừng vội kết luận leak chỉ vì nhìn thấy đường biểu đồ nhích lên. Cách xác minh khách quan nhất trong **Memory view** là dùng tab **Diff Snapshots** kết hợp ép GC thủ công:
+
+<Steps>
+<Step>
+
+#### Đưa ứng dụng về trạng thái nền và chụp Snapshot 1
+
+Mở ứng dụng trên màn hình gốc (`TaskDiagnosticsPage`), chuyển sang tab **Memory > Diff Snapshots**. Bấm nút **GC** (biểu tượng thùng rác) để Dart VM thu gom các đối tượng không còn dùng, sau đó bấm nút chụp để lấy **Snapshot 1** làm mốc nền.
+
+</Step>
+<Step>
+
+#### Lặp lại thao tác nghi ngờ nhiều lần rồi quay đúng về màn hình nền
+
+Trên ứng dụng, mở một mục sang `TaskDetailPage` rồi bấm quay lại danh sách. Lặp lại thao tác vào-ra này khoảng 3–5 lần để mọi rò rỉ (nếu có) hiện rõ số lượng chênh lệch thay vì bị lẫn trong nhiễu cấp phát ngẫu nhiên.
+
+</Step>
+<Step>
+
+#### Ép GC lần nữa, chụp Snapshot 2 và xem Diff
+
+Khi đã quay về đúng màn hình nền ban đầu, bấm **GC** một lần nữa rồi chụp **Snapshot 2**. Chọn **Snapshot 2** và đặt chế độ so sánh (**Diff with**) là **Snapshot 1**.
+
+</Step>
+<Step>
+
+#### Lọc theo package của dự án và lần theo Retaining path
+
+Bấm **Filter classes and packages** để ẩn nhiễu từ thư viện lõi, chỉ giữ lại package của dự án (ví dụ `devtools_lab`). Nhìn vào cột chênh lệch số lượng instance (**Delta**):
+
+- Nếu bạn đã vào rồi thoát `TaskDetailPage` 5 lần mà số instance của `_TaskDetailPageState` hoặc `TaskDetailPage` tăng thêm `+5` sau khi đã ép GC, đó là tín hiệu rò rỉ rõ ràng.
+- Chọn lớp có Delta dương bất thường đó để xem **Retaining path** — nó sẽ chỉ thẳng đối tượng sống lâu nào (ví dụ `TaskEventBus` → `_BroadcastStreamController` → closure) đang níu giữ `State` đã bị đóng.
+
+</Step>
+</Steps>
+
+Ngoài **Diff Snapshots**, Memory view còn hai tab bổ trợ cho hai câu hỏi khác:
+
+- **Profile Memory**: xem tổng bộ nhớ hiện tại phân theo từng class và loại bộ nhớ (bật **Refresh on GC** để cập nhật sau mỗi đợt GC, hoặc xuất CSV phân tích thêm) — hợp khi săn *memory bloat*.
+- **Trace Instances**: chọn trước một vài class cụ thể, tương tác với ứng dụng rồi bấm **Refresh** để xem **hàm nào đã cấp phát** những instance đó qua góc nhìn **Call tree** (từ trên xuống theo chuỗi gọi) hoặc **Bottom-up** (gom theo vị trí cấp phát).
+
+### Sửa hai mẫu rò rỉ phổ biến trong Flutter
+
+Mẫu thứ nhất nằm ngay trên `TaskDetailPage` của ứng dụng mẫu: đăng ký `StreamSubscription` vào một `TaskEventBus` sống suốt vòng đời app mà quên `cancel()` trong `dispose()`. Chỉ cần đóng dòng rò rỉ đó, đường giữ tham chiếu từ `TaskEventBus` tới `_TaskDetailPageState` bị cắt đứt hoàn toàn:
+
+```code-diff
+title: Hủy StreamSubscription trong dispose() để cắt retaining path
+language: dart
+view: split
+before:
+  label: Trước — Quên cancel() khiến State bị TaskEventBus giữ sống mãi
+  code: |-
+    class _TaskDetailPageState extends State<TaskDetailPage> {
+      String _lastEvent = 'Chưa có cập nhật mới';
+
+      @override
+      void initState() {
+        super.initState();
+        // Lỗi: không lưu và không hủy subscription khi rời màn hình
+        widget.eventBus.listen((String event) {
+          if (!mounted) return;
+          setState(() {
+            _lastEvent = event;
+          });
+        });
+      }
+    }
+after:
+  label: Sau — Lưu subscription và gọi cancel() trong dispose()
+  code: |-
+    class _TaskDetailPageState extends State<TaskDetailPage> {
+      StreamSubscription<String>? _subscription;
+      String _lastEvent = 'Chưa có cập nhật mới';
+
+      @override
+      void initState() {
+        super.initState();
+        _subscription = widget.eventBus.listen((String event) {
+          if (!mounted) return;
+          setState(() {
+            _lastEvent = event;
+          });
+        });
+      }
+
+      @override
+      void dispose() {
+        unawaited(_subscription?.cancel());
+        super.dispose();
+      }
+    }
+```
+
+Mẫu thứ hai tinh vi hơn và được [tài liệu Memory view](https://docs.flutter.dev/tools/devtools/memory#why-buildcontext-requires-extra-attention) cảnh báo riêng: **closure vô tình giữ `BuildContext`**. `BuildContext` là một đối tượng ngắn hạn nhưng liên kết tới cả nhánh cây element; nếu bạn tạo một closure capture thẳng `context` rồi truyền cho một handler sống lâu hơn widget, `context` (và nhiều đối tượng liên quan) không được GC thu gom. Hãy rút giá trị cần dùng (như `Theme.of(context)`) ra trước khi tạo closure:
+
+```dart
+// Tránh: closure capture thẳng BuildContext rồi đưa vào handler sống lâu
+// final VoidCallback handler = () => applyTheme(Theme.of(context));
+
+// Nên: lấy đối tượng Theme chia sẻ trước, không giữ BuildContext trong closure
+final ThemeData theme = Theme.of(context);
+final VoidCallback handler = () => applyTheme(theme);
+registerLongLivingHandler(handler);
+```
+
+## Ứng dụng mẫu để tự thực hành cả bốn quy trình
+
+Để bạn có thể mở DevTools và tự kiểm chứng ngay trên máy mình mà không phải dựng dự án phức tạp, toàn bộ đoạn mã `lib/main.dart` dưới đây là bản hoàn chỉnh của **TaskBoard Diagnostics** (`devtools_lab`). Nó tích hợp sẵn bốn điểm chạm tương ứng bốn phần vừa học: `TaskRowCard` + `LiveClockBadge` (Inspector), `developer.log` có JSON (Logging), `Timeline.startSync('TaskBoard.filterTasks')` + `TimelineTask` (Performance / Chrome DevTools), và `TaskEventBus` + `TaskDetailPage` (Memory Diff Snapshots).
+
+```dart
+import 'dart:async';
+import 'dart:convert';
+import 'dart:developer' as developer;
+
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
+
+void main() {
+  // Khi đo Performance trên Web (Chrome DevTools) hoặc muốn ghi thêm mốc build/layout/paint:
+  // debugProfileBuildsEnabledUserWidgets = true;
+  runApp(const TaskDiagnosticsApp());
+}
+
+class TaskItem {
+  const TaskItem({
+    required this.id,
+    required this.title,
+    required this.assignee,
+    required this.priority,
+  });
+
+  final int id;
+  final String title;
+  final String assignee;
+  final int priority;
+}
+
+/// Bus sự kiện sống suốt vòng đời app (tương tự singleton hoặc repository dùng chung).
+class TaskEventBus {
+  final StreamController<String> _controller =
+      StreamController<String>.broadcast();
+  int _activeListeners = 0;
+
+  int get activeListeners => _activeListeners;
+
+  StreamSubscription<String> listen(void Function(String event) onData) {
+    _activeListeners++;
+    final StreamSubscription<String> sub = _controller.stream.listen(onData);
+    return _CountingSubscription(sub, onCancel: () {
+      _activeListeners--;
+    });
+  }
+
+  void publish(String message) {
+    if (!_controller.isClosed) {
+      _controller.add(message);
+    }
+  }
+
+  Future<void> close() => _controller.close();
+}
+
+class _CountingSubscription<T> implements StreamSubscription<T> {
+  _CountingSubscription(this._inner, {required this.onCancel});
+
+  final StreamSubscription<T> _inner;
+  final VoidCallback onCancel;
+  bool _canceled = false;
+
+  @override
+  Future<void> cancel() {
+    if (!_canceled) {
+      _canceled = true;
+      onCancel();
+    }
+    return _inner.cancel();
+  }
+
+  @override
+  Future<E> asFuture<E>([E? futureValue]) => _inner.asFuture<E>(futureValue);
+
+  @override
+  bool get isPaused => _inner.isPaused;
+
+  @override
+  void onData(void Function(T data)? handleData) => _inner.onData(handleData);
+
+  @override
+  void onDone(void Function()? handleDone) => _inner.onDone(handleDone);
+
+  @override
+  void onError(Function? handleError) => _inner.onError(handleError);
+
+  @override
+  void pause([Future<void>? resumeSignal]) => _inner.pause(resumeSignal);
+
+  @override
+  void resume() => _inner.resume();
+}
+
+class TaskDiagnosticsController extends ChangeNotifier {
+  TaskDiagnosticsController({List<TaskItem>? initialTasks})
+      : _allTasks = initialTasks ?? _generateSampleTasks(1500) {
+    _recomputeVisibleTasks();
+  }
+
+  final List<TaskItem> _allTasks;
+  String _query = '';
+  List<TaskItem> _visibleTasks = const <TaskItem>[];
+  int _filterRuns = 0;
+
+  String get query => _query;
+  List<TaskItem> get visibleTasks => _visibleTasks;
+  int get filterRuns => _filterRuns;
+
+  void updateQuery(String nextQuery) {
+    final String normalized = nextQuery.trim();
+    if (normalized == _query) return;
+    _query = normalized;
+    _recomputeVisibleTasks();
+    notifyListeners();
+  }
+
+  Future<void> syncRemoteWithTimeline(Future<void> Function() syncCall) async {
+    final developer.TimelineTask task = developer.TimelineTask();
+    task.start('TaskBoard.syncRemote');
+    try {
+      await syncCall();
+    } finally {
+      task.finish();
+    }
+  }
+
+  void _recomputeVisibleTasks() {
+    developer.Timeline.startSync('TaskBoard.filterTasks');
+    try {
+      _filterRuns++;
+      final String keyword = _query.toLowerCase();
+      final List<TaskItem> filtered = keyword.isEmpty
+          ? List<TaskItem>.of(_allTasks)
+          : _allTasks
+              .where((TaskItem item) =>
+                  item.title.toLowerCase().contains(keyword) ||
+                  item.assignee.toLowerCase().contains(keyword))
+              .toList(growable: false);
+
+      filtered.sort((TaskItem a, TaskItem b) => a.priority.compareTo(b.priority));
+      _visibleTasks = filtered;
+
+      if (kDebugMode) {
+        developer.log(
+          'Filtered task list',
+          name: 'taskboard.filter',
+          error: jsonEncode(<String, Object>{
+            'query': _query,
+            'total': _allTasks.length,
+            'matched': _visibleTasks.length,
+            'run': _filterRuns,
+          }),
+        );
+      }
+    } finally {
+      developer.Timeline.finishSync();
+    }
+  }
+
+  static List<TaskItem> _generateSampleTasks(int count) {
+    return List<TaskItem>.generate(
+      count,
+      (int i) => TaskItem(
+        id: i + 1,
+        title:
+            'Nhiệm vụ #${i + 1}: Kiểm tra bố cục danh sách và đồng bộ dữ liệu trên màn hình nhỏ',
+        assignee: i.isEven ? 'Lan' : 'Minh',
+        priority: (i % 3) + 1,
+      ),
+      growable: false,
+    );
+  }
+}
+
+class TaskDiagnosticsApp extends StatefulWidget {
+  const TaskDiagnosticsApp({
+    super.key,
+    this.controller,
+    this.eventBus,
+  });
+
+  final TaskDiagnosticsController? controller;
+  final TaskEventBus? eventBus;
+
+  @override
+  State<TaskDiagnosticsApp> createState() => _TaskDiagnosticsAppState();
+}
+
+class _TaskDiagnosticsAppState extends State<TaskDiagnosticsApp> {
+  late final TaskDiagnosticsController _controller;
+  late final TaskEventBus _eventBus;
+  late final bool _ownsController;
+  late final bool _ownsEventBus;
+
+  @override
+  void initState() {
+    super.initState();
+    _ownsController = widget.controller == null;
+    _ownsEventBus = widget.eventBus == null;
+    _controller = widget.controller ?? TaskDiagnosticsController();
+    _eventBus = widget.eventBus ?? TaskEventBus();
+  }
+
+  @override
+  void dispose() {
+    if (_ownsController) {
+      _controller.dispose();
+    }
+    if (_ownsEventBus) {
+      unawaited(_eventBus.close());
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'TaskBoard DevTools Lab',
+      home: TaskDiagnosticsPage(
+        controller: _controller,
+        eventBus: _eventBus,
+      ),
+    );
+  }
+}
+
+class TaskDiagnosticsPage extends StatefulWidget {
+  const TaskDiagnosticsPage({
+    super.key,
+    required this.controller,
+    required this.eventBus,
+  });
+
+  final TaskDiagnosticsController controller;
+  final TaskEventBus eventBus;
+
+  @override
+  State<TaskDiagnosticsPage> createState() => _TaskDiagnosticsPageState();
+}
+
+class _TaskDiagnosticsPageState extends State<TaskDiagnosticsPage> {
+  late final TextEditingController _searchController;
+
+  @override
+  void initState() {
+    super.initState();
+    _searchController = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('TaskBoard Diagnostics'),
+        actions: const <Widget>[
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: 12),
+            child: Center(child: LiveClockBadge()),
+          ),
+        ],
+      ),
+      body: Column(
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: TextField(
+              key: const Key('task-search-input'),
+              controller: _searchController,
+              decoration: const InputDecoration(
+                labelText: 'Lọc theo tiêu đề hoặc người phụ trách',
+                border: OutlineInputBorder(),
+              ),
+              onChanged: widget.controller.updateQuery,
+            ),
+          ),
+          Expanded(
+            child: ListenableBuilder(
+              listenable: widget.controller,
+              builder: (BuildContext context, _) {
+                final List<TaskItem> items = widget.controller.visibleTasks;
+                return ListView.builder(
+                  itemCount: items.length,
+                  itemBuilder: (BuildContext context, int index) {
+                    final TaskItem task = items[index];
+                    return TaskRowCard(
+                      task: task,
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => TaskDetailPage(
+                              task: task,
+                              eventBus: widget.eventBus,
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class LiveClockBadge extends StatefulWidget {
+  const LiveClockBadge({super.key});
+
+  @override
+  State<LiveClockBadge> createState() => _LiveClockBadgeState();
+}
+
+class _LiveClockBadgeState extends State<LiveClockBadge> {
+  Timer? _timer;
+  int _elapsedSeconds = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() {
+        _elapsedSeconds++;
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      key: const Key('clock-repaint-boundary'),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.secondaryContainer,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          child: Text('${_elapsedSeconds}s'),
+        ),
+      ),
+    );
+  }
+}
+
+class TaskRowCard extends StatelessWidget {
+  const TaskRowCard({
+    super.key,
+    required this.task,
+    required this.onTap,
+  });
+
+  final TaskItem task;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
+          children: <Widget>[
+            CircleAvatar(
+              radius: 14,
+              child: Text('P${task.priority}'),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                task.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(task.assignee),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class TaskDetailPage extends StatefulWidget {
+  const TaskDetailPage({
+    super.key,
+    required this.task,
+    required this.eventBus,
+  });
+
+  final TaskItem task;
+  final TaskEventBus eventBus;
+
+  @override
+  State<TaskDetailPage> createState() => _TaskDetailPageState();
+}
+
+class _TaskDetailPageState extends State<TaskDetailPage> {
+  StreamSubscription<String>? _subscription;
+  String _lastEvent = 'Chưa có cập nhật mới';
+
+  @override
+  void initState() {
+    super.initState();
+    _subscription = widget.eventBus.listen((String event) {
+      if (!mounted) return;
+      setState(() {
+        _lastEvent = event;
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_subscription?.cancel());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text('Nhiệm vụ #${widget.task.id}')),
+      body: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(widget.task.title),
+            const SizedBox(height: 12),
+            Text('Người phụ trách: ${widget.task.assignee}'),
+            const SizedBox(height: 12),
+            Text('Sự kiện mới nhất: $_lastEvent'),
+          ],
+        ),
+      ),
+    );
+  }
+}
+```
+
+## Lỗi dễ gặp khi dùng Flutter DevTools
+
+- **Kết luận app chậm dựa trên số đo ở debug mode hoặc trên Emulator/Simulator:** Debug mode chạy JIT kèm assertions nên frame thường cao hơn thực tế rất nhiều, còn `flutter run --profile` trên Mobile bị chặn trên Emulator/Simulator để tránh số đo giả. Luôn đo trên máy thật (hoặc desktop) ở profile mode.
+- **Cố mở tab Performance của Flutter DevTools cho Flutter Web:** Ở profile mode trên Web, Flutter DevTools không kết nối được; hãy mở **Chrome DevTools > Performance** (và **Memory** khi cần chụp heap snapshot).
+- **Quên sửa code sau khi chỉnh thử trong Flex Explorer:** Thay đổi `flex`, `fit` hay `mainAxisAlignment` trong Flex Explorer chỉ có tác dụng xem trước trên phiên đang chạy và sẽ mất ngay khi hot reload.
+- **F5 lại tab DevTools cũ sau khi dừng và chạy lại `flutter run`:** Mỗi lần khởi chạy sinh một VM Service URI và security token mới. Hãy mở lại link mới in trên terminal hoặc dán URI mới vào hộp **Connect**.
+- **Bật `debugRepaintRainbowEnabled`, `debugProfileBuildsEnabled` hoặc `--trace-skia` rồi quên tắt khi đo:** Các cờ tracing sâu (đặc biệt `--trace-skia`) tạo thêm overhead rõ rệt và có thể làm lệch thời gian đo frame. Chỉ bật khi cần xác định tên hàm/layer rồi tắt lại khi đo kết quả cuối.
+- **Kết luận memory leak mà chưa bấm GC trước hai lần chụp snapshot:** Dart VM có thể chưa thu gom các đối tượng ngắn hạn nếu bộ nhớ còn dư. Luôn bấm nút **GC** trước cả Snapshot 1 lẫn Snapshot 2 trong **Diff Snapshots**, và lặp lại thao tác mở-đóng nhiều lần để tách rò rỉ thật khỏi nhiễu cấp phát.
+- **Để sót `debugPrint()` ngoài `kDebugMode`:** Khác với `assert`, `debugPrint()` vẫn chạy ở release mode trừ khi bạn bọc `if (kDebugMode)` hoặc tắt hàm `debugPrint` khi khởi chạy bản phát hành.
+
+## Bước tự kiểm
+
+Sau khi đọc xong, bạn nên chạy qua cả phần test tự động lẫn bốn thao tác tay trên DevTools để biến quy trình thành phản xạ.
+
+### Chạy 3 bài test tự kiểm trên mã mẫu
+
+Tạo một dự án tạm bằng `flutter create devtools_lab`, dán mã `lib/main.dart` ở trên và thay `test/widget_test.dart` bằng đoạn mã sau:
+
+```dart
+import 'package:devtools_lab/main.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+void main() {
+  testWidgets('TaskRowCard không overflow trên màn hình hẹp 320px',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final TaskDiagnosticsController controller = TaskDiagnosticsController(
+      initialTasks: const <TaskItem>[
+        TaskItem(
+          id: 1,
+          title:
+              'Tiêu đề nhiệm vụ rất dài để kiểm chứng Row có bị RenderFlex overflow hay không',
+          assignee: 'Lan',
+          priority: 1,
+        ),
+      ],
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(TaskDiagnosticsApp(controller: controller));
+
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('clock-repaint-boundary')), findsOneWidget);
+  });
+
+  test('TaskDiagnosticsController chỉ lọc lại khi từ khóa thực sự thay đổi', () {
+    final TaskDiagnosticsController controller = TaskDiagnosticsController();
+    addTearDown(controller.dispose);
+
+    expect(controller.filterRuns, 1);
+
+    controller.updateQuery('Lan');
+    expect(controller.filterRuns, 2);
+    expect(controller.visibleTasks.every((TaskItem t) => t.assignee == 'Lan'),
+        isTrue);
+
+    controller.updateQuery('  Lan  ');
+    expect(controller.filterRuns, 2);
+  });
+
+  testWidgets('TaskDetailPage hủy StreamSubscription khi rời màn hình',
+      (WidgetTester tester) async {
+    final TaskEventBus bus = TaskEventBus();
+    addTearDown(bus.close);
+
+    final TaskDiagnosticsController controller = TaskDiagnosticsController(
+      initialTasks: const <TaskItem>[
+        TaskItem(
+          id: 42,
+          title: 'Kiểm tra Memory Diff Snapshots',
+          assignee: 'Minh',
+          priority: 1,
+        ),
+      ],
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      TaskDiagnosticsApp(controller: controller, eventBus: bus),
+    );
+
+    expect(bus.activeListeners, 0);
+
+    await tester.tap(find.byType(TaskRowCard));
+    await tester.pumpAndSettle();
+    expect(bus.activeListeners, 1);
+
+    bus.publish('Đã đồng bộ lúc 10:00');
+    // Pump lần 1 xử lý microtask của broadcast stream gọi setState;
+    // pump lần 2 dựng khung hình mới chứa chuỗi đã cập nhật.
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining('Đã đồng bộ lúc 10:00'), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(bus.activeListeners, 0);
+  });
+}
+```
+
+Chạy `flutter analyze` rồi `flutter test -r expanded` — cả 3 bài test cần pass mà không có cảnh báo tĩnh nào.
+
+### Tự kiểm chứng trực tiếp trên DevTools
+
+<Steps>
+<Step>
+
+#### Thử tạo lại overflow rồi soi bằng Flex Explorer
+
+Tạm bỏ `Expanded` quanh `Text(task.title)` trong `TaskRowCard`, chạy `flutter run` ở debug mode, thu hẹp cửa sổ hoặc chạy trên màn hình nhỏ để thấy sọc vàng-đen. Mở **Widget Inspector > Select Widget Mode**, chọn vào dòng lỗi, mở **Flex Explorer** để thấy vùng đánh dấu overflow rồi khôi phục lại `Expanded`.
+
+</Step>
+<Step>
+
+#### Bật Highlight repaints và quan sát LiveClockBadge
+
+Trên thanh công cụ Inspector, bật **Highlight repaints**. Xác nhận viền đổi màu mỗi giây chỉ nằm gọn quanh `LiveClockBadge`; thử tạm bỏ `RepaintBoundary` và hot reload để thấy vùng đổi màu lan rộng ra phần còn lại của `AppBar`.
+
+</Step>
+<Step>
+
+#### Xem JSON log có cấu trúc trên Logging view
+
+Mở tab **Logging**, gõ `Lan` vào ô tìm kiếm trên app, lọc theo `taskboard.filter` rồi bấm vào dòng log mới xuất hiện để xác nhận payload JSON (`query`, `total`, `matched`, `run`) hiển thị dạng cây dữ liệu rõ ràng.
+
+</Step>
+<Step>
+
+#### Đo mốc TaskBoard.filterTasks ở profile mode trên target phù hợp
+
+Dừng debug mode và chạy `flutter run --profile` trên thiết bị thật hoặc desktop (nếu bạn chỉ có trình duyệt, chạy `flutter run -d chrome --profile` rồi mở **Chrome DevTools > Performance**). Gõ thay đổi từ khóa tìm kiếm vài lần, dừng ghi rồi kiểm tra xem mốc `TaskBoard.filterTasks` có xuất hiện trên dòng thời gian của UI / Main thread hay chưa.
+
+</Step>
+<Step>
+
+#### Tự kiểm chứng Diff Snapshots trong Memory view
+
+Tạm comment dòng `unawaited(_subscription?.cancel());` trong `_TaskDetailPageState.dispose()`, mở **Memory > Diff Snapshots**, ép **GC** → chụp Snapshot 1 → mở và đóng `TaskDetailPage` 3 lần → ép **GC** → chụp Snapshot 2 → lọc package `devtools_lab`. Bạn sẽ thấy `_TaskDetailPageState` tăng dương kèm retaining path trỏ về `TaskEventBus`. Mở comment lại, hot restart rồi lặp lại quy trình để xác nhận chênh lệch trở về `0`.
+
+</Step>
+</Steps>
+
+## Tài liệu tham khảo và bài tiếp theo
+
+- [Flutter and Dart DevTools](https://docs.flutter.dev/tools/devtools) — tổng quan bộ công cụ và cách mở từ [VS Code](https://docs.flutter.dev/tools/devtools/vscode), [Android Studio](https://docs.flutter.dev/tools/devtools/android-studio) và [CLI](https://docs.flutter.dev/tools/devtools/cli).
+- [Use the Flutter inspector](https://docs.flutter.dev/tools/devtools/inspector) — Widget Tree, Widget Explorer, Flex Explorer và các cờ visual debugging.
+- [Use the Logging view](https://docs.flutter.dev/tools/devtools/logging), [Use the debugger](https://docs.flutter.dev/tools/devtools/debugger) và [Debug Flutter apps from code](https://docs.flutter.dev/testing/code-debugging).
+- [Flutter's build modes](https://docs.flutter.dev/testing/build-modes), [Use the Performance view](https://docs.flutter.dev/tools/devtools/performance) và [Debug performance for web apps](https://docs.flutter.dev/perf/web-performance).
+- [Use the Memory view](https://docs.flutter.dev/tools/devtools/memory) — heap, retaining path, shallow/retained size, Diff Snapshots và Trace Instances.
+- API tham chiếu chính thức: [`dart:developer` `Timeline`](https://api.dart.dev/dart-developer/Timeline-class.html), [`TimelineTask`](https://api.dart.dev/dart-developer/TimelineTask-class.html), [`log()`](https://api.dart.dev/dart-developer/log.html) và [`debugger()`](https://api.dart.dev/dart-developer/debugger.html).
+
+<Cards>
+  <Card
+    title="Jank và bộ nhớ"
+    href="/docs/xu-ly-su-co/jank-va-memory/"
+    description="Đi sâu vào nguyên nhân rớt frame, tối ưu danh sách lớn và xử lý rò rỉ bộ nhớ."
+  />
+  <Card
+    title="Lỗi layout và state thường gặp"
+    href="/docs/xu-ly-su-co/loi-layout-va-state/"
+    description="Khoanh vùng overflow, constraints vô hạn và lỗi cập nhật state sai vòng đời."
+  />
+  <Card
+    title="Lỗi SDK, Gradle và Xcode"
+    href="/docs/xu-ly-su-co/loi-sdk-va-build/"
+    description="Đọc log và xử lý trục trặc đồng bộ SDK, toolchain và bản build."
+  />
+  <Card
+    title="Unit, widget và integration test"
+    href="/docs/kiem-thu-va-phat-hanh/unit-widget-integration-test/"
+    description="Khóa các lỗi đã sửa bằng bài test tự động để không tái phát."
+  />
+</Cards>

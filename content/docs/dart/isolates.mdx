@@ -3,8 +3,684 @@ title: "Isolates và tác vụ CPU-bound"
 description: "Phân biệt bất đồng bộ I/O với xử lý song song qua isolate."
 ---
 
-Phân biệt bất đồng bộ I/O với xử lý song song qua isolate.
+Bạn gọi API lấy danh sách 40.000 sản phẩm bằng `async`/`await`, màn hình đang quay loading rất mượt. Nhưng ngay khoảnh khắc response tải xong và hàm `jsonDecode` bắt đầu chạy, vòng quay khựng hẳn lại, bấm nút cũng không ăn. Tại sao đã gắn `async` rồi mà giao diện vẫn đứng?
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Câu trả lời nằm ở sự khác biệt giữa **chờ I/O** và **tính toán CPU-bound**. Bài này giúp bạn nhìn rõ ranh giới đó, biết khi nào cần tách việc sang **isolate** bằng `Isolate.run`, khi nào nên dựng một worker sống lâu bằng `Isolate.spawn`, cách ước lượng chi phí truyền dữ liệu qua port, và những điểm khác biệt quan trọng khi ứng dụng Flutter chạy trên web với hàm `compute`.
+
+<Callout type="info" title="Phạm vi và kiến thức nền">
+  Bài này nối tiếp [Future, async/await và Stream](/docs/dart/future-va-stream/). Các ví dụ native Dart CLI trong bài đã được chạy kiểm chứng trên Dart SDK `3.14.0`; phần `compute` và giới hạn trong Flutter được đối chiếu với tài liệu chính thức của Flutter và mã nguồn `package:flutter/foundation.dart` (Flutter `3.50.1`).
 </Callout>
+
+## Mục lục
+
+- [Tại sao async không cứu được tác vụ CPU-bound](#tại-sao-async-không-cứu-được-tác-vụ-cpu-bound)
+  - [So sánh async I/O và xử lý song song qua isolate](#so-sánh-async-io-và-xử-lý-song-song-qua-isolate)
+  - [Nhìn trực quan điều xảy ra trên main isolate](#nhìn-trực-quan-điều-xảy-ra-trên-main-isolate)
+- [Bộ nhớ riêng và giao tiếp bằng message](#bộ-nhớ-riêng-và-giao-tiếp-bằng-message)
+- [Dùng Isolate.run cho tác vụ nặng chạy một lần](#dùng-isolaterun-cho-tác-vụ-nặng-chạy-một-lần)
+  - [Ví dụ chạy thực tế bằng Dart CLI](#ví-dụ-chạy-thực-tế-bằng-dart-cli)
+- [Tái sử dụng worker lâu dài bằng Isolate.spawn và Port](#tái-sử-dụng-worker-lâu-dài-bằng-isolatespawn-và-port)
+  - [Chạy thử worker với nhiều batch và xử lý lỗi](#chạy-thử-worker-với-nhiều-batch-và-xử-lý-lỗi)
+- [Chi phí truyền dữ liệu giữa các isolate](#chi-phí-truyền-dữ-liệu-giữa-các-isolate)
+  - [Sao chép, chia sẻ bất biến và chuyển quyền sở hữu](#sao-chép-chia-sẻ-bất-biến-và-chuyển-quyền-sở-hữu)
+  - [Truyền buffer nhị phân lớn bằng TransferableTypedData](#truyền-buffer-nhị-phân-lớn-bằng-transferabletypeddata)
+  - [Những đối tượng không gửi được qua port](#những-đối-tượng-không-gửi-được-qua-port)
+  - [Khi nào không nên dùng isolate](#khi-nào-không-nên-dùng-isolate)
+- [Khác biệt trên Flutter Web và vai trò của hàm compute](#khác-biệt-trên-flutter-web-và-vai-trò-của-hàm-compute)
+- [Lỗi dễ gặp khi làm việc với isolate](#lỗi-dễ-gặp-khi-làm-việc-với-isolate)
+  - [Closure vô tình kéo theo đối tượng không gửi được](#closure-vô-tình-kéo-theo-đối-tượng-không-gửi-được)
+  - [Những cái bẫy khác cần tránh](#những-cái-bẫy-khác-cần-tránh)
+- [Tự kiểm chứng bằng Dart CLI](#tự-kiểm-chứng-bằng-dart-cli)
+  - [Tạo thư mục tạm và lưu ba file ví dụ](#tạo-thư-mục-tạm-và-lưu-ba-file-ví-dụ)
+  - [Chạy phân tích tĩnh và thực thi lần lượt](#chạy-phân-tích-tĩnh-và-thực-thi-lần-lượt)
+  - [Tự phá thử hai điểm để nhớ lâu](#tự-phá-thử-hai-điểm-để-nhớ-lâu)
+- [Tài liệu tham khảo và bước tiếp theo](#tài-liệu-tham-khảo-và-bước-tiếp-theo)
+
+## Tại sao async không cứu được tác vụ CPU-bound
+
+Mọi đoạn mã Dart đều chạy bên trong một **isolate** — một đơn vị thực thi độc lập có vùng nhớ (*heap*) riêng và một **event loop** (vòng lặp rút từng sự kiện trong hàng đợi ra chạy tuần tự, mỗi lúc chỉ một việc). Mặc định, cả ứng dụng Flutter của bạn chạy trọn vẹn trên một isolate duy nhất gọi là **main isolate**.
+
+Để ảnh động mượt trên màn hình 60 Hz, Flutter cần kịp dựng khung hình mới 60 lần mỗi giây, tương đương khoảng **16,67 ms** cho mỗi khung hình (trên màn hình 120 Hz chỉ còn khoảng **8,33 ms**). Khi bạn gọi một tác vụ **I/O-bound** (tác vụ chủ yếu chờ hệ điều hành, ổ đĩa hoặc mạng trả dữ liệu về, như `http.get` hay `File.readAsString`), từ khóa `await` nhường quyền điều khiển lại cho event loop. Trong lúc chờ mạng, main isolate vẫn rảnh để xử lý thao tác chạm và vẽ khung hình đều đặn.
+
+Ngược lại, tác vụ **CPU-bound** là công việc bản thân mã Dart phải đốt CPU liên tục: giải mã chuỗi JSON nhiều megabyte, nén ảnh, băm dữ liệu, hay lọc và sắp xếp hàng chục nghìn bản ghi. Gắn từ khóa `async` vào một hàm CPU-bound **không** đẩy nó sang nhân CPU khác. Main isolate vẫn phải chạy xong đoạn mã đồng bộ đó trước khi quay lại event loop, khiến các sự kiện vẽ khung hình xếp hàng phía sau bị trễ và gây **jank** (hiện tượng giao diện khựng, giật).
+
+Bạn có thể hình dung main isolate như một nhân viên thu ngân duy nhất tại quầy. Khi chờ máy in hóa đơn chạy (I/O), nhân viên vẫn quay sang tiếp khách tiếp theo được. Nhưng nếu nhân viên phải tự đếm tay một bao tiền xu lớn (CPU-bound), cả hàng khách đứng phía sau đành chờ bất động. Cách duy nhất để hàng khách không đứng im là mở thêm một quầy khác (một isolate mới) để đếm riêng — chỉ khác ngoài đời ở chỗ hai quầy trong Dart **không dùng chung ngăn kéo tiền** nào cả.
+
+### So sánh async I/O và xử lý song song qua isolate
+
+| Tiêu chí | `Future` / `Stream` (`async`/`await`) | `Isolate` (`Isolate.run` / `Isolate.spawn`) |
+| --- | --- | --- |
+| Số event loop / nhân CPU | Chạy trên cùng một isolate hiện tại | Mỗi isolate có event loop riêng, có thể chạy song song trên nhiều nhân CPU |
+| Phù hợp cho | Tác vụ chờ I/O: gọi HTTP, đọc/ghi file bất đồng bộ, timer | Tác vụ CPU-bound: parse JSON lớn, xử lý ảnh/âm thanh, tính toán nặng |
+| Chia sẻ bộ nhớ | Dùng chung heap và biến cục bộ/toàn cục của isolate | Bộ nhớ tách biệt hoàn toàn, chỉ trao đổi qua message |
+| Hỗ trợ Dart/Flutter Web | Có đầy đủ | Không hỗ trợ `dart:isolate` (web dùng Web Workers nếu cần chạy song song) |
+
+### Nhìn trực quan điều xảy ra trên main isolate
+
+Sơ đồ dưới đây gồm ba góc nhìn độc lập để bạn so sánh trực tiếp: mặc định ở tab **Overview** là nhịp hoạt động bình thường khi chỉ có sự kiện UI và I/O; chuyển sang hai tab còn lại để xem lý do tác vụ CPU-bound làm nghẽn main isolate và cách worker isolate gỡ nút thắt đó.
+
+```d2 mode=tabs title="Main isolate khi gặp tác vụ CPU-bound và khi tách sang Worker isolate"
+direction: right
+
+main: Main isolate (Heap & Event loop) {
+  queue: Event queue\n(Tap, Paint frame)
+  loop: Main event loop
+  queue -> loop: Rút từng sự kiện
+}
+
+os: Hệ điều hành / Mạng
+main.loop -> os: Gọi async I/O (nhường loop)
+os -> main.queue: Báo xong I/O
+
+scenarios: {
+  "CPU-bound trên main (UI khựng)": {
+    main.heavy: jsonDecode 4 MB\n(chạy đồng bộ)
+    main.loop -> main.heavy: Chiếm toàn bộ CPU
+    main.queue -> main.loop: Paint frame bị dồn chờ {
+      style.stroke-dash: 4
+    }
+  }
+  "Tách sang worker (UI mượt)": {
+    worker: Worker isolate (Heap & Event loop riêng) {
+      wloop: Worker event loop
+      wtask: jsonDecode 4 MB\n(chạy song song trên core khác)
+      wloop -> wtask: Xử lý
+    }
+    main.loop -> worker.wloop: Gửi chuỗi JSON qua SendPort
+    worker.wtask -> main.queue: Trả kết quả qua Isolate.exit / ReceivePort
+  }
+}
+```
+
+Điểm quyết định nằm ở ranh giới giữa hai hộp **Main isolate** và **Worker isolate**. Khi tác vụ nặng chạy ở worker, sự kiện `Paint frame` ở main isolate không phải đợi `jsonDecode` hoàn tất; main isolate chỉ mất một lát rất ngắn để gửi đầu vào và nhận kết quả cuối cùng.
+
+## Bộ nhớ riêng và giao tiếp bằng message
+
+Nếu từng làm đa luồng ở Java, C# hay C++, bạn có thể quen với mô hình nhiều thread cùng đọc ghi một biến chung rồi phải khóa bằng `mutex` hoặc `synchronized`. Dart chọn hướng ngược lại theo **Actor model** (mô hình các thực thể độc lập chỉ liên lạc bằng tin nhắn): **không có vùng nhớ mutable nào được chia sẻ giữa hai isolate**.
+
+Nhờ vậy, bạn không gặp lỗi tranh chấp ghi đè bộ nhớ (*data race*) trên các đối tượng Dart thông thường và cũng không phải quản lý khóa thủ công. Nhưng đổi lại, có một hệ quả thực tế rất dễ gây bất ngờ nếu bạn không để ý:
+
+- **Biến toàn cục và biến `static` không đồng bộ giữa các isolate.** Mỗi isolate sở hữu bản sao riêng của các biến toàn cục và khởi tạo lại chúng từ giá trị ban đầu, chứ không thừa kế trạng thái đã bị thay đổi lúc chạy ở main isolate.
+- **Singleton, cache trên RAM hay service locator khởi tạo ở `main()` sẽ trống trong worker isolate.** Mọi dữ liệu worker cần để tính toán phải được truyền vào rõ ràng qua tham số hoặc message.
+
+Khi một isolate tạo isolate mới bằng `Isolate.spawn()` (hoặc `Isolate.run()`), hai isolate đó nằm trong cùng một **isolate group** (nhóm isolate dùng chung mã thực thi đã biên dịch). Nhờ chung mã thực thi, isolate mới khởi chạy nhanh hơn nhiều so với `Isolate.spawnUri()` (tải mã riêng biệt) và hỗ trợ chuyển quyền sở hữu kết quả không sao chép qua `Isolate.exit()`.
+
+## Dùng Isolate.run cho tác vụ nặng chạy một lần
+
+Với đa số bài toán parse JSON lớn, lọc danh sách hàng chục nghìn phần tử hay tính checksum một lần rồi xong, **mặc định mình khuyên bạn dùng `Isolate.run()`**.
+
+Chỉ trong một lời gọi, `Isolate.run()` tự lo trọn vòng đời của một **short-lived isolate** (isolate chạy ngắn hạn):
+
+1. Tạo một worker isolate mới trong cùng isolate group.
+2. Chạy hàm callback bạn truyền vào. Nếu callback trả về một `Future<R>`, worker sẽ `await` xong hẳn bên trong worker rồi mới gửi kết quả cuối.
+3. Trả kết quả về main isolate bằng `Isolate.exit()` — nghĩa là **không sao chép lại đồ thị đối tượng kết quả** — và tắt worker ngay lập tức.
+4. Nếu callback ném ngoại lệ đồng bộ hoặc trong `Future` được bắt lại, `Isolate.run()` truyền lại đúng lỗi và stack trace về main isolate; chỉ những lỗi bất đồng bộ không được bắt (*uncaught async error*) mới được chuyển về dưới dạng `RemoteError`.
+
+### Ví dụ chạy thực tế bằng Dart CLI
+
+Để thấy tận mắt sự khác biệt mà không cần dựng cả một dự án Flutter, đoạn mã dưới đây tạo một chuỗi JSON giả lập gồm 40.000 sản phẩm (~3,75 MB), rồi bật một `Timer.periodic` gõ nhịp mỗi `16 ms` đóng vai trò nhịp vẽ 60fps. Hàm `measureWithHeartbeat` đo khoảng trễ lớn nhất giữa hai nhịp (`maxGapMs`) khi chạy cùng hàm `parseAndSummarize` theo hai cách: gắn `async` trên main isolate và đẩy sang `Isolate.run`. Cuối hàm `main()`, bạn kiểm chứng luôn việc sửa biến toàn cục `globalCounter` trong worker.
+
+```dart
+import 'dart:async';
+import 'dart:convert';
+import 'dart:isolate';
+
+var globalCounter = 0;
+
+class CatalogSummary {
+  const CatalogSummary({
+    required this.totalItems,
+    required this.inStockCount,
+    required this.totalValue,
+  });
+
+  final int totalItems;
+  final int inStockCount;
+  final double totalValue;
+
+  @override
+  String toString() =>
+      'CatalogSummary(total=$totalItems, inStock=$inStockCount, value=${totalValue.toStringAsFixed(0)})';
+}
+
+/// Tạo payload JSON giả lập gồm [count] sản phẩm để kiểm chứng tại chỗ.
+String buildSampleJson(int count) {
+  final buffer = StringBuffer('[');
+  for (var i = 0; i < count; i++) {
+    if (i > 0) buffer.write(',');
+    buffer.write(
+      '{"id":$i,"sku":"SKU-$i","price":${(i % 500) + 10}.5,'
+      '"inStock":${i % 3 != 0},"tags":["flutter","dart","item-$i"]}',
+    );
+  }
+  buffer.write(']');
+  return buffer.toString();
+}
+
+/// Tác vụ CPU-bound: giải mã JSON và tổng hợp thống kê.
+CatalogSummary parseAndSummarize(String rawJson) {
+  final decoded = jsonDecode(rawJson) as List<Object?>;
+  var inStockCount = 0;
+  var totalValue = 0.0;
+
+  for (final item in decoded) {
+    final map = item as Map<String, Object?>;
+    if (map['inStock'] == true) {
+      inStockCount++;
+      totalValue += (map['price'] as num).toDouble();
+    }
+  }
+
+  return CatalogSummary(
+    totalItems: decoded.length,
+    inStockCount: inStockCount,
+    totalValue: totalValue,
+  );
+}
+
+/// Sai lầm phổ biến: gắn `async` nhưng thân hàm vẫn chạy CPU đồng bộ trên main isolate.
+Future<CatalogSummary> parseOnMainAsync(String rawJson) async {
+  return parseAndSummarize(rawJson);
+}
+
+/// Đo độ trễ lớn nhất giữa hai nhịp 16 ms (mô phỏng khung hình 60fps) khi [task] đang chạy.
+Future<({CatalogSummary summary, int elapsedMs, int ticks, int maxGapMs})>
+    measureWithHeartbeat(Future<CatalogSummary> Function() task) async {
+  final totalWatch = Stopwatch()..start();
+  final tickWatch = Stopwatch()..start();
+  var ticks = 0;
+  var maxGapMs = 0;
+
+  final timer = Timer.periodic(const Duration(milliseconds: 16), (_) {
+    final gap = tickWatch.elapsedMilliseconds;
+    if (gap > maxGapMs) maxGapMs = gap;
+    tickWatch
+      ..reset()
+      ..start();
+    ticks++;
+  });
+
+  await Future<void>.delayed(const Duration(milliseconds: 35));
+  final summary = await task();
+  await Future<void>.delayed(const Duration(milliseconds: 25));
+
+  timer.cancel();
+  totalWatch.stop();
+
+  return (
+    summary: summary,
+    elapsedMs: totalWatch.elapsedMilliseconds,
+    ticks: ticks,
+    maxGapMs: maxGapMs,
+  );
+}
+
+Future<void> main() async {
+  final rawJson = buildSampleJson(40000);
+  final sizeMb = (rawJson.length / (1024 * 1024)).toStringAsFixed(2);
+  print('Payload JSON: $sizeMb MB');
+
+  final blocked = await measureWithHeartbeat(() => parseOnMainAsync(rawJson));
+  print(
+    '[Main isolate + async]   ${blocked.summary} | '
+    'ticks=${blocked.ticks}, maxGap=${blocked.maxGapMs} ms',
+  );
+
+  final parallel = await measureWithHeartbeat(
+    () => Isolate.run(() => parseAndSummarize(rawJson)),
+  );
+  print(
+    '[Isolate.run]            ${parallel.summary} | '
+    'ticks=${parallel.ticks}, maxGap=${parallel.maxGapMs} ms',
+  );
+
+  // Kiểm chứng bộ nhớ riêng: sửa biến toàn cục trong worker không đổi biến ở main.
+  globalCounter = 10;
+  final workerValue = await Isolate.run(() {
+    globalCounter += 99;
+    return globalCounter;
+  });
+  print('globalCounter ở worker: $workerValue | ở main: $globalCounter');
+}
+```
+
+Khi chạy file này trên Dart `3.14.0` (lưu ý: số mili-giây cụ thể thay đổi tùy CPU của từng máy, nên bạn hãy chú ý độ chênh lệch giữa hai dòng thay vì con số tuyệt đối):
+
+```text
+Payload JSON: 3.75 MB
+[Main isolate + async]   CatalogSummary(total=40000, inStock=26666, value=6933160) | ticks=4, maxGap=64 ms
+[Isolate.run]            CatalogSummary(total=40000, inStock=26666, value=6933160) | ticks=7, maxGap=18 ms
+globalCounter ở worker: 99 | ở main: 10
+```
+
+Hãy nhìn kỹ hai chi tiết trong kết quả trên:
+
+1. Ở nhánh `Main isolate + async`, dù `parseOnMainAsync` trả về `Future`, nhịp 16 ms vẫn bị khựng tới `64 ms` (tương đương bỏ lỡ gần 4 khung hình 60fps liên tiếp). Sang `Isolate.run`, khoảng trễ lớn nhất giữ ở `18 ms`, tức main isolate vẫn kịp nhận nhịp gần như bình thường trong suốt lúc giải mã 3,75 MB JSON.
+2. Dòng cuối in `globalCounter ở worker: 99 | ở main: 10` — **không phải `109`**. Worker khởi tạo lại `globalCounter` từ giá trị khai báo `0` trên vùng nhớ riêng của nó rồi cộng `99`, còn biến ở main isolate vẫn nguyên `10`.
+
+## Tái sử dụng worker lâu dài bằng Isolate.spawn và Port
+
+`Isolate.run` gọn nhưng mỗi lần gọi nó lại tạo mới rồi hủy một isolate. Nếu ứng dụng của bạn phải xử lý tác vụ CPU-bound **lặp lại liên tục** — ví dụ giải mã từng gói dữ liệu nhận về từ WebSocket, hoặc lọc/tìm kiếm lại một danh sách lớn mỗi khi người dùng thay đổi bộ lọc — chi phí dựng mới isolate lặp đi lặp lại sẽ trở nên đáng kể.
+
+Lúc đó, bạn dựng một **long-lived worker isolate** (worker sống lâu) bằng `Isolate.spawn()` cùng cặp cổng giao tiếp:
+
+- **`ReceivePort`**: đầu nhận tin nhắn (triển khai `Stream<dynamic>`), gắn ở isolate nhận.
+- **`SendPort`**: đầu gửi lấy từ `receivePort.sendPort`, có thể gửi sang isolate khác để isolate đó nhắn ngược về.
+
+Vì `Isolate.spawn()` chỉ truyền được một thông điệp khởi tạo ban đầu từ main sang worker, hai bên cần một bước **bắt tay (handshake)**: main gửi `SendPort` của mình cho worker; worker tạo `ReceivePort` riêng rồi gửi ngược `SendPort` của worker về cho main. Từ đó trở đi, hai isolate có kênh giao tiếp hai chiều.
+
+Bấm qua 4 bước dưới đây để theo dõi trọn vẹn một lớp `JsonWorker` có ghép cặp request/response theo ID, bắt lỗi mà không làm chết worker và đóng cổng sạch sẽ khi xong việc:
+
+```code-walkthrough
+title: Xây dựng JsonWorker sống lâu bằng Isolate.spawn và Port
+language: dart
+snapshots:
+  - id: worker-class
+    title: worker_isolate_demo.dart
+    code: |-
+      import 'dart:async';
+      import 'dart:convert';
+      import 'dart:isolate';
+
+      class JsonWorker {
+        JsonWorker._(this._responses, this._commands) {
+          _responses.listen(_handleResponse);
+        }
+
+        final ReceivePort _responses;
+        final SendPort _commands;
+        final Map<int, Completer<Object?>> _pending = {};
+        int _nextId = 0;
+        bool _closed = false;
+
+        static Future<JsonWorker> spawn() async {
+          final initPort = RawReceivePort();
+          final ready = Completer<(ReceivePort, SendPort)>.sync();
+
+          initPort.handler = (Object? initialMessage) {
+            final commandPort = initialMessage as SendPort;
+            ready.complete((ReceivePort.fromRawReceivePort(initPort), commandPort));
+          };
+
+          try {
+            await Isolate.spawn(_workerEntry, initPort.sendPort);
+          } on Object {
+            initPort.close();
+            rethrow;
+          }
+
+          final (responses, commands) = await ready.future;
+          return JsonWorker._(responses, commands);
+        }
+
+        Future<Object?> decode(String rawJson) {
+          if (_closed) {
+            return Future<Object?>.error(StateError('Worker đã đóng'));
+          }
+          final id = _nextId++;
+          final completer = Completer<Object?>();
+          _pending[id] = completer;
+          _commands.send((id, rawJson));
+          return completer.future;
+        }
+
+        void _handleResponse(Object? message) {
+          final (int id, Object? payload) = message as (int, Object?);
+          final completer = _pending.remove(id);
+          if (completer == null) return;
+
+          if (payload is RemoteError) {
+            completer.completeError(payload, payload.stackTrace);
+          } else {
+            completer.complete(payload);
+          }
+
+          if (_closed && _pending.isEmpty) {
+            _responses.close();
+          }
+        }
+
+        void close() {
+          if (_closed) return;
+          _closed = true;
+          _commands.send('shutdown');
+          if (_pending.isEmpty) {
+            _responses.close();
+          }
+        }
+
+        static void _workerEntry(SendPort mainPort) {
+          final commandPort = ReceivePort();
+          mainPort.send(commandPort.sendPort);
+
+          commandPort.listen((Object? message) {
+            if (message == 'shutdown') {
+              commandPort.close();
+              return;
+            }
+
+            final (int id, String rawJson) = message as (int, String);
+            try {
+              final decoded = jsonDecode(rawJson);
+              mainPort.send((id, decoded));
+            } catch (error, stackTrace) {
+              mainPort.send((id, RemoteError(error.toString(), stackTrace.toString())));
+            }
+          });
+        }
+      }
+steps:
+  - id: handshake
+    snapshot: worker-class
+    title: 1. Bắt tay hai chiều qua RawReceivePort
+    description: Main mở RawReceivePort để nhận tin nhắn đầu tiên là SendPort của worker, sau đó bọc lại thành ReceivePort.fromRawReceivePort để nghe như Stream. Nếu Isolate.spawn thất bại, khối catch phải đóng initPort ngay kẻo rò rỉ cổng.
+    ranges: [[16, 34]]
+  - id: request-id
+    snapshot: worker-class
+    title: 2. Gắn ID và Completer cho từng yêu cầu
+    description: Mỗi lần gọi decode(), main cấp một id tăng dần, lưu Completer vào _pending rồi gửi record (id, rawJson) sang worker. Nhờ đó nhiều lệnh decode() có thể gửi nối tiếp nhau qua Future.wait mà không lẫn kết quả.
+    ranges: [[36, 45]]
+  - id: worker-loop
+    snapshot: worker-class
+    title: 3. Xử lý lệnh và gói lỗi thành RemoteError trong worker
+    description: Hàm _workerEntry phải là hàm static hoặc top-level. Worker gửi SendPort của mình về trước, rồi nghe từng lệnh. Bọc jsonDecode trong try/catch để một chuỗi JSON hỏng chỉ trả RemoteError cho đúng request đó, không làm sập cả worker.
+    ranges: [[71, 88]]
+  - id: shutdown
+    snapshot: worker-class
+    title: 4. Đóng cả hai đầu ReceivePort khi kết thúc
+    description: Một ReceivePort đang mở sẽ giữ isolate (và cả tiến trình Dart CLI) sống mãi. Khi gọi close(), main gửi tín hiệu 'shutdown' để worker đóng commandPort, còn main chỉ đóng _responses sau khi mọi request đang chờ trong _pending đã xong.
+    ranges: [[47, 69]]
+```
+
+### Chạy thử worker với nhiều batch và xử lý lỗi
+
+Ghép đoạn `main()` sau vào cuối cùng file `worker_isolate_demo.dart` để kiểm chứng hai batch chạy nối tiếp bằng `Future.wait`, một batch JSON hỏng bị bắt lỗi và một batch hợp lệ vẫn chạy bình thường ngay sau đó:
+
+```dart
+Future<void> main() async {
+  final worker = await JsonWorker.spawn();
+  try {
+    final results = await Future.wait([
+      worker.decode('{"batch": 1, "items": [10, 20, 30]}'),
+      worker.decode('{"batch": 2, "status": "ok"}'),
+    ]);
+    print('Kết quả hợp lệ: $results');
+
+    try {
+      await worker.decode('{json-bi-loi');
+    } on RemoteError catch (e) {
+      print('Bắt lỗi từ worker mà worker vẫn sống: $e');
+    }
+
+    final afterError = await worker.decode('{"batch": 3, "recovered": true}');
+    print('Lệnh sau lỗi: $afterError');
+  } finally {
+    worker.close();
+  }
+}
+```
+
+## Chi phí truyền dữ liệu giữa các isolate
+
+Đẩy công việc sang isolate không miễn phí. Nếu bạn chuyển qua lại những cấu trúc dữ liệu rất lớn mà không nắm cơ chế truyền tin của Dart VM, thời gian sao chép dữ liệu trên main isolate có thể tự nó gây giật khung hình trở lại.
+
+### Sao chép, chia sẻ bất biến và chuyển quyền sở hữu
+
+Trong cùng một **isolate group** (isolate tạo qua `Isolate.spawn` hoặc `Isolate.run`), có ba cơ chế truyền dữ liệu với chi phí hoàn toàn khác nhau:
+
+| Cơ chế | Khi nào xảy ra | Chi phí truyền | Lưu ý quan trọng |
+| --- | --- | --- | --- |
+| `SendPort.send(message)` | Gửi tin nhắn giữa hai isolate **đều đang sống** | Chia sẻ trực tiếp với đối tượng bất biến (`String`, số, `bool`, `null`, byte bất biến); **sao chép tuyến tính** với toàn bộ đồ thị đối tượng mutable (`List`, `Map`, class thường) | Gửi đi gửi lại một `List<Map>` lớn ở worker sống lâu sẽ tốn CPU và RAM để copy mỗi lượt |
+| `Isolate.exit(port, result)` | Gửi thông điệp cuối cùng rồi tắt ngay isolate gửi (được `Isolate.run` và `compute` dùng bên dưới) | **Thời gian hằng số** — chuyển quyền sở hữu bộ nhớ, không sao chép | Isolate kết thúc tức thì, không chạy các khối `finally` đang chờ |
+| `TransferableTypedData` | Gửi mảng byte lớn (`Uint8List` / `TypedData`) qua `SendPort.send` giữa hai isolate đang sống | Tốn 1 lần gom byte khi tạo (`fromList`), sau đó gửi qua port trong **thời gian hằng số** | Chỉ được gọi `materialize()` **đúng một lần**; gọi lần hai sẽ ném `ArgumentError` |
+
+Nói ngắn gọn: với `Isolate.run`, chiều **nhận kết quả về** (ví dụ hàng chục nghìn object `Product` vừa parse xong) hầu như không tốn phí copy vì `Isolate.run` dùng `Isolate.exit()`. Chiều cần chú ý nhất là **chiều gửi dữ liệu đầu vào** sang worker: gửi một `String` JSON hoặc `TransferableTypedData` thường rẻ hơn nhiều so với gửi một cây object mutable khổng lồ đã dựng sẵn.
+
+### Truyền buffer nhị phân lớn bằng TransferableTypedData
+
+Khi cần đẩy một mảng byte lớn (ví dụ ảnh thô hoặc file nhị phân vài megabyte) sang một worker isolate đang sống mà không muốn `SendPort.send` tự sao chép lại toàn bộ `Uint8List`, hãy bọc nó trong `TransferableTypedData`:
+
+```dart
+import 'dart:isolate';
+import 'dart:typed_data';
+
+int _computeChecksum(TransferableTypedData packet) {
+  final bytes = packet.materialize().asUint8List();
+  var sum = 0;
+  for (final b in bytes) {
+    sum = (sum + b) % 65521;
+  }
+  return sum;
+}
+
+Future<void> main() async {
+  final rawBytes = Uint8List.fromList(
+    List<int>.generate(1024 * 1024, (i) => (i * 31) % 251),
+  );
+  final packet = TransferableTypedData.fromList([rawBytes]);
+  final checksum = await Isolate.run(() => _computeChecksum(packet));
+  print('Checksum 1 MiB bytes: $checksum');
+
+  // Kiểm chứng: packet chỉ materialize được đúng một lần.
+  try {
+    packet.materialize();
+  } on ArgumentError catch (e) {
+    print('Gọi materialize() lần 2: ${e.message}');
+  }
+}
+```
+
+Ngay sau khi `packet` được gửi sang isolate khác, bên gửi không thể gọi `packet.materialize()` nữa — quyền sở hữu vùng byte đã sang hẳn bên nhận.
+
+### Những đối tượng không gửi được qua port
+
+Theo tài liệu chính thức của `SendPort.send`, dù hai isolate trong cùng isolate group truyền được hầu hết đối tượng Dart, vẫn có những ngoại lệ **không bao giờ gửi được** (sẽ ném `ArgumentError` lúc chạy):
+
+- Các đối tượng gắn với tài nguyên native của hệ điều hành, ví dụ `Socket` hay file đang mở (`RandomAccessFile`).
+- `ReceivePort` (chỉ gửi được `SendPort`, không gửi được `ReceivePort`).
+- `DynamicLibrary`, `Pointer`, `Finalizable`, `Finalizer`, `NativeFinalizer` (thuộc FFI/native).
+- `UserTag` và các class được đánh dấu `@pragma('vm:isolate-unsendable')`.
+
+(Trường hợp hiếm hơn khi dùng `Isolate.spawnUri()` để chạy mã ở isolate group khác, danh sách kiểu gửi được còn bị siết chặt hơn nhiều: chỉ cho phép kiểu nguyên thủy, `List`/`Map`/`Set` cơ bản, `TransferableTypedData`, `Capability`, `SendPort` và `Type` hợp lệ.)
+
+### Khi nào không nên dùng isolate
+
+Đừng bọc mọi hàm chậm cảm tính vào `Isolate.run()`. Với tác vụ chỉ mất 1–2 ms (chẳng hạn parse một JSON phản hồi nhỏ vài kilobyte hay sắp xếp vài trăm phần tử), chi phí khởi tạo isolate và trao đổi thông điệp có thể lớn hơn cả thời gian tính toán trên main isolate.
+
+Cách làm thực tế nhất là giữ code đơn giản trên main isolate trước, rồi đo thực tế bằng **Flutter DevTools** ở bản profile (xem thêm bài [Jank và bộ nhớ](/docs/xu-ly-su-co/jank-va-memory/)). Chỉ tách sang isolate khi bạn thấy rõ một hàm làm vượt ngân sách khung hình hoặc gây đứng giao diện.
+
+## Khác biệt trên Flutter Web và vai trò của hàm compute
+
+Một điểm cực kỳ quan trọng khi mang kiến thức Dart isolate sang Flutter đa nền tảng: **Dart web và Flutter web không hỗ trợ `dart:isolate`**. Nếu bạn import thẳng `dart:isolate` và gọi `Isolate.run` trong mã dùng chung rồi build cho web, trình biên dịch web sẽ báo lỗi không hỗ trợ thư viện này.
+
+Để mã Flutter biên dịch được cả trên mobile, desktop lẫn web, Flutter cung cấp hàm `compute()` trong `package:flutter/foundation.dart`:
+
+```dart
+import 'package:flutter/foundation.dart';
+
+// Hàm top-level hoặc static nhận đúng 1 tham số đầu vào.
+CatalogSummary parseCatalog(String rawJson) {
+  // ... xử lý jsonDecode và trả về CatalogSummary
+}
+
+Future<CatalogSummary> loadSummary(String rawJson) {
+  return compute(parseCatalog, rawJson, debugLabel: 'parseCatalog');
+}
+```
+
+Nhưng đừng nhầm `compute()` với phép màu đa luồng trên mọi nền tảng. Khi đọc trực tiếp mã nguồn `package:flutter/foundation.dart` (dùng conditional import giữa `_isolates_io.dart` và `_isolates_web.dart`) cùng tài liệu [Concurrency and isolates trên docs.flutter.dev](https://docs.flutter.dev/perf/isolates), hành vi thực tế như sau:
+
+- **Trên native (Android, iOS, macOS, Windows, Linux):** `await compute(callback, message, debugLabel: ...)` thực chất gọi thẳng `Isolate.run(() => callback(message), debugName: debugLabel)`. Bạn có xử lý song song thật sự trên isolate riêng.
+- **Trên web:** `compute()` chỉ chạy `await null;` (nhường một nhịp event loop để framework hoàn tất công việc hiện tại) rồi **chạy trực tiếp `callback(message)` ngay trên main event loop của trình duyệt**. Ứng dụng vẫn biên dịch và chạy được, **nhưng không hề song song** — một vòng lặp nặng nhiều giây vẫn sẽ làm đơ tab trình duyệt.
+
+Nếu sản phẩm của bạn chạy trên web và thật sự có tác vụ CPU-bound nặng, tài liệu Dart khuyên dùng **Web Workers** (chạy script trên luồng nền của trình duyệt thông qua JS interop), hoặc cân nhắc chia nhỏ công việc / đẩy phần tính toán nặng sang backend.
+
+| Lựa chọn | Chạy song song trên Mobile/Desktop | Chạy song song trên Web | Khi nào chọn |
+| --- | --- | --- | --- |
+| `Isolate.run()` | Có | Không biên dịch được (`dart:isolate`) | Ứng dụng Dart CLI / backend, hoặc Flutter chỉ nhắm native, tác vụ chạy một lần |
+| `compute()` (Flutter) | Có (gọi `Isolate.run` bên dưới) | Không (chạy trên main event loop sau `await null`) | App Flutter đa nền tảng gồm cả web, cần mã gọn chạy 1 lần và chấp nhận fallback trên web |
+| `Isolate.spawn()` + `Port` | Có (worker sống lâu) | Không biên dịch được (`dart:isolate`) | Tác vụ CPU-bound lặp liên tục trên native, cần giữ trạng thái hoặc tránh chi phí spawn lặp lại |
+| Web Workers (JS interop) | Không áp dụng (dùng isolate cho native) | Có | App Flutter/Dart Web có tác vụ nặng buộc phải không chặn UI trên trình duyệt |
+
+<Callout type="warn" title="Giới hạn riêng trong ứng dụng Flutter">
+  Trong Flutter, toàn bộ cây widget, `dart:ui` và `rootBundle` đều gắn chặt với **main isolate**. Bạn **không thể** gọi `rootBundle.loadString(...)` hay cập nhật widget bên trong worker isolate; hãy đọc dữ liệu thô ở main isolate rồi mới gửi sang worker để xử lý. Với platform plugins (như `shared_preferences`), Flutter cho phép gọi kiểu gửi-yêu-cầu/nhận-phản-hồi từ background isolate bằng cách truyền `RootIsolateToken.instance` sang worker và gọi `BackgroundIsolateBinaryMessenger.ensureInitialized(token)`, nhưng **không hỗ trợ** nhận luồng đẩy chủ động (*unsolicited messages*) từ nền tảng native như một listener realtime dài hạn.
+</Callout>
+
+## Lỗi dễ gặp khi làm việc với isolate
+
+### Closure vô tình kéo theo đối tượng không gửi được
+
+Đây là lỗi khiến rất nhiều người bối rối khi mới dùng `Isolate.run()`. Hãy xem tình huống này: bạn viết một hàm lồng nhau (*nested function*) hoặc một method có dùng `ReceivePort`, `Socket`, hay một `RandomAccessFile` đang mở. Bên trong, bạn truyền một closure `() => payload.length` vào `Isolate.run()` — bản thân closure đó **không hề nhắc tới `port`**, nhưng lúc chạy vẫn văng `ArgumentError: Illegal argument in isolate message`.
+
+Nguyên nhân là giới hạn cách Dart VM đóng gói ngữ cảnh biến (*closure context*, theo dõi tại `dartbug.com/36983`): khi nhiều hàm trong cùng một phạm vi cùng bắt các biến bên ngoài, closure có thể mang theo cả những biến không gửi được nằm chung ngữ cảnh đó. Cách sửa sạch nhất là **tách lời gọi `Isolate.run()` ra một hàm top-level hoặc `static` helper** chỉ nhận đúng dữ liệu cần gửi.
+
+```code-diff
+title: Tách hàm helper để tránh closure vô tình kéo theo ReceivePort
+language: dart
+view: split
+before:
+  label: Trước (ném ArgumentError vì closure dùng chung context với port)
+  code: |-
+    Future<void> handlePayload(String payload) async {
+      final port = ReceivePort();
+
+      Future<int> parseNested() async {
+        // Dù chỉ đọc `payload`, closure context vẫn dính `port`.
+        final len = await Isolate.run(() => payload.length);
+        port.close();
+        return len;
+      }
+
+      await parseNested();
+    }
+after:
+  label: Sau (hàm helper top-level chỉ nhận đúng String cần gửi)
+  code: |-
+    Future<int> _countLengthInIsolate(String payload) {
+      return Isolate.run(() => payload.length);
+    }
+
+    Future<void> handlePayload(String payload) async {
+      final port = ReceivePort();
+      try {
+        final len = await _countLengthInIsolate(payload);
+        print(len);
+      } finally {
+        port.close();
+      }
+    }
+```
+
+Khi gặp lỗi `Illegal argument in isolate message`, đừng vội nghi ngờ `payload` của bạn có vấn đề — hãy đọc kỹ dòng trace `<- Context num_variables: ...` trong thông báo lỗi để xem closure đang vô tình giữ biến nào ngoài ý muốn.
+
+### Những cái bẫy khác cần tránh
+
+- **Quên gọi `close()` trên `ReceivePort`:** Mặc định, một `ReceivePort` đang mở sẽ giữ isolate tạo ra nó sống mãi. Nếu bạn tạo worker bằng `Isolate.spawn()` mà quên gửi tín hiệu đóng cả `ReceivePort` ở worker lẫn `ReceivePort` ở main, ứng dụng CLI sẽ không chịu thoát còn ứng dụng Flutter sẽ rò rỉ worker và bộ nhớ.
+- **Tưởng `compute()` giúp web chạy đa luồng:** Dự án build web xanh và test mượt trên Android/iOS không có nghĩa bản web không bị đơ. Luôn kiểm tra tác vụ nặng trực tiếp trên trình duyệt nếu web là nền tảng mục tiêu của bạn (xem thêm [Flutter trên web và desktop](/docs/da-nen-tang/web-va-desktop/)).
+- **Trông chờ biến toàn cục, singleton hay cache trong RAM ở worker:** Như ví dụ `globalCounter` ở trên đã chứng minh, worker khởi tạo lại trạng thái toàn cục từ đầu. Hãy thiết kế hàm chạy trong isolate như một hàm thuần nhận dữ liệu thô và trả về kết quả thuần.
+- **Gọi `Isolate.run()` hàng trăm lần trong vòng lặp chặt:** Spawn hàng trăm isolate nhỏ liên tiếp tốn thời gian dựng isolate và tăng áp lực bộ nhớ. Gom dữ liệu thành ít đợt lớn hơn hoặc chuyển sang một worker sống lâu bằng `Isolate.spawn()`.
+
+## Tự kiểm chứng bằng Dart CLI
+
+Bạn có thể chạy trọn bộ ba kịch bản trong bài ngay trên máy bằng Dart SDK (không cần tạo dự án Flutter) trong một thư mục tạm tách biệt.
+
+<Steps>
+<Step>
+
+### Tạo thư mục tạm và lưu ba file ví dụ
+
+Tạo thư mục tạm bằng `mktemp -d`, rồi lưu ba đoạn mã ở trên vào ba file:
+
+- `isolate_run_demo.dart` (ví dụ nhịp 16 ms so sánh `async` trên main với `Isolate.run` và `globalCounter`)
+- `worker_isolate_demo.dart` (lớp `JsonWorker` trong walkthrough kèm hàm `main()` thử nhiều batch)
+- `transfer_demo.dart` (ví dụ `TransferableTypedData` ở mục chi phí truyền dữ liệu — bạn cũng có thể thử riêng đoạn `handlePayload` trước/sau trong phần bẫy closure capture để quan sát lỗi `ArgumentError`)
+
+</Step>
+<Step>
+
+### Chạy phân tích tĩnh và thực thi lần lượt
+
+Kết quả bên dưới là đầu ra thực tế quan sát được trên Dart SDK `3.14.0` (Linux x64). Thời gian `maxGap` trên máy bạn sẽ khác tùy tốc độ CPU, nhưng `Isolate.run` cần giữ nhịp sát 16 ms hơn hẳn nhánh chạy trên main isolate.
+
+```terminal-session
+title: Kiểm chứng ba ví dụ isolate bằng Dart CLI
+context:
+  kind: local
+  cwd: /tmp/dart-isolates-lab
+steps:
+  - id: analyze
+    command: dart analyze .
+    outputs:
+      - stream: stdout
+        text: |-
+          Analyzing dart-isolates-lab...
+          No issues found!
+    exitCode: 0
+    expected: Không có lỗi hoặc cảnh báo phân tích tĩnh.
+  - id: run-isolate-run
+    command: dart run isolate_run_demo.dart
+    outputs:
+      - stream: stdout
+        text: |-
+          Payload JSON: 3.75 MB
+          [Main isolate + async]   CatalogSummary(total=40000, inStock=26666, value=6933160) | ticks=4, maxGap=64 ms
+          [Isolate.run]            CatalogSummary(total=40000, inStock=26666, value=6933160) | ticks=7, maxGap=18 ms
+          globalCounter ở worker: 99 | ở main: 10
+    exitCode: 0
+    expected: Nhánh Isolate.run giữ maxGap sát nhịp 16 ms hơn nhiều so với async trên main; globalCounter ở worker là 99 còn ở main giữ nguyên 10.
+  - id: run-worker
+    command: dart run worker_isolate_demo.dart
+    outputs:
+      - stream: stdout
+        text: |-
+          Kết quả hợp lệ: [{batch: 1, items: [10, 20, 30]}, {batch: 2, status: ok}]
+          Bắt lỗi từ worker mà worker vẫn sống: FormatException: Unexpected character (at character 2)
+          {json-bi-loi
+           ^
+
+          Lệnh sau lỗi: {batch: 3, recovered: true}
+    exitCode: 0
+    expected: Tiến trình tự thoát sạch sau khi worker.close() đóng cả hai ReceivePort.
+```
+
+</Step>
+<Step>
+
+### Tự phá thử hai điểm để nhớ lâu
+
+1. Trong `worker_isolate_demo.dart`, tạm bỏ dòng `worker.close();` ở khối `finally` rồi chạy lại `dart run worker_isolate_demo.dart`. Bạn sẽ thấy chương trình in xong dòng `Lệnh sau lỗi` nhưng **không chịu thoát** về dấu nhắc terminal (bấm `Ctrl+C` để dừng) vì `ReceivePort` vẫn còn mở.
+2. Trong `isolate_run_demo.dart`, thử tăng số lượng phần tử trong `buildSampleJson(40000)` lên `80000` và quan sát `maxGap` của nhánh `Main isolate + async` phình ra bao nhiêu lần so với nhánh `Isolate.run`.
+
+</Step>
+</Steps>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+- [Concurrency in Dart — dart.dev](https://dart.dev/language/concurrency): tổng quan chính thức về event loop, isolates, isolate groups và concurrency trên web.
+- [Isolates — dart.dev](https://dart.dev/language/isolates): hướng dẫn chi tiết cách dựng worker isolate hai chiều và quản lý vòng đời port.
+- [Concurrency and isolates — docs.flutter.dev](https://docs.flutter.dev/perf/isolates): hướng dẫn dùng `Isolate.run`, `compute`, giới hạn `rootBundle`/`dart:ui` và `BackgroundIsolateBinaryMessenger` trong Flutter.
+- [Isolate.run — Dart API](https://api.dart.dev/dart-isolate/Isolate/run.html) và [SendPort.send — Dart API](https://api.dart.dev/dart-isolate/SendPort/send.html): hợp đồng chi tiết về lỗi, đối tượng không gửi được và bẫy closure capture.
+- [TransferableTypedData — Dart API](https://api.dart.dev/dart-isolate/TransferableTypedData-class.html) và [compute function — Flutter API](https://api.flutter.dev/flutter/foundation/compute.html).
+
+<Cards>
+  <Card
+    title="Future, async/await và Stream"
+    href="/docs/dart/future-va-stream/"
+    description="Ôn lại nền tảng bất đồng bộ I/O trên cùng một event loop trước khi tách isolate."
+  />
+  <Card
+    title="HTTP và JSON"
+    href="/docs/du-lieu-va-kien-truc/http-va-json/"
+    description="Áp dụng kỹ thuật gọi API và chuyển đổi payload JSON vào ứng dụng thực tế."
+  />
+  <Card
+    title="Jank và bộ nhớ"
+    href="/docs/xu-ly-su-co/jank-va-memory/"
+    description="Đo thời gian dựng khung hình thực tế bằng DevTools trước và sau khi tối ưu."
+  />
+  <Card
+    title="Flutter trên web và desktop"
+    href="/docs/da-nen-tang/web-va-desktop/"
+    description="Hiểu thêm các khác biệt nền tảng khi ứng dụng chạy trên trình duyệt và desktop."
+  />
+</Cards>

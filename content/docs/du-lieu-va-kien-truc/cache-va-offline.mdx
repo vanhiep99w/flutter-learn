@@ -3,8 +3,968 @@ title: "Cache và offline-first"
 description: "Thiết kế tải từ cache, đồng bộ nền và xử lý dữ liệu cũ."
 ---
 
-Thiết kế tải từ cache, đồng bộ nền và xử lý dữ liệu cũ.
+Người dùng mở **TaskBoard** khi đang ở tầng hầm gửi xe, trên chuyến bay hoặc vừa bắt vào Wi-Fi quán cà phê có trang đăng nhập (*captive portal*). Nếu màn hình danh sách nhiệm vụ chỉ biết gọi `GET /api/v1/tasks` rồi chờ phản hồi, ứng dụng sẽ quay vòng loading cho tới lúc hết giờ chờ (*timeout*) và hiện trang lỗi trắng trơn — dù năm phút trước người dùng vừa xem chính danh sách đó.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Giải pháp không phải là đoán xem máy có đang online hay không rồi cầu mong request thành công. Giải pháp là thiết kế luồng **đọc ưu tiên kho cục bộ** (*offline-first read*): hiển thị ngay bản sao đã lưu trên thiết bị, đánh giá độ tươi của dữ liệu, âm thầm làm mới ở nền và giữ nguyên danh sách đang hiện nếu lượt làm mới thất bại.
+
+Bài này dùng đúng kịch bản **đọc danh sách nhiệm vụ lúc mất mạng** của TaskBoard để làm rõ năm khái niệm nền tảng (*local cache*, *freshness*, *stale data*, *refresh failure*, *source of truth*), giải thích vì sao bạn không được đồng nhất trạng thái kết nối mạng với Internet, và tách riêng bài toán **ghi dữ liệu khi mất mạng (hàng đợi và xung đột)** sang phần nâng cao. Cuối bài có bộ unit test chạy thật trên Dart thuần cùng kịch bản tái hiện thủ công để bạn tự kiểm chứng.
+
+<Callout type="info" title="Phạm vi và dữ liệu mẫu">
+  Bài này nối tiếp cách gọi API và phân loại lỗi ở [HTTP và JSON](/docs/du-lieu-va-kien-truc/http-va-json/) và cách chọn kho lưu trữ ở [Lưu trữ cục bộ](/docs/du-lieu-va-kien-truc/luu-tru-cuc-bo/). Toàn bộ bản ghi nhiệm vụ và mốc thời gian trong bài đều là dữ liệu minh họa. Phần unit test ở cuối bài đã được chạy kiểm chứng trực tiếp bằng Dart SDK 3.14.0 trong thư mục tách biệt ngoài dự án.
 </Callout>
+
+## Mục lục
+
+- [Bài toán đọc danh sách nhiệm vụ khi mất mạng](#bài-toán-đọc-danh-sách-nhiệm-vụ-khi-mất-mạng)
+- [Năm khái niệm cốt lõi trước khi viết code](#năm-khái-niệm-cốt-lõi-trước-khi-viết-code)
+  - [Local cache và source of truth](#local-cache-và-source-of-truth)
+  - [Freshness và stale data](#freshness-và-stale-data)
+  - [Refresh failure: không xóa màn hình đang có dữ liệu](#refresh-failure-không-xóa-màn-hình-đang-có-dữ-liệu)
+- [Ba kịch bản đọc từ cache trên cùng một kiến trúc](#ba-kịch-bản-đọc-từ-cache-trên-cùng-một-kiến-trúc)
+- [Triển khai CachedTaskRepository theo mô hình stale-while-revalidate](#triển-khai-cachedtaskrepository-theo-mô-hình-stale-while-revalidate)
+  - [Hợp đồng dữ liệu và kho đệm cục bộ](#hợp-đồng-dữ-liệu-và-kho-đệm-cục-bộ)
+  - [Đi từng bước trong hàm loadTasks](#đi-từng-bước-trong-hàm-loadtasks)
+  - [Hiển thị dữ liệu cũ và lỗi làm mới trên UI](#hiển-thị-dữ-liệu-cũ-và-lỗi-làm-mới-trên-ui)
+- [Đừng đồng nhất connectivity với kết nối Internet](#đừng-đồng-nhất-connectivity-với-kết-nối-internet)
+  - [connectivity_plus báo gì và không báo gì](#connectivity_plus-báo-gì-và-không-báo-gì)
+  - [Sửa phản xạ chặn request bằng cờ mạng](#sửa-phản-xạ-chặn-request-bằng-cờ-mạng)
+  - [Khác biệt cần lưu ý theo từng nền tảng](#khác-biệt-cần-lưu-ý-theo-từng-nền-tảng)
+- [Phần nâng cao: Offline write, hàng đợi ghi và xung đột dữ liệu](#phần-nâng-cao-offline-write-hàng-đợi-ghi-và-xung-đột-dữ-liệu)
+  - [Khi nào chỉ nên dừng ở đọc offline và ghi online](#khi-nào-chỉ-nên-dừng-ở-đọc-offline-và-ghi-online)
+  - [Kiến trúc hàng đợi outbox khi buộc phải ghi lúc mất mạng](#kiến-trúc-hàng-đợi-outbox-khi-buộc-phải-ghi-lúc-mất-mạng)
+  - [Ba chiến lược xử lý xung đột dữ liệu](#ba-chiến-lược-xử-lý-xung-đột-dữ-liệu)
+- [Kịch bản tái hiện và kiểm thử](#kịch-bản-tái-hiện-và-kiểm-thử)
+  - [Tám bài unit test phủ đủ các kịch bản cache và lỗi mạng](#tám-bài-unit-test-phủ-đủ-các-kịch-bản-cache-và-lỗi-mạng)
+  - [Kịch bản tái hiện thủ công trên máy ảo và thiết bị thật](#kịch-bản-tái-hiện-thủ-công-trên-máy-ảo-và-thiết-bị-thật)
+- [Những lỗi dễ gặp khi xây cache và offline-first](#những-lỗi-dễ-gặp-khi-xây-cache-và-offline-first)
+- [Bước tự kiểm](#bước-tự-kiểm)
+  - [Chạy bộ 8 unit test trong thư mục tạm](#chạy-bộ-8-unit-test-trong-thư-mục-tạm)
+  - [Tự phá hai điểm phòng vệ để kiểm chứng bộ test](#tự-phá-hai-điểm-phòng-vệ-để-kiểm-chứng-bộ-test)
+  - [Lắp kho lưu trữ thật từ bài Lưu trữ cục bộ](#lắp-kho-lưu-trữ-thật-từ-bài-lưu-trữ-cục-bộ)
+- [Tài liệu tham khảo và bài tiếp theo](#tài-liệu-tham-khảo-và-bài-tiếp-theo)
+
+## Bài toán đọc danh sách nhiệm vụ khi mất mạng
+
+Khi mới thêm bộ đệm (*cache*) vào ứng dụng Flutter, nhiều người thường chọn cách nhanh nhất: gọi API trước, nếu ném ngoại lệ thì mới đọc từ kho cục bộ (*network-first with fallback*). Cách đó nghe hợp lý trên giấy, nhưng lại tạo ra trải nghiệm khó chịu ngoài thực tế.
+
+Giả sử người dùng đang ở khu vực sóng yếu hoặc nối vào một mạng Wi-Fi không có đường ra Internet. Với kiểu gọi mạng trước, màn hình phải đứng chờ hết `timeout` (thường từ 5 đến 15 giây) mới chịu rớt xuống nhánh `catch` để đọc dữ liệu cục bộ. Người dùng chỉ muốn liếc xem hôm nay còn ba việc gì cần làm, nhưng lại phải nhìn vòng xoay tải suốt mười giây trong khi dữ liệu đã nằm sẵn trong máy.
+
+Ngược lại, một màn hình đọc danh sách nhiệm vụ có thể dùng ba chiến lược cache khác nhau tùy mức độ khắt khe về dữ liệu:
+
+| Chiến lược đọc | Thứ tự xử lý | Phù hợp với | Điểm đánh đổi chính |
+| --- | --- | --- | --- |
+| **Network-first, cache fallback** | Gọi API trước; chỉ đọc cache nếu gọi API lỗi | Số dư ví, trạng thái đặt chỗ cần dữ liệu mới nhất | Mạng chậm hoặc Wi-Fi chết phải chờ hết `timeout` mới hiện dữ liệu cũ |
+| **Stale-while-revalidate** *(mặc định khuyên dùng)* | Đọc cache và hiện ngay; nếu quá hạn thì âm thầm gọi API cập nhật | Danh sách nhiệm vụ, bảng tin, hồ sơ, danh mục sản phẩm | Người dùng có thể nhìn thấy bản cũ trong vài giây đầu nên UI cần nói rõ trạng thái cũ |
+| **Local-only + sync định kỳ / kéo để làm mới** | UI chỉ đọc cache; việc gọi API nằm ở hàm `sync()` riêng | Ứng dụng đọc báo offline, dữ liệu tra cứu ít thay đổi theo ngày | Cần nạp dữ liệu lần đầu (*preload*) và cơ chế đồng bộ rõ ràng để không cũ quá lâu |
+
+Mặc định với màn hình danh sách nhiệm vụ của TaskBoard, mình chọn **stale-while-revalidate**: nếu cache còn hạn thì trả ngay và không tốn request; nếu cache đã cũ thì hiện ngay bản cũ cho người dùng đọc, đồng thời làm mới ở nền. Chỉ khi dữ liệu mang tính giao dịch tức thời (như kiểm tra tồn kho ngay trước lúc thanh toán) thì bạn mới nên bỏ qua cache cũ và ép đọc từ mạng.
+
+## Năm khái niệm cốt lõi trước khi viết code
+
+Trước khi viết tầng Repository, bạn cần tách bạch năm khái niệm sau. Nhầm lẫn giữa chúng là nguyên nhân gốc của đa số lỗi "mất dữ liệu lúc mất mạng" hoặc "màn hình bị treo ở trạng thái cũ".
+
+### Local cache và source of truth
+
+**Local cache** (kho đệm cục bộ) là bản sao dữ liệu của máy chủ được lưu trên thiết bị (trong SQLite, tệp JSON hoặc RAM) kèm siêu dữ liệu (*metadata*) như thời điểm tải gần nhất `fetchedAtUtc`. Trong một ứng dụng Flutter, cache trên đĩa (SQLite hoặc file) sống sót qua các lần tắt mở app, còn cache trong RAM mất sạch ngay khi hệ điều hành thu hồi tiến trình.
+
+**Source of truth** (nguồn sự thật duy nhất) trả lời câu hỏi: *UI nên tin vào đâu khi dữ liệu đến từ nhiều nguồn?* Theo [hướng dẫn kiến trúc offline-first chính thức của Flutter](https://docs.flutter.dev/app-architecture/design-patterns/offline-first), tầng **Repository** đóng vai trò nguồn sự thật duy nhất cho giao diện. Khi API trả về danh sách nhiệm vụ mới, Repository không đẩy thẳng dữ liệu đó ra UI rồi quên ghi xuống đĩa; thay vào đó, nó ghi bản mới vào local cache trước rồi mới phát trạng thái mới ra cho ViewModel và Widget.
+
+Hãy hình dung kho đệm cục bộ giống như **bảng ghi việc treo trong phòng họp**, còn máy chủ là **hệ thống tổng của công ty**. Mọi thành viên trong phòng (các màn hình UI) đều nhìn lên cùng một tấm bảng thay vì mỗi người tự gọi điện hỏi tổng đài một kiểu. Khi có người gọi về tổng đài lấy tin mới, họ cập nhật lên tấm bảng trước để cả phòng nhìn thấy cùng một bản. Phép ví von này dừng ở chỗ: tấm bảng cục bộ chỉ là bản sao để đọc nhanh và dùng khi mất liên lạc; dữ liệu gốc dài hạn của toàn hệ thống vẫn do máy chủ làm chủ (*server-authoritative*).
+
+### Freshness và stale data
+
+Có dữ liệu trong cache chưa đủ — bạn cần biết bản dữ liệu đó **mới đến mức nào**.
+
+- **Freshness (độ tươi):** là quy tắc giúp ứng dụng quyết định dữ liệu cục bộ còn đủ mới để dùng ngay mà không cần gọi API hay không. Cách phổ biến và dễ kiểm soát nhất là gắn mốc thời gian `fetchedAtUtc` (luôn dùng giờ UTC để tránh lệch múi giờ) cùng một ngưỡng sống gọi là **TTL** (*Time To Live*, ví dụ 5 phút). Nếu `nowUtc - fetchedAtUtc < ttl`, dữ liệu được xem là **fresh** (còn tươi).
+- **Stale data (dữ liệu cũ):** là dữ liệu cục bộ đã vượt quá ngưỡng TTL, nhưng vẫn còn giá trị tham khảo cho người dùng. Ví dụ, danh sách nhiệm vụ tải từ 20 phút trước vẫn hữu ích để người dùng xem lại đầu việc trong tầng hầm không có sóng.
+
+Điểm quan trọng là **đừng giấu việc dữ liệu đã cũ**. Một bản stale data đi kèm dòng chữ nhỏ như *"Cập nhật lúc 09:00 · Đang làm mới..."* giúp người dùng hiểu chính xác mình đang xem gì. Ngược lại, hiển thị dữ liệu của ba tiếng trước mà không có bất kỳ dấu hiệu nào sẽ khiến người dùng hiểu nhầm rằng đồng nghiệp chưa hoàn thành việc.
+
+<Callout type="warn" title="Cẩn thận khi người dùng chỉnh lùi đồng hồ máy">
+  Nếu chỉ kiểm tra `nowUtc.difference(fetchedAtUtc) < ttl`, chuyện gì xảy ra khi người dùng chỉnh đồng hồ thiết bị lùi lại một giờ? Hiệu số `nowUtc.difference(fetchedAtUtc)` sẽ mang giá trị âm (`-60 phút`), và số âm luôn nhỏ hơn `5 phút`, khiến cache bị coi là "tươi" suốt cả tiếng đồng hồ. Vì vậy điều kiện kiểm tra độ tươi cần chặn thêm `!age.isNegative`: nếu thấy mốc thời gian bị ngược, cứ xem là `stale` và cho phép làm mới lại.
+</Callout>
+
+### Refresh failure: không xóa màn hình đang có dữ liệu
+
+**Refresh failure** xảy ra khi ứng dụng đã hiển thị được dữ liệu từ cache (hoặc người dùng vừa kéo để làm mới), nhưng lượt gọi API nền để cập nhật lại bị lỗi — do mất mạng, vượt `timeout`, Wi-Fi không ra được Internet, hoặc máy chủ trả `503`.
+
+Đây là quy tắc sống còn của trải nghiệm offline-first: **lỗi làm mới nền không bao giờ được xóa hay thay thế danh sách nhiệm vụ đang hiện trên màn hình bằng trang lỗi toàn màn hình.** Bạn cần tách rõ hai tình huống lỗi hoàn toàn khác nhau:
+
+1. **Cold start (cache rỗng) + gọi API thất bại:** Ứng dụng chưa từng tải được bản sao nào trên máy. Lúc này không có gì để hiển thị, nên Repository cho lỗi đi tiếp để UI hiện màn hình lỗi kèm nút **Thử lại**.
+2. **Đã có cache + làm mới nền thất bại:** Ứng dụng giữ nguyên danh sách nhiệm vụ từ cache, tắt trạng thái `isRefreshing`, giữ nguyên nhãn `stale` và chỉ gắn thêm một thông điệp lỗi nhẹ (`refreshError`) để hiện thanh thông báo nhỏ (*banner* hoặc *SnackBar*) kèm nút thử lại.
+
+Nói ngắn gọn: **mất dữ liệu đã hiển thị vì một lần refresh lỗi là một lỗi thiết kế UI/state, không phải lỗi mạng.**
+
+## Ba kịch bản đọc từ cache trên cùng một kiến trúc
+
+Để thấy rõ sự khác biệt giữa *fresh hit*, *stale-while-revalidate* và *refresh failure*, sơ đồ tương tác dưới đây chạy ba kịch bản đọc danh sách nhiệm vụ trên cùng một kiến trúc gồm bốn thành phần của TaskBoard. Bạn có thể chuyển từng kịch bản hoặc bấm bước tiếp theo để quan sát đường đi cụ thể; các thành phần bị làm mờ là những thành phần không tham gia vào kịch bản đang chọn.
+
+```d2 mode=flow layout=dagre title="Ba kịch bản đọc danh sách nhiệm vụ trong CachedTaskRepository"
+# @flow
+# scenarios:
+#   - id: fresh_hit
+#     label: "1. Cache còn tươi (Fresh hit)"
+#     steps:
+#       - edge: "(ui -> repo)[0]"
+#         description: "UI hoặc ViewModel gọi loadTasks() khi người dùng mở màn hình danh sách."
+#       - edge: "(repo -> cache)[0]"
+#         description: "Repository luôn kiểm tra kho đệm cục bộ trước thay vì gọi mạng ngay."
+#       - edge: "(cache -> repo)[0]"
+#         description: "Kho cục bộ trả về snapshot nhiệm vụ kèm mốc fetchedAtUtc."
+#       - edge: "(repo -> ui)[0]"
+#         description: "Tuổi dữ liệu vẫn nằm trong TTL và không có forceRefresh: Repository phát ngay trạng thái fresh rồi kết thúc, không gọi API."
+#   - id: stale_refresh_ok
+#     label: "2. Cache cũ, làm mới thành công"
+#     steps:
+#       - edge: "(ui -> repo)[0]"
+#         description: "UI gọi loadTasks() khi mở lại ứng dụng sau một khoảng thời gian."
+#       - edge: "(repo -> cache)[0]"
+#         description: "Repository đọc bản sao cục bộ trước."
+#       - edge: "(cache -> repo)[0]"
+#         description: "Kho cục bộ trả về snapshot đã quá TTL (stale)."
+#       - edge: "(repo -> ui)[0]"
+#         description: "Repository phát ngay dữ liệu cũ kèm isRefreshing = true để màn hình hiện tức thì."
+#       - edge: "(repo -> api)[0]"
+#         description: "Repository gọi API nền (có gộp single-flight nếu nhiều nơi cùng gọi)."
+#       - edge: "(api -> repo)[0]"
+#         description: "Máy chủ phản hồi 200 OK cùng danh sách nhiệm vụ mới nhất."
+#       - edge: "(repo -> cache)[1]"
+#         description: "Repository lưu snapshot mới xuống kho cục bộ trước để giữ nguồn sự thật đồng nhất."
+#       - edge: "(repo -> ui)[1]"
+#         description: "Repository phát trạng thái fresh mới với isRefreshing = false."
+#   - id: stale_refresh_fail
+#     label: "3. Cache cũ, làm mới thất bại"
+#     steps:
+#       - edge: "(ui -> repo)[0]"
+#         description: "UI gọi loadTasks() khi người dùng ở tầng hầm hoặc nối Wi-Fi không có Internet."
+#       - edge: "(repo -> cache)[0]"
+#         description: "Repository đọc kho cục bộ trước."
+#       - edge: "(cache -> repo)[0]"
+#         description: "Kho cục bộ trả về snapshot đã quá TTL (stale)."
+#       - edge: "(repo -> ui)[0]"
+#         description: "Repository phát ngay danh sách cũ kèm isRefreshing = true."
+#       - edge: "(repo -> api)[0]"
+#         description: "Repository thử gọi API với timeout rõ ràng."
+#       - edge: "(api -> repo)[0]"
+#         description: "Request thất bại (lỗi mạng, timeout hoặc 503 từ máy chủ)."
+#       - edge: "(repo -> ui)[1]"
+#         description: "Repository giữ nguyên danh sách cũ trong cache, tắt isRefreshing và gắn refreshError để UI hiện banner nhẹ."
+# @endflow
+direction: right
+
+ui: "UI / ViewModel"
+repo: "CachedTaskRepository"
+cache: "LocalTaskCache\n(SQLite / File)" {shape: cylinder}
+api: "RemoteTaskSource\n(HTTP API)"
+
+ui -> repo: "loadTasks()"
+repo -> cache: "1. read()"
+cache -> repo: "CachedTasksSnapshot"
+repo -> ui: "Phát lần 1\n(Fresh / Stale)"
+repo -> api: "GET /api/v1/tasks"
+api -> repo: "200 OK / Lỗi"
+repo -> cache: "2. save(snapshot)"
+repo -> ui: "Phát lần 2\n(Fresh / Stale + lỗi)"
+```
+
+Quan sát kỹ sự khác nhau ở hai kịch bản cuối: ở kịch bản 2, cạnh ghi xuống `LocalTaskCache` luôn diễn ra trước lần phát trạng thái thứ hai về UI. Nếu app bị tắt ngay sau đó, lần mở kế tiếp vẫn giữ nguyên bản mới nhất. Ở kịch bản 3, `LocalTaskCache` hoàn toàn không bị đụng tới khi API lỗi — bản cache cũ an toàn nguyên vẹn để phục vụ cả phiên làm việc hiện tại lẫn lần mở lại sau.
+
+## Triển khai CachedTaskRepository theo mô hình stale-while-revalidate
+
+Bây giờ mình sẽ chuyển trực tiếp thiết kế trên thành mã Dart thuần, không khóa cứng vào một thư viện lưu trữ cụ thể nào. Bạn có thể lắp SQLite (`sqflite`/`drift`) hoặc lớp lưu tệp nguyên tử từ bài [Lưu trữ cục bộ](/docs/du-lieu-va-kien-truc/luu-tru-cuc-bo/) vào đằng sau giao diện `LocalTaskCache`, và lắp `TaskApiClient` từ bài [HTTP và JSON](/docs/du-lieu-va-kien-truc/http-va-json/) vào đằng sau `RemoteTaskSource`.
+
+### Hợp đồng dữ liệu và kho đệm cục bộ
+
+Trước hết, mình định nghĩa mô hình `Task` bất biến (khớp cấu trúc của TaskBoard trong các bài trước) cùng hai đối tượng quan trọng cho bài toán cache:
+
+- `CachedTasksSnapshot`: đóng gói **danh sách nhiệm vụ** đi kèm **mốc thời gian tải về (`fetchedAtUtc`)**. Đừng lưu danh sách nhiệm vụ ở một nơi rồi lưu thời điểm cập nhật ở một nơi khác không đồng bộ — cả hai phải là một cặp nguyên tử.
+- `TaskFeedState`: là trạng thái đọc duy nhất mà UI tiêu thụ, chứa đủ năm mảnh thông tin: `tasks`, `fetchedAtUtc`, `freshness`, `isRefreshing` và `refreshError`.
+
+```dart title="lib/task.dart"
+class Task {
+  const Task({
+    required this.id,
+    required this.title,
+    required this.done,
+    required this.priority,
+    required this.updatedAtUtc,
+  });
+
+  final String id;
+  final String title;
+  final bool done;
+  final int priority;
+  final DateTime updatedAtUtc;
+
+  @override
+  bool operator ==(Object other) =>
+      other is Task &&
+      other.id == id &&
+      other.title == title &&
+      other.done == done &&
+      other.priority == priority &&
+      other.updatedAtUtc == updatedAtUtc;
+
+  @override
+  int get hashCode => Object.hash(id, title, done, priority, updatedAtUtc);
+}
+```
+
+Tiếp theo là phần khai báo trạng thái đọc, ngoại lệ tầng mạng và hai giao diện trừu tượng `LocalTaskCache` / `RemoteTaskSource` trong `lib/task_cache_repository.dart`. Lớp `InMemoryTaskCache` dùng cho kiểm thử nhanh; trên ứng dụng thật bạn thay bằng lớp đọc/ghi SQLite hoặc tệp cục bộ để dữ liệu không mất khi đóng app.
+
+```dart title="lib/task_cache_repository.dart (phần hợp đồng)"
+import 'dart:async';
+
+import 'task.dart';
+
+enum DataFreshness { fresh, stale }
+
+class CachedTasksSnapshot {
+  CachedTasksSnapshot({
+    required List<Task> tasks,
+    required this.fetchedAtUtc,
+  }) : tasks = List.unmodifiable(tasks);
+
+  final List<Task> tasks;
+  final DateTime fetchedAtUtc;
+}
+
+class TaskFeedState {
+  TaskFeedState({
+    required List<Task> tasks,
+    required this.fetchedAtUtc,
+    required this.freshness,
+    required this.isRefreshing,
+    this.refreshError,
+  }) : tasks = List.unmodifiable(tasks);
+
+  final List<Task> tasks;
+  final DateTime fetchedAtUtc;
+  final DataFreshness freshness;
+  final bool isRefreshing;
+  final String? refreshError;
+}
+
+class RemoteFetchException implements Exception {
+  const RemoteFetchException(this.message, {this.isTimeout = false});
+
+  final String message;
+  final bool isTimeout;
+
+  @override
+  String toString() => 'RemoteFetchException: $message';
+}
+
+abstract interface class LocalTaskCache {
+  Future<CachedTasksSnapshot?> read();
+  Future<void> save(CachedTasksSnapshot snapshot);
+  Future<void> clear();
+}
+
+abstract interface class RemoteTaskSource {
+  Future<List<Task>> fetchTasks();
+}
+
+class InMemoryTaskCache implements LocalTaskCache {
+  CachedTasksSnapshot? _snapshot;
+
+  @override
+  Future<CachedTasksSnapshot?> read() async => _snapshot;
+
+  @override
+  Future<void> save(CachedTasksSnapshot snapshot) async {
+    _snapshot = snapshot;
+  }
+
+  @override
+  Future<void> clear() async {
+    _snapshot = null;
+  }
+}
+```
+
+### Đi từng bước trong hàm loadTasks
+
+Điểm dễ sai nhất khi triển khai offline-first bằng `Stream` nằm ở thứ tự `yield`, xử lý `forceRefresh`, chống lệch đồng hồ và gộp request trùng lặp (*single-flight* — nếu người dùng kéo làm mới đúng lúc sự kiện đổi mạng cũng gọi làm mới, chỉ một request mạng duy nhất được gửi đi).
+
+Phần code walkthrough dưới đây đi qua đúng 6 quyết định bên trong `CachedTaskRepository`:
+
+```code-walkthrough
+title: Luồng đọc cache, làm mới nền và xử lý lỗi trong CachedTaskRepository
+language: dart
+snapshots:
+  - id: repo
+    title: lib/task_cache_repository.dart
+    code: |-
+      class CachedTaskRepository {
+        CachedTaskRepository({
+          required LocalTaskCache cache,
+          required RemoteTaskSource remote,
+          this.ttl = const Duration(minutes: 5),
+          DateTime Function()? now,
+        })  : _cache = cache,
+              _remote = remote,
+              _now = now ?? _defaultNow;
+
+        static DateTime _defaultNow() => DateTime.now().toUtc();
+
+        final LocalTaskCache _cache;
+        final RemoteTaskSource _remote;
+        final Duration ttl;
+        final DateTime Function() _now;
+
+        Future<CachedTasksSnapshot>? _inFlightRefresh;
+
+        bool _isFresh(CachedTasksSnapshot snapshot, DateTime currentUtc) {
+          final age = currentUtc.difference(snapshot.fetchedAtUtc);
+          return !age.isNegative && age < ttl;
+        }
+
+        Stream<TaskFeedState> loadTasks({bool forceRefresh = false}) async* {
+          final cached = await _cache.read();
+          final nowUtc = _now().toUtc();
+          final cacheIsFresh = cached != null && _isFresh(cached, nowUtc);
+
+          if (cached != null && cacheIsFresh && !forceRefresh) {
+            yield TaskFeedState(
+              tasks: cached.tasks,
+              fetchedAtUtc: cached.fetchedAtUtc,
+              freshness: DataFreshness.fresh,
+              isRefreshing: false,
+            );
+            return;
+          }
+
+          if (cached != null) {
+            yield TaskFeedState(
+              tasks: cached.tasks,
+              fetchedAtUtc: cached.fetchedAtUtc,
+              freshness: cacheIsFresh ? DataFreshness.fresh : DataFreshness.stale,
+              isRefreshing: true,
+            );
+          }
+
+          try {
+            final updated = await _refreshAndPersist();
+            yield TaskFeedState(
+              tasks: updated.tasks,
+              fetchedAtUtc: updated.fetchedAtUtc,
+              freshness: DataFreshness.fresh,
+              isRefreshing: false,
+            );
+          } on RemoteFetchException catch (error) {
+            if (cached == null) {
+              rethrow;
+            }
+            yield TaskFeedState(
+              tasks: cached.tasks,
+              fetchedAtUtc: cached.fetchedAtUtc,
+              freshness: cacheIsFresh ? DataFreshness.fresh : DataFreshness.stale,
+              isRefreshing: false,
+              refreshError: error.message,
+            );
+          } on TimeoutException {
+            if (cached == null) {
+              throw const RemoteFetchException(
+                'Hết thời gian chờ máy chủ phản hồi.',
+                isTimeout: true,
+              );
+            }
+            yield TaskFeedState(
+              tasks: cached.tasks,
+              fetchedAtUtc: cached.fetchedAtUtc,
+              freshness: cacheIsFresh ? DataFreshness.fresh : DataFreshness.stale,
+              isRefreshing: false,
+              refreshError: 'Hết thời gian chờ máy chủ phản hồi.',
+            );
+          }
+        }
+
+        Future<CachedTasksSnapshot> _refreshAndPersist() {
+          final existing = _inFlightRefresh;
+          if (existing != null) {
+            return existing;
+          }
+
+          final future = () async {
+            final remoteTasks = await _remote.fetchTasks();
+            final snapshot = CachedTasksSnapshot(
+              tasks: remoteTasks,
+              fetchedAtUtc: _now().toUtc(),
+            );
+            await _cache.save(snapshot);
+            return snapshot;
+          }();
+
+          _inFlightRefresh = future;
+          return future.whenComplete(() {
+            if (identical(_inFlightRefresh, future)) {
+              _inFlightRefresh = null;
+            }
+          });
+        }
+      }
+steps:
+  - id: clock-and-ttl
+    snapshot: repo
+    title: Tiêm đồng hồ và kiểm tra độ tươi an toàn với clock skew
+    description: Tiêm hàm now giúp unit test kiểm soát chính xác TTL mà không phải chờ thật 5 phút. Điều kiện !age.isNegative chặn bẫy đồng hồ thiết bị bị chỉnh lùi khiến cache bị coi là tươi vĩnh viễn.
+    ranges: [[6, 11], [20, 23]]
+  - id: fresh-hit
+    snapshot: repo
+    title: Nhánh fresh hit trả ngay và bỏ qua mạng
+    description: Khi đã có cache, dữ liệu còn trong TTL và người dùng không chủ động ép tải lại (forceRefresh == false), stream phát đúng một trạng thái fresh rồi return ngay lập tức.
+    ranges: [[25, 38]]
+  - id: stale-immediate
+    snapshot: repo
+    title: Phát ngay dữ liệu cục bộ trước khi chạm vào mạng
+    description: Nếu có cache nhưng đã quá TTL (hoặc người dùng kéo để làm mới), phát ngay danh sách hiện có với isRefreshing = true để UI không bị màn hình trắng trong lúc chờ API.
+    ranges: [[40, 47]]
+  - id: refresh-persist
+    snapshot: repo
+    title: Làm mới nền, lưu cache rồi mới phát trạng thái fresh
+    description: Khi gọi API thành công, _refreshAndPersist() ghi snapshot mới xuống LocalTaskCache trước khi trả kết quả về để stream phát trạng thái mới với freshness = fresh và isRefreshing = false.
+    ranges: [[49, 56], [91, 99]]
+  - id: refresh-failure
+    snapshot: repo
+    title: Tách hẳn lỗi cold start với lỗi làm mới khi đã có cache
+    description: Nếu cached == null (chưa từng có dữ liệu), ném lỗi để UI hiện màn hình lỗi toàn phần. Nếu đã có cached, giữ nguyên cached.tasks, tắt isRefreshing và chỉ gắn refreshError nhẹ.
+    ranges: [[57, 82]]
+  - id: single-flight
+    snapshot: repo
+    title: Gộp các yêu cầu làm mới chạy song song (single-flight)
+    description: Nếu một lượt làm mới đang bay trên mạng, lời gọi thứ hai dùng chung chính Future đang chờ thay vì bắn thêm request trùng lặp. Khối whenComplete dọn _inFlightRefresh dù thành công hay thất bại.
+    ranges: [[18, 18], [85, 89], [101, 106]]
+```
+
+Một chi tiết nhỏ nhưng rất đáng lưu ý về `now` trong constructor: mình dùng hàm tĩnh `_defaultNow` làm tear-off thay vì viết mũi tên trực tiếp trong initializer list, vừa gọn vừa tránh lỗi cú pháp khởi tạo trong Dart. Đồng thời, `CachedTasksSnapshot` và `TaskFeedState` đều bọc danh sách qua `List.unmodifiable(tasks)` để ngăn bất kỳ widget nào vô tình gọi `.add()` hoặc `.clear()` làm biến dạng dữ liệu đang nằm trong cache.
+
+### Hiển thị dữ liệu cũ và lỗi làm mới trên UI
+
+Repository đã lo phần điều phối giữa cache và mạng; nhiệm vụ của ViewModel / UI lúc này trở nên cực kỳ thẳng thắn — chỉ ánh xạ từng trường của `TaskFeedState` thành đúng dấu hiệu giao diện:
+
+| Trạng thái nhận từ `CachedTaskRepository` | UI nên hiển thị gì? | Tránh làm gì? |
+| --- | --- | --- |
+| Chưa có `state`, đang chạy `loadTasks()` | Skeleton hoặc vòng xoay tải lần đầu | Hiện chữ "Không có nhiệm vụ nào" khi thực ra đang tải |
+| Chưa có `state`, stream ném lỗi | Trang lỗi toàn màn hình + nút **Thử lại** | Hiện màn hình trắng im lặng |
+| `freshness == fresh`, `isRefreshing == false` | Danh sách nhiệm vụ bình thường | Hiện banner cảnh báo dư thừa |
+| `freshness == stale`, `isRefreshing == true` | Danh sách nhiệm vụ từ cache + thanh tiến trình mảnh (*LinearProgressIndicator*) ở đầu danh sách | Che toàn bộ danh sách bằng `CircularProgressIndicator` |
+| `freshness == stale`, `refreshError != null` | Giữ nguyên danh sách nhiệm vụ + banner nhỏ ghi mốc cập nhật gần nhất và nút **Thử lại** | Xóa danh sách để thay bằng trang lỗi |
+
+Khi tích hợp vào `ChangeNotifier` (hoặc `ValueNotifier`), bạn nên giữ một `StreamSubscription<TaskFeedState>?` và hủy subscription cũ trước khi bắt đầu một lượt `loadTasks()` mới, cũng như hủy trong `dispose()`. Cách này bảo đảm nếu người dùng rời màn hình khi API còn đang chờ, callback sẽ không gọi `notifyListeners()` lên một ViewModel đã bị hủy.
+
+## Đừng đồng nhất connectivity với kết nối Internet
+
+Đây là ngộ nhận phổ biến bậc nhất khi làm tính năng offline trong Flutter: cài [`connectivity_plus`](https://pub.dev/packages/connectivity_plus), thấy trả về `ConnectivityResult.wifi` hoặc `ConnectivityResult.mobile` thì mặc định tin rằng máy đang vào được Internet; hoặc thấy `ConnectivityResult.none` thì chặn cứng mọi lệnh gọi API.
+
+### connectivity_plus báo gì và không báo gì
+
+Tài liệu chính thức của [`connectivity_plus`](https://pub.dev/packages/connectivity_plus) nêu thẳng cảnh báo này ngay đầu trang README: **khả năng kết nối của giao diện mạng (*connection type availability*) không bảo đảm có truy cập Internet.**
+
+Cụ thể, `Connectivity().checkConnectivity()` (trả về `Future<List<ConnectivityResult>>` từ bản 6.x trở đi, vì thiết bị có thể cùng lúc bật nhiều giao diện mạng như Wi-Fi + VPN) chỉ hỏi hệ điều hành xem máy đang gắn vào loại đường truyền nào (`wifi`, `mobile`, `ethernet`, `vpn`, `bluetooth`, `satellite`, `other`, `none`). Nó **không** gửi gói tin tới máy chủ API của bạn, nên sẽ báo "có Wi-Fi" ngay cả trong bốn tình huống rất đời thường sau:
+
+1. **Captive portal:** Điện thoại đã nối Wi-Fi sân bay, khách sạn hoặc quán cà phê nhưng người dùng chưa bấm đăng nhập trên trình duyệt.
+2. **Router mất đường ra WAN:** Cục phát Wi-Fi trong nhà vẫn phát sóng bình thường nhưng dây cáp quang bị đứt.
+3. **DNS lỗi, VPN nội bộ hoặc tường lửa:** Thiết bị có kết nối mạng nội bộ nhưng bị chặn đường ra tên miền API của bạn.
+4. **Máy chủ API đang gặp sự cố (`502`/`503`):** Internet nói chung hoạt động bình thường nhưng riêng dịch vụ TaskBoard đang bảo trì.
+
+Ngược lại, việc chặn request dựa trên `connectivity_plus` cũng dễ gây lỗi ngược (*false negative*), chẳng hạn trên một số máy ảo hoặc khoảnh khắc `NWPathMonitor` trên iOS vừa chuyển sóng giữa Wi-Fi và 4G.
+
+**Kết luận hành động:** Đừng bao giờ dùng `connectivity_plus` làm "cổng gác" để quyết định có được gọi API hay không. Hãy luôn gọi API với `timeout` rõ ràng và xử lý lỗi mạng/HTTP tại chính ranh giới request; còn `connectivity_plus` chỉ nên dùng làm **tín hiệu gợi ý** — ví dụ: tự động gọi lại `loadTasks()` khi thấy thiết bị vừa chuyển từ `none` sang có sóng, hoặc hiện chú thích nhỏ *"Thiết bị có vẻ đang ngoại tuyến"* trên banner.
+
+### Sửa phản xạ chặn request bằng cờ mạng
+
+So sánh trực tiếp dưới đây cho thấy khác biệt giữa cách làm dễ gãy (lấy cờ connectivity chặn request và không bảo vệ dữ liệu cũ) với cách làm bền vững hơn (để Repository lo cache + timeout, chỉ lắng nghe sự kiện chuyển từ `none` sang có kết nối để kích hoạt làm mới nền):
+
+```code-diff
+title: Không dùng connectivity_plus để chặn request; chỉ dùng làm tín hiệu làm mới nền
+language: dart
+view: split
+before:
+  label: Chặn request theo connectivity_plus (dễ lỗi)
+  code: |-
+    Future<List<Task>> loadTasksScreen() async {
+      final results = await Connectivity().checkConnectivity();
+      // Sai lầm 1: chặn cứng theo cờ connectivity.
+      if (results.contains(ConnectivityResult.none)) {
+        throw Exception('Không có kết nối mạng');
+      }
+
+      // Sai lầm 2: tin rằng có Wi-Fi nghĩa là API chắc chắn chạy được,
+      // không đọc cache trước và không có nhánh fallback khi captive portal/503.
+      return await apiClient.fetchTasks();
+    }
+after:
+  label: Cache-first có timeout + connectivity chỉ kích hoạt làm mới
+  code: |-
+    Stream<TaskFeedState> openTaskScreen() {
+      // Luôn đọc từ Repository: có cache là hiện ngay,
+      // lỗi mạng/timeout/captive portal được xử lý tại ranh giới request.
+      return repository.loadTasks();
+    }
+
+    StreamSubscription<List<ConnectivityResult>> watchReconnect({
+      required VoidCallback onMaybeBackOnline,
+    }) {
+      var wasOffline = false;
+      return Connectivity().onConnectivityChanged.listen((results) {
+        final isOffline =
+            results.isEmpty || results.every((r) => r == ConnectivityResult.none);
+        if (wasOffline && !isOffline) {
+          // Chỉ là tín hiệu gợi ý để thử làm mới nền, không khẳng định có Internet.
+          onMaybeBackOnline();
+        }
+        wasOffline = isOffline;
+      });
+    }
+```
+
+Nếu ứng dụng của bạn có nhu cầu kiểm tra chủ động xem máy có chạm tới được Internet hay không (ví dụ: hiển thị chỉ báo trạng thái mạng trên màn hình chẩn đoán), bạn vẫn nên thăm dò trực tiếp một endpoint nhẹ (`HEAD` hoặc `/health`) của chính backend bằng HTTP có `timeout` ngắn, thay vì ping một tên miền bên thứ ba không liên quan đến máy chủ của bạn.
+
+### Khác biệt cần lưu ý theo từng nền tảng
+
+Tài liệu chính thức của `connectivity_plus` ghi nhận ba đặc thù nền tảng rất dễ khiến bạn mất hàng giờ debug nếu không biết trước:
+
+- **Android 8.0 (API 26) trở lên:** Hệ điều hành không còn gửi broadcast thay đổi kết nối khi ứng dụng đang nằm dưới nền. Khi ứng dụng quay lại foreground (`AppLifecycleState.resumed`), bạn nên kiểm tra lại hoặc để Repository tự đánh giá lại TTL của cache thay vì tin rằng stream `onConnectivityChanged` đã cập nhật đầy đủ trong lúc app ngủ.
+- **iOS và macOS:** `connectivity_plus` dùng `NWPathMonitor`, có thể phát lặp nhiều sự kiện liên tiếp khi mới nối lại mạng (ví dụ bắn `none` rồi ngay sau đó bắn `wifi`). Nhờ biến cờ `wasOffline` ở đoạn code trên kết hợp với cơ chế `single-flight` trong `CachedTaskRepository`, các sự kiện rung lắc như vậy sẽ không gây bão request. Ngoài ra, trên **iOS Simulator**, stream đổi trạng thái Wi-Fi có thể không cập nhật khi bạn tắt Wi-Fi máy host — hãy kiểm thử bằng thiết bị thật hoặc bằng giả lập lỗi ở tầng `RemoteTaskSource`.
+- **Web:** Trên nhiều trình duyệt (như Firefox), plugin rơi về `navigator.onLine`, chỉ phân biệt được hai trạng thái thô (`wifi` hoặc `none`), và trình duyệt không bao giờ cung cấp SSID hay thông tin mạng sâu vì lý do riêng tư.
+
+## Phần nâng cao: Offline write, hàng đợi ghi và xung đột dữ liệu
+
+Cho tới lúc này, toàn bộ thiết kế ở trên mới giải quyết nửa đầu của offline-first: **đọc danh sách nhiệm vụ khi mất mạng**. Nếu bạn cố gộp luôn việc **tạo, sửa, xóa nhiệm vụ lúc mất mạng** (*offline write*) vào cùng một vòng lặp đơn giản như trên, độ phức tạp của ứng dụng sẽ tăng gấp nhiều lần. Vì vậy hãy tách rõ hai bài toán này thay vì xây hàng đợi đồng bộ ngay từ ngày đầu.
+
+### Khi nào chỉ nên dừng ở đọc offline và ghi online
+
+Trong tài liệu kiến trúc của Flutter, mô hình **đọc offline-first + ghi online-only** (chỉ cho tạo/sửa/xóa khi gọi API thành công, sau đó mới cập nhật kho cục bộ) là lựa chọn thực tế nhất cho đa số ứng dụng di động thông thường.
+
+Bạn **chỉ nên giữ ghi online-only** khi:
+- Người dùng chủ yếu *xem lại* thông tin lúc mất mạng (vé tàu xe, danh sách việc cần làm, tài liệu hướng dẫn, hóa đơn cũ).
+- Thao tác ghi cần máy chủ kiểm tra ràng buộc nghiệp vụ tức thời (chuyển tiền, trừ tồn kho, đặt lịch có giới hạn chỗ).
+- Thời gian mất mạng thường ngắn và việc báo *"Cần kết nối mạng để lưu thay đổi"* kèm giữ nguyên nội dung người dùng đang nhập trong form là chấp nhận được.
+
+Bạn **mới nên đầu tư offline write + hàng đợi** khi nghiệp vụ thật sự đòi hỏi người dùng thao tác ghi liên tục ở nơi không có sóng — chẳng hạn ứng dụng kiểm kho trong tầng hầm, ứng dụng khảo sát thực địa ở vùng sâu vùng xa, hoặc ứng dụng ghi chú cá nhân.
+
+### Kiến trúc hàng đợi outbox khi buộc phải ghi lúc mất mạng
+
+Khi đã quyết định hỗ trợ ghi offline, đừng cố lưu mỗi một cờ `bool synchronized` cho toàn bộ ứng dụng rồi gửi đè cả bảng lên server. Cách làm có cấu trúc hơn là mẫu **Outbox / Mutation Queue** (hàng đợi thao tác cục bộ):
+
+```d2 title="Luồng nâng cao: ghi offline qua bảng outbox và đồng bộ nền"
+direction: right
+
+ui: "UI\n(Đánh dấu hoàn thành /\nTạo nhiệm vụ)"
+repo: "TaskRepository"
+db: "SQLite cục bộ\n(1 transaction:\nbảng tasks + bảng outbox)" {shape: cylinder}
+worker: "SyncWorker\n(FIFO, backoff,\nWorkManager / foreground)"
+api: "RemoteTaskApi\n(Idempotency-Key\n+ version / ETag)"
+result: "Phân nhánh kết quả\n200: xóa outbox\n5xx/mạng: retry backoff\n409: xử lý xung đột\n4xx khác: báo người dùng"
+
+ui -> repo: "1. Ghi cục bộ\n(optimistic update)"
+repo -> db: "2. Cập nhật bảng tasks\n+ thêm mục outbox\ntrong cùng transaction"
+db -> worker: "3. Đọc các mục pending\ntheo thứ tự FIFO"
+worker -> api: "4. Gửi request kèm\nclientMutationId"
+api -> result: "5. Phản hồi HTTP"
+result -> db: "6. Đồng bộ trạng thái\nhoặc đánh dấu lỗi"
+```
+
+Bốn yêu cầu tối thiểu để một hàng đợi outbox không làm hỏng dữ liệu người dùng:
+
+1. **Ghi nguyên tử trong cùng một SQLite transaction:** Cập nhật bảng `tasks` (để UI phản hồi ngay lập tức — *optimistic UI*) và chèn bản ghi thao tác vào bảng `outbox_mutations` phải nằm trong cùng một `db.transaction(...)`. Nếu app tắt đột ngột giữa chừng, không bao giờ xảy ra chuyện UI đã hiện "đã hoàn thành" nhưng hàng đợi lại trống trơn.
+2. **Idempotency key (`clientMutationId`):** Mạng chập chờn rất hay gây ra cảnh server đã nhận và tạo xong nhiệm vụ, nhưng phản hồi `201 Created` bị rớt trên đường về. Nếu `SyncWorker` gửi lại cùng thao tác mà không có `clientMutationId` (ví dụ UUID tạo trên máy), server sẽ tạo thành hai nhiệm vụ giống hệt nhau.
+3. **Thứ tự FIFO và phân loại lỗi khi phát lại (*replay*):** Các thao tác trên cùng một nhiệm vụ phải gửi đúng thứ tự (tạo rồi mới sửa, sửa rồi mới xóa). Khi `SyncWorker` gặp lỗi mạng hoặc `5xx`, nó giữ mục đó ở trạng thái `pending` và thử lại với thời gian chờ tăng dần (*exponential backoff*). Ngược lại, khi gặp `400`/`422` (dữ liệu vi phạm quy tắc nghiệp vụ) hoặc `403` (mất quyền), **không retry vô hạn** — phải chuyển mục sang trạng thái `failed` để người dùng sửa hoặc hủy.
+4. **Hạn chế của tác vụ nền hệ điều hành:** Ngay cả khi dùng plugin như [`workmanager`](https://pub.dev/packages/workmanager) để đồng bộ khi app không mở, cả Android (Doze mode, giới hạn pin của từng hãng máy) lẫn iOS (`BGTaskScheduler`) đều **không bảo đảm** tác vụ nền chạy đúng từng phút theo ý bạn. Hãy xem đồng bộ khi mở app (*foreground sync*) là con đường chính, còn đồng bộ nền chỉ là cơ chế bổ trợ.
+
+### Ba chiến lược xử lý xung đột dữ liệu
+
+Chuyện gì xảy ra nếu sáng nay bạn sửa tiêu đề nhiệm vụ `t1` trên điện thoại lúc mất mạng, nhưng trong lúc đó đồng nghiệp đã sửa cùng nhiệm vụ `t1` trên web? Khi điện thoại có mạng lại và đẩy thay đổi lên, hai bản ghi bị **xung đột (*conflict*)**. Bạn cần chốt chiến lược cùng đội backend ngay từ giai đoạn thiết kế API, thường rơi vào một trong ba hướng:
+
+| Chiến lược xung đột | Cách hoạt động | Ưu điểm | Nhược điểm / Khi nào chọn |
+| --- | --- | --- | --- |
+| **Last-Write-Wins (LWW)** | Bản ghi có mốc thời gian cập nhật muộn hơn ghi đè bản cũ | Dễ cài đặt nhất ở cả client và server | Có thể âm thầm làm mất sửa đổi của người trước; đồng hồ máy client có thể bị sai giờ. Chỉ hợp với dữ liệu một người dùng ít sửa đồng thời |
+| **Server-Wins / Optimistic Locking (`version` hoặc `ETag`)** *(khuyên dùng khi nhiều người cùng sửa)* | Client gửi kèm `version` cũ (hoặc header `If-Match`); nếu server đã lên version mới thì trả `409 Conflict` | Không âm thầm ghi đè công sức của người khác; kiểm soát rõ bằng hợp đồng HTTP | Cần thiết kế thêm màn hình/hành động cho người dùng chọn "Dùng bản trên server" hoặc "Ghi đè lại" |
+| **Merge theo từng trường (field-level / CRDT)** | Tách xung đột xuống mức từng thuộc tính (ví dụ đổi `title` không đè lên `done`) hoặc dùng cấu trúc dữ liệu hợp nhất | Trải nghiệm cộng tác mượt nhất | Độ phức tạp rất cao ở cả client, database và backend. Chỉ nên chọn nếu làm sản phẩm cộng tác thời gian thực hoặc dùng nền tảng sync có sẵn |
+
+Lời khuyên thẳng thắn: nếu bạn chỉ đang làm một ứng dụng quản lý công việc ở mức tiêu chuẩn, hãy bắt đầu bằng **đọc offline-first + ghi online-only**, giữ nguyên toàn bộ sự đơn giản cho đến khi có yêu cầu nghiệp vụ rõ ràng buộc phải hỗ trợ ghi offline. Lúc cần ghi offline có nhiều người dùng sửa chung, hãy thống nhất cơ chế `version`/`409 Conflict` với backend trước khi viết hàng đợi ở Flutter.
+
+## Kịch bản tái hiện và kiểm thử
+
+Một hệ thống cache tốt không cần bạn phải bật tắt chế độ máy bay trên điện thoại suốt cả ngày mới kiểm chứng được. Tầng logic (`CachedTaskRepository`) chỉ phụ thuộc vào hai giao diện thuần Dart (`LocalTaskCache` và `RemoteTaskSource`) cùng hàm đồng hồ `now`, nên bạn có thể kiểm thử tự động toàn bộ tám kịch bản khó chịu nhất trong chưa đầy một giây, sau đó mới chạy vài bước kiểm tra thủ công trên thiết bị thật để xác minh trải nghiệm UI.
+
+### Tám bài unit test phủ đủ các kịch bản cache và lỗi mạng
+
+Đặt file `pubspec.yaml` tối giản (chỉ cần `dev_dependencies: test: ^1.25.0`), hai file `lib/task.dart` và `lib/task_cache_repository.dart` ở trên cùng bộ test sau vào một thư mục tạm độc lập ngoài dự án:
+
+```dart title="test/task_cache_repository_test.dart"
+import 'dart:async';
+
+import 'package:task_offline_demo/task.dart';
+import 'package:task_offline_demo/task_cache_repository.dart';
+import 'package:test/test.dart';
+
+class FakeRemoteTaskSource implements RemoteTaskSource {
+  FakeRemoteTaskSource(this._handler);
+
+  final Future<List<Task>> Function(int callNumber) _handler;
+  int callCount = 0;
+
+  @override
+  Future<List<Task>> fetchTasks() {
+    callCount += 1;
+    return _handler(callCount);
+  }
+}
+
+Task _sampleTask(String id, String title, {bool done = false}) {
+  return Task(
+    id: id,
+    title: title,
+    done: done,
+    priority: 1,
+    updatedAtUtc: DateTime.utc(2026, 3, 1, 8, 0),
+  );
+}
+
+void main() {
+  group('CachedTaskRepository', () {
+    test('Cold start có mạng: gọi API, lưu cache và phát dữ liệu fresh', () async {
+      final now = DateTime.utc(2026, 3, 1, 9, 0);
+      final cache = InMemoryTaskCache();
+      final remote = FakeRemoteTaskSource(
+        (_) async => [_sampleTask('t1', 'Chuẩn bị bản dựng phát hành')],
+      );
+      final repo = CachedTaskRepository(
+        cache: cache,
+        remote: remote,
+        ttl: const Duration(minutes: 5),
+        now: () => now,
+      );
+
+      final states = await repo.loadTasks().toList();
+
+      expect(states, hasLength(1));
+      expect(states.single.tasks.map((t) => t.id), ['t1']);
+      expect(states.single.freshness, DataFreshness.fresh);
+      expect(states.single.isRefreshing, isFalse);
+      expect(states.single.refreshError, isNull);
+      expect(remote.callCount, 1);
+
+      final saved = await cache.read();
+      expect(saved, isNotNull);
+      expect(saved!.fetchedAtUtc, now);
+    });
+
+    test('Cold start mất mạng khi cache rỗng: ném lỗi để UI hiện màn hình lỗi', () async {
+      final cache = InMemoryTaskCache();
+      final remote = FakeRemoteTaskSource(
+        (_) async => throw const RemoteFetchException('Không thể kết nối máy chủ.'),
+      );
+      final repo = CachedTaskRepository(
+        cache: cache,
+        remote: remote,
+        now: () => DateTime.utc(2026, 3, 1, 9, 0),
+      );
+
+      await expectLater(
+        () => repo.loadTasks().toList(),
+        throwsA(isA<RemoteFetchException>()),
+      );
+    });
+
+    test('Cache còn tươi (trong TTL): trả ngay từ cache và không gọi API', () async {
+      final fetchedAt = DateTime.utc(2026, 3, 1, 9, 0);
+      final now = DateTime.utc(2026, 3, 1, 9, 3);
+      final cache = InMemoryTaskCache();
+      await cache.save(
+        CachedTasksSnapshot(
+          tasks: [_sampleTask('t1', 'Nhiệm vụ trong cache')],
+          fetchedAtUtc: fetchedAt,
+        ),
+      );
+      final remote = FakeRemoteTaskSource((_) async => [_sampleTask('t2', 'Từ API')]);
+      final repo = CachedTaskRepository(
+        cache: cache,
+        remote: remote,
+        ttl: const Duration(minutes: 5),
+        now: () => now,
+      );
+
+      final states = await repo.loadTasks().toList();
+
+      expect(states, hasLength(1));
+      expect(states.single.tasks.single.id, 't1');
+      expect(states.single.freshness, DataFreshness.fresh);
+      expect(states.single.isRefreshing, isFalse);
+      expect(remote.callCount, 0);
+    });
+
+    test('Cache cũ (stale) và refresh thành công: phát stale ngay rồi thay bằng fresh', () async {
+      final fetchedAt = DateTime.utc(2026, 3, 1, 9, 0);
+      final now = DateTime.utc(2026, 3, 1, 9, 12);
+      final cache = InMemoryTaskCache();
+      await cache.save(
+        CachedTasksSnapshot(
+          tasks: [_sampleTask('t1', 'Bản cũ')],
+          fetchedAtUtc: fetchedAt,
+        ),
+      );
+      final remote = FakeRemoteTaskSource(
+        (_) async => [_sampleTask('t1', 'Bản mới từ server', done: true)],
+      );
+      final repo = CachedTaskRepository(
+        cache: cache,
+        remote: remote,
+        ttl: const Duration(minutes: 5),
+        now: () => now,
+      );
+
+      final states = await repo.loadTasks().toList();
+
+      expect(states, hasLength(2));
+      expect(states[0].tasks.single.title, 'Bản cũ');
+      expect(states[0].freshness, DataFreshness.stale);
+      expect(states[0].isRefreshing, isTrue);
+
+      expect(states[1].tasks.single.title, 'Bản mới từ server');
+      expect(states[1].tasks.single.done, isTrue);
+      expect(states[1].freshness, DataFreshness.fresh);
+      expect(states[1].isRefreshing, isFalse);
+      expect(states[1].refreshError, isNull);
+    });
+
+    test('Cache cũ nhưng refresh thất bại (mất mạng / Wi-Fi không Internet): giữ nguyên cache và gắn refreshError', () async {
+      final fetchedAt = DateTime.utc(2026, 3, 1, 9, 0);
+      final now = DateTime.utc(2026, 3, 1, 9, 20);
+      final cache = InMemoryTaskCache();
+      await cache.save(
+        CachedTasksSnapshot(
+          tasks: [_sampleTask('t1', 'Đọc tài liệu offline')],
+          fetchedAtUtc: fetchedAt,
+        ),
+      );
+      final remote = FakeRemoteTaskSource(
+        (_) async => throw TimeoutException('Socket timed out'),
+      );
+      final repo = CachedTaskRepository(
+        cache: cache,
+        remote: remote,
+        ttl: const Duration(minutes: 5),
+        now: () => now,
+      );
+
+      final states = await repo.loadTasks().toList();
+
+      expect(states, hasLength(2));
+      expect(states[0].tasks.single.id, 't1');
+      expect(states[0].isRefreshing, isTrue);
+
+      expect(states[1].tasks.single.id, 't1');
+      expect(states[1].freshness, DataFreshness.stale);
+      expect(states[1].isRefreshing, isFalse);
+      expect(states[1].refreshError, contains('Hết thời gian chờ'));
+    });
+
+    test('forceRefresh bỏ qua TTL đang tươi để tải mới theo yêu cầu người dùng', () async {
+      final fetchedAt = DateTime.utc(2026, 3, 1, 9, 0);
+      final now = DateTime.utc(2026, 3, 1, 9, 1);
+      final cache = InMemoryTaskCache();
+      await cache.save(
+        CachedTasksSnapshot(
+          tasks: [_sampleTask('t1', 'Bản cũ 1 phút')],
+          fetchedAtUtc: fetchedAt,
+        ),
+      );
+      final remote = FakeRemoteTaskSource(
+        (_) async => [_sampleTask('t1', 'Bản vừa cập nhật')],
+      );
+      final repo = CachedTaskRepository(
+        cache: cache,
+        remote: remote,
+        ttl: const Duration(minutes: 5),
+        now: () => now,
+      );
+
+      final states = await repo.loadTasks(forceRefresh: true).toList();
+
+      expect(remote.callCount, 1);
+      expect(states, hasLength(2));
+      expect(states[0].freshness, DataFreshness.fresh);
+      expect(states[0].isRefreshing, isTrue);
+      expect(states[1].tasks.single.title, 'Bản vừa cập nhật');
+      expect(states[1].isRefreshing, isFalse);
+    });
+
+    test('Đồng hồ thiết bị bị chỉnh lùi: không xem cache là tươi vĩnh viễn', () async {
+      final fetchedAt = DateTime.utc(2026, 3, 1, 10, 0);
+      final skewedNow = DateTime.utc(2026, 3, 1, 9, 50);
+      final cache = InMemoryTaskCache();
+      await cache.save(
+        CachedTasksSnapshot(
+          tasks: [_sampleTask('t1', 'Bản trước khi chỉnh giờ')],
+          fetchedAtUtc: fetchedAt,
+        ),
+      );
+      final remote = FakeRemoteTaskSource(
+        (_) async => [_sampleTask('t1', 'Bản đồng bộ lại')],
+      );
+      final repo = CachedTaskRepository(
+        cache: cache,
+        remote: remote,
+        ttl: const Duration(minutes: 5),
+        now: () => skewedNow,
+      );
+
+      final states = await repo.loadTasks().toList();
+
+      expect(remote.callCount, 1);
+      expect(states[0].freshness, DataFreshness.stale);
+      expect(states[1].tasks.single.title, 'Bản đồng bộ lại');
+    });
+
+    test('Hai yêu cầu refresh chạy song song chỉ gọi API đúng 1 lần (single-flight)', () async {
+      final completer = Completer<List<Task>>();
+      final cache = InMemoryTaskCache();
+      final remote = FakeRemoteTaskSource((_) => completer.future);
+      final repo = CachedTaskRepository(
+        cache: cache,
+        remote: remote,
+        now: () => DateTime.utc(2026, 3, 1, 9, 0),
+      );
+
+      final firstRun = repo.loadTasks(forceRefresh: true).toList();
+      final secondRun = repo.loadTasks(forceRefresh: true).toList();
+
+      completer.complete([_sampleTask('t1', 'Kết quả gộp')]);
+      final results = await Future.wait([firstRun, secondRun]);
+
+      expect(remote.callCount, 1);
+      expect(results[0].single.tasks.single.id, 't1');
+      expect(results[1].single.tasks.single.id, 't1');
+    });
+  });
+}
+```
+
+Phiên terminal dưới đây ghi lại kết quả chạy thực tế `dart analyze` và `dart test -r expanded` trên Dart SDK 3.14.0 (`test` 1.33.0):
+
+```terminal-session
+title: Chạy phân tích tĩnh và 8 bài unit test cho CachedTaskRepository
+context:
+  kind: local
+  label: Dart 3.14.0
+  cwd: ~/task_offline_demo
+steps:
+  - id: analyze
+    title: Kiểm tra phân tích tĩnh
+    command: dart analyze
+    outputs:
+      - stream: stdout
+        text: |-
+          Analyzing task_offline_demo...
+          No issues found!
+    expected: Không có lỗi hay cảnh báo phân tích tĩnh.
+    exitCode: 0
+  - id: test
+    title: Chạy toàn bộ 8 kịch bản unit test
+    command: dart test -r expanded
+    outputs:
+      - stream: stdout
+        text: |-
+          00:00 +0: loading test/task_cache_repository_test.dart
+          00:00 +0: test/task_cache_repository_test.dart: CachedTaskRepository Cold start có mạng: gọi API, lưu cache và phát dữ liệu fresh
+          00:00 +1: test/task_cache_repository_test.dart: CachedTaskRepository Cold start mất mạng khi cache rỗng: ném lỗi để UI hiện màn hình lỗi
+          00:00 +2: test/task_cache_repository_test.dart: CachedTaskRepository Cache còn tươi (trong TTL): trả ngay từ cache và không gọi API
+          00:00 +3: test/task_cache_repository_test.dart: CachedTaskRepository Cache cũ (stale) và refresh thành công: phát stale ngay rồi thay bằng fresh
+          00:00 +4: test/task_cache_repository_test.dart: CachedTaskRepository Cache cũ nhưng refresh thất bại (mất mạng / Wi-Fi không Internet): giữ nguyên cache và gắn refreshError
+          00:00 +5: test/task_cache_repository_test.dart: CachedTaskRepository forceRefresh bỏ qua TTL đang tươi để tải mới theo yêu cầu người dùng
+          00:00 +6: test/task_cache_repository_test.dart: CachedTaskRepository Đồng hồ thiết bị bị chỉnh lùi: không xem cache là tươi vĩnh viễn
+          00:00 +7: test/task_cache_repository_test.dart: CachedTaskRepository Hai yêu cầu refresh chạy song song chỉ gọi API đúng 1 lần (single-flight)
+          00:00 +8: All tests passed!
+    expected: Cả 8 bài test đều vượt qua, không cần mở máy ảo hay kết nối mạng thật.
+    exitCode: 0
+```
+
+### Kịch bản tái hiện thủ công trên máy ảo và thiết bị thật
+
+Unit test xác minh đúng logic Repository, nhưng bạn vẫn nên chạy nhanh bảng kiểm chứng thủ công sau trên thiết bị thật hoặc Android Emulator / iOS Simulator trước khi phát hành, để bắt các lỗi ở tầng giao diện và lưu trữ đĩa:
+
+| # | Kịch bản tái hiện | Thao tác thực hiện | Hành vi đúng cần quan sát |
+| --- | --- | --- | --- |
+| 1 | **Cold start lúc tắt mạng** | Cài mới (hoặc xóa dữ liệu app), bật chế độ máy bay, mở app | Hiện màn hình lỗi có nút **Thử lại**; không bị treo loading vô hạn hoặc crash |
+| 2 | **Nạp cache rồi tắt app hoàn toàn** | Tắt chế độ máy bay, bấm **Thử lại** cho tải xong danh sách; vuốt tắt hẳn app (*force-close*), bật lại chế độ máy bay và mở lại app | Danh sách nhiệm vụ hiện ra ngay lập tức từ đĩa (SQLite/file), không phải chờ mạng |
+| 3 | **Wi-Fi có sóng nhưng không có Internet** | Giữ Wi-Fi bật nhưng trỏ API về proxy/cổng chặn hoặc tắt modem WAN; kéo để làm mới (*pull-to-refresh*) | Danh sách hiện có **không bị xóa**; sau khi hết `timeout`, vòng làm mới dừng và hiện banner báo không làm mới được kèm mốc thời gian cập nhật cũ |
+| 4 | **Đổi tài khoản / Đăng xuất** | Đăng xuất tài khoản A rồi đăng nhập tài khoản B ngay trong chế độ mất mạng hoặc mạng chậm | Không bao giờ thấy danh sách nhiệm vụ của tài khoản A lọt sang tài khoản B (`cache.clear()` phải chạy lúc đăng xuất) |
+| 5 | **Bấm làm mới liên tiếp khi mạng chậm** | Bật giới hạn tốc độ mạng (*Network Link Conditioner* hoặc cấu hình tốc độ trên Android Emulator), kéo làm mới nhiều lần liên tiếp | Theo dõi tab **Network** trong Flutter DevTools: không phát sinh bão request trùng lặp cho cùng một thời điểm |
+
+## Những lỗi dễ gặp khi xây cache và offline-first
+
+1. **Quên xóa cache khi đăng xuất hoặc đổi tài khoản:** Người dùng B đăng nhập trên cùng máy và nhìn thấy toàn bộ danh sách nhiệm vụ cached của người dùng A trong vài giây đầu trước khi API kịp trả về. Luôn gọi `cache.clear()` (hoặc gắn khóa cache theo `userId`) trong luồng đăng xuất.
+2. **Đánh đồng `cached.tasks.isEmpty` với "chưa có cache":** Một tài khoản mới tinh có thể thật sự có 0 nhiệm vụ trên server — đó là một snapshot hợp lệ (`CachedTasksSnapshot(tasks: [], fetchedAtUtc: ...)`), khác hoàn toàn với `cached == null` (chưa từng tải bao giờ). Luôn lưu `CachedTasksSnapshot?` tách biệt để không biến danh sách rỗng thành vòng lặp tải lại vô tận.
+3. **Tin `connectivity_plus` rồi chặn gọi API hoặc quên đặt `timeout`:** Khi thiết bị đứng sau captive portal, `checkConnectivity()` vẫn báo `wifi`. Nếu request không có `timeout`, `isRefreshing` sẽ quay mãi không dừng.
+4. **Xóa sạch trạng thái danh sách khi `catch` lỗi refresh:** Một hàm ViewModel viết kiểu `state = ErrorState(e)` mà không kiểm tra `state.tasks.isNotEmpty` sẽ làm trắng cả màn hình đang dùng tốt của người dùng ngay khi họ đi vào thang máy.
+5. **Chỉ giữ cache trong RAM rồi gọi là offline-first:** Cache trong biến Dart (`Map` hoặc `InMemoryTaskCache`) chỉ giảm số lần gọi API trong cùng một phiên chạy; ngay khi hệ điều hành giải phóng app dưới nền, dữ liệu mất sạch. Để hỗ trợ mở app khi mất mạng, `LocalTaskCache` phải gắn với lưu trữ bền vững trên đĩa như SQLite hoặc tệp cục bộ.
+6. **Cập nhật UI trực tiếp từ phản hồi API mà bỏ qua bước lưu cache:** Nếu một màn hình khác đọc từ cache hoặc người dùng tắt app ngay sau đó, hai nơi sẽ thấy hai phiên bản dữ liệu lệch nhau. Giữ kỷ luật: ghi cache thành công trước, phát ra UI sau.
+
+## Bước tự kiểm
+
+Bạn có thể tự kiểm tra lại toàn bộ cơ chế đọc cache và phòng vệ lỗi mạng qua ba bước sau:
+
+<Steps>
+<Step>
+
+### Chạy bộ 8 unit test trong thư mục tạm
+
+Tạo một thư mục tạm ngoài repo với `pubspec.yaml`, `lib/task.dart`, `lib/task_cache_repository.dart` và `test/task_cache_repository_test.dart`. Chạy `dart pub get`, `dart analyze` và `dart test -r expanded`. Yêu cầu đạt: `No issues found!` và 8/8 bài test đều vượt qua.
+
+</Step>
+<Step>
+
+### Tự phá hai điểm phòng vệ để kiểm chứng bộ test
+
+Thử chỉnh tạm hai dòng trong `CachedTaskRepository` rồi chạy lại `dart test`:
+- Trong `_isFresh`, tạm xóa `!age.isNegative &&`. Bài test *"Đồng hồ thiết bị bị chỉnh lùi"* phải lập tức thất bại vì cache bị nhận nhầm là còn tươi.
+- Trong nhánh `on TimeoutException`, tạm bỏ điều kiện `if (cached == null)` và luôn `throw`. Bài test *"Cache cũ nhưng refresh thất bại"* phải thất bại ngay vì lỗi làm mới đã làm mất danh sách cũ.
+
+Hoàn tác hai thay đổi trên và xác nhận toàn bộ 8/8 bài test xanh trở lại.
+
+</Step>
+<Step>
+
+### Lắp kho lưu trữ thật từ bài Lưu trữ cục bộ
+
+Thay `InMemoryTaskCache` bằng một cài đặt `LocalTaskCache` đọc/ghi xuống đĩa (SQLite hoặc lớp tệp nguyên tử `TaskSnapshotFileStore` kèm thêm trường `fetchedAtUtc`), rồi kiểm tra đủ 5 kịch bản thủ công ở bảng trên — đặc biệt là bước 2 (tắt hẳn app trong chế độ máy bay) và bước 4 (xóa cache khi đăng xuất).
+
+</Step>
+</Steps>
+
+## Tài liệu tham khảo và bài tiếp theo
+
+Các tài liệu chính thức để tra cứu sâu hơn về mẫu kiến trúc offline-first, kiểm tra kết nối mạng và đồng bộ nền trong Flutter/Dart:
+
+- [Offline-first support — docs.flutter.dev](https://docs.flutter.dev/app-architecture/design-patterns/offline-first)
+- [Guide to app architecture — docs.flutter.dev](https://docs.flutter.dev/app-architecture/guide)
+- [Package `connectivity_plus` — pub.dev](https://pub.dev/packages/connectivity_plus)
+- [Package `workmanager` — pub.dev](https://pub.dev/packages/workmanager)
+- [`Stream` và `async*` — dart.dev](https://dart.dev/libraries/async/using-streams)
+- [Networking overview — docs.flutter.dev](https://docs.flutter.dev/data-and-backend/networking)
+
+<Cards>
+  <Card
+    title="Repository và ViewModel"
+    href="/docs/du-lieu-va-kien-truc/repository-va-view-model/"
+    description="Đặt CachedTaskRepository vào đúng tầng kiến trúc và kết nối với ViewModel cùng UI state."
+  />
+  <Card
+    title="Lưu trữ cục bộ"
+    href="/docs/du-lieu-va-kien-truc/luu-tru-cuc-bo/"
+    description="Chọn SQLite, file cục bộ, preferences hoặc kho bảo mật làm nền cho lớp LocalTaskCache."
+  />
+  <Card
+    title="HTTP và JSON"
+    href="/docs/du-lieu-va-kien-truc/http-va-json/"
+    description="Xây dựng tầng RemoteTaskSource với timeout rõ ràng và phân biệt lỗi mạng, HTTP, dữ liệu."
+  />
+  <Card
+    title="Quyền và vòng đời app"
+    href="/docs/da-nen-tang/quyen-va-vong-doi-app/"
+    description="Xử lý sự kiện AppLifecycleState.resumed khi ứng dụng quay lại foreground để đánh giá lại độ tươi dữ liệu."
+  />
+</Cards>

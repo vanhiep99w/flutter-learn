@@ -3,8 +3,1053 @@ title: "Animation"
 description: "Chọn animation ngầm định hoặc controller khi cần điều khiển tiến trình."
 ---
 
-Chọn animation ngầm định hoặc controller khi cần điều khiển tiến trình.
-
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+<Callout type="info" title="Phạm vi và môi trường kiểm chứng">
+  Bài này dùng phản hồi **thêm và xóa nhiệm vụ** để giúp bạn chọn đúng giữa implicit animation và explicit animation với `AnimationController`, hiểu vai trò của `Curve`, `Ticker` và `dispose()`, tôn trọng cài đặt giảm chuyển động và viết widget test khóa hành vi. Toàn bộ mã nguồn và 5 widget test trong bài đã được kiểm chứng bằng `flutter analyze` và `flutter test` trên Flutter 3.50.1 / Dart 3.14.0.
 </Callout>
+
+## Mục lục
+
+- [Khi nào giao diện cần animation ngầm định, khi nào cần controller?](#khi-nào-giao-diện-cần-animation-ngầm-định-khi-nào-cần-controller)
+- [Phân biệt implicit animation và explicit animation](#phân-biệt-implicit-animation-và-explicit-animation)
+  - [Implicit animation đủ dùng khi chỉ chuyển từ giá trị A sang B](#implicit-animation-đủ-dùng-khi-chỉ-chuyển-từ-giá-trị-a-sang-b)
+  - [Khi nào bắt buộc chuyển sang AnimationController?](#khi-nào-bắt-buộc-chuyển-sang-animationcontroller)
+- [Cách AnimationController, Ticker, Curve và dispose phối hợp với nhau](#cách-animationcontroller-ticker-curve-và-dispose-phối-hợp-với-nhau)
+  - [Ticker và vsync: đồng hồ theo nhịp màn hình](#ticker-và-vsync-đồng-hồ-theo-nhịp-màn-hình)
+  - [Curve và Tween: đổi tiến trình tuyến tính thành chuyển động tự nhiên](#curve-và-tween-đổi-tiến-trình-tuyến-tính-thành-chuyển-động-tự-nhiên)
+  - [Thu hẹp phạm vi rebuild bằng AnimatedBuilder và tham số child](#thu-hẹp-phạm-vi-rebuild-bằng-animatedbuilder-và-tham-số-child)
+  - [Gọi dispose đúng thứ tự và chặn lỗi khi hủy giữa chừng](#gọi-dispose-đúng-thứ-tự-và-chặn-lỗi-khi-hủy-giữa-chừng)
+- [Ví dụ tối giản: phản hồi thêm và xóa nhiệm vụ](#ví-dụ-tối-giản-phản-hồi-thêm-và-xóa-nhiệm-vụ)
+  - [Giải phẫu AnimatedTaskTile từng bước](#giải-phẫu-animatedtasktile-từng-bước)
+  - [Mã nguồn đầy đủ chạy được ngay](#mã-nguồn-đầy-đủ-chạy-được-ngay)
+- [Tôn trọng cài đặt giảm chuyển động](#tôn-trọng-cài-đặt-giảm-chuyển-động)
+- [Lỗi dễ gặp khi làm animation trong Flutter](#lỗi-dễ-gặp-khi-làm-animation-trong-flutter)
+- [Tự kiểm tra animation bằng widget test](#tự-kiểm-tra-animation-bằng-widget-test)
+  - [Bộ widget test kiểm chứng thêm, xóa, giảm chuyển động và dispose](#bộ-widget-test-kiểm-chứng-thêm-xóa-giảm-chuyển-động-và-dispose)
+  - [Danh sách rà soát trước khi chốt màn hình](#danh-sách-rà-soát-trước-khi-chốt-màn-hình)
+- [Tài liệu tham khảo và bước tiếp theo](#tài-liệu-tham-khảo-và-bước-tiếp-theo)
+
+## Khi nào giao diện cần animation ngầm định, khi nào cần controller?
+
+Hình dung bạn đang làm một màn hình danh sách nhiệm vụ có ba thao tác quen thuộc: đánh dấu hoàn thành, thêm nhiệm vụ mới và xóa nhiệm vụ cũ. Nếu bạn đổi state rồi gọi `setState()` bình thường, thẻ mới bật ra đột ngột, còn thẻ bị xóa biến mất ngay trong một nhịp vẽ. Người dùng rất dễ mất dấu xem mình vừa xóa nhầm dòng nào hay dòng mới vừa xuất hiện ở đầu hay cuối danh sách.
+
+Để thêm phản hồi chuyển động cho màn hình đó, nhiều người đứng trước ngã rẽ: có nên viết `AnimationController` cho mọi thứ cho "chuyên nghiệp", hay cứ dùng mấy widget `Animated*` có sẵn? Nếu dùng `AnimationController` cho cả việc đổi màu nền ô tick, bạn tự gánh thêm `TickerProvider`, `initState`, `dispose` một cách dư thừa. Ngược lại, nếu cố ép một widget `AnimatedOpacity` lo việc xóa thẻ khỏi danh sách, bạn sẽ sớm vướng câu hỏi: làm sao giữ thẻ ở lại trên màn hình cho đến khi nó thu gọn xong rồi mới xóa dữ liệu thật?
+
+Mặc định, mình khuyên bạn **luôn bắt đầu từ implicit animation** (animation ngầm định), và chỉ chuyển sang **explicit animation** (animation tường minh với `AnimationController`) khi cần trực tiếp điều khiển tiến trình chạy, tua ngược, phối hợp nhiều chuyển động từ một đồng hồ chung hoặc chờ animation kết thúc trước khi đổi dữ liệu.
+
+## Phân biệt implicit animation và explicit animation
+
+Trong [tổng quan animation của Flutter](https://docs.flutter.dev/ui/animations/overview), mọi animation dựa trên code đều xoay quanh một ranh giới rất rõ: **ai là người giữ đồng hồ điều khiển tiến trình?**
+
+- Với **implicit animation** (như `AnimatedContainer`, `AnimatedOpacity`, `AnimatedSwitcher`, `TweenAnimationBuilder`), bạn chỉ đưa cho widget giá trị đích mới qua `build()`. Bên trong, lớp cơ sở `ImplicitlyAnimatedWidgetState` tự gắn `SingleTickerProviderStateMixin`, tự tạo `AnimationController`, tự nội suy từ giá trị cũ sang giá trị mới rồi tự `dispose()` khi widget rời cây.
+- Với **explicit animation** (dùng [`AnimationController`](https://api.flutter.dev/flutter/animation/AnimationController-class.html) kết hợp `AnimatedBuilder` hoặc các widget `*Transition` như `FadeTransition`, `SlideTransition`, `SizeTransition`), chính `State` của bạn tạo, bấm chạy (`forward`, `reverse`, `repeat`, `stop`) và tự dọn dẹp controller đó.
+
+| Tiêu chí | Implicit animation (`Animated*`) | Explicit animation (`AnimationController`) |
+| --- | --- | --- |
+| Ai tạo và hủy controller | Flutter tự quản lý bên trong | Bạn tự tạo trong `initState()` và hủy trong `dispose()` |
+| Cách kích hoạt | Đổi tham số của widget rồi rebuild | Gọi trực tiếp `forward()`, `reverse()`, `repeat()`, `stop()` |
+| Phối hợp nhiều hiệu ứng lệch nhịp hoặc theo chuỗi | Khó đồng bộ chính xác | Một controller lái nhiều `CurvedAnimation` và `Tween` cùng lúc |
+| Đợi hiệu ứng xong mới xóa dữ liệu khỏi danh sách | Không thuận tiện khi widget bị gỡ khỏi cây ngay | `await _controller.reverse().orCancel` rồi mới gọi callback xóa |
+| Dùng tốt nhất cho | Đổi màu, viền, padding, độ mờ, chuyển giữa hai dòng trạng thái | Thẻ trượt vào/thu gọn khi thêm-xóa, kéo theo cử chỉ, hiệu ứng lặp có kiểm soát |
+
+### Implicit animation đủ dùng khi chỉ chuyển từ giá trị A sang B
+
+Quay lại màn hình nhiệm vụ: có hai phản hồi rất hợp với implicit animation. Thứ nhất là đổi màu nền và viền thẻ khi người dùng tick hoàn thành (`AnimatedContainer`). Thứ hai là thay dòng thông báo `"Đã thêm: ..."` / `"Đã xóa: ..."` ở thanh trạng thái (`AnimatedSwitcher`).
+
+```dart
+// 1. Đổi màu nền và viền khi trạng thái done thay đổi.
+AnimatedContainer(
+  duration: reduceMotion ? Duration.zero : const Duration(milliseconds: 220),
+  curve: Curves.easeInOut,
+  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+  decoration: BoxDecoration(
+    color: task.done ? scheme.secondaryContainer : scheme.surfaceContainerLow,
+    borderRadius: BorderRadius.circular(12),
+    border: Border.all(
+      color: task.done ? scheme.secondary : scheme.outlineVariant,
+    ),
+  ),
+  child: rowContent,
+)
+
+// 2. Chuyển mượt giữa hai câu thông báo thêm/xóa nhiệm vụ.
+AnimatedSwitcher(
+  duration: reduceMotion ? Duration.zero : const Duration(milliseconds: 220),
+  switchInCurve: Curves.easeOut,
+  switchOutCurve: Curves.easeIn,
+  child: Align(
+    key: ValueKey(_feedbackMessage),
+    alignment: Alignment.centerLeft,
+    child: Text(_feedbackMessage),
+  ),
+)
+```
+
+Chú ý chi tiết nhỏ nhưng rất dễ quên ở `AnimatedSwitcher`: dòng `key: ValueKey(_feedbackMessage)`. Vì cả câu thông báo cũ và mới đều là `Align` bọc `Text` (cùng `runtimeType`), nếu không có `Key` khác nhau thì `AnimatedSwitcher` tưởng vẫn là widget cũ và chỉ thay chữ ngay lập tức mà không phát hiệu ứng chuyển đổi.
+
+Lưu ý thêm: các khoảng `220 ms` ở trên là thời lượng minh họa để dễ quan sát phản hồi nhẹ, không phải con số chuẩn cứng cho mọi ứng dụng.
+
+### Khi nào bắt buộc chuyển sang AnimationController?
+
+Bây giờ xét thao tác **xóa một nhiệm vụ**. Nếu bạn gọi `setState(() => _tasks.removeAt(index))` ngay khi bấm nút thùng rác, Flutter gỡ ngay `AnimatedTaskTile` khỏi cây ở frame kế tiếp — thẻ không còn tồn tại để thu gọn hay mờ dần nữa.
+
+Bạn cần một trình tự hai bước: **trước tiên** chạy hiệu ứng thu gọn và mờ dần trên chính thẻ đó; **chỉ sau khi hiệu ứng kết thúc** mới báo lên cha (`onRemoved`) để xóa phần tử khỏi `_tasks`. Lúc này bạn phải chủ động giữ nhịp chạy và biết chính xác thời điểm kết thúc, nên `AnimationController` là lựa chọn đúng. Tương tự, khi **thêm nhiệm vụ mới**, một `AnimationController` duy nhất giúp bạn lái đồng thời cả `SizeTransition`, `FadeTransition` và `SlideTransition` cho cùng một thẻ mà không bị lệch pha.
+
+Khi nào **không** nên dùng `AnimationController`? Nếu bạn chỉ cần đổi màu nút, đổi kích thước hộp hay hiện/ẩn nhẹ một nhãn mà không cần tua ngược, dừng giữa chừng hay đợi hoàn tất trước khi xóa state, hãy giữ nguyên `AnimatedContainer` / `AnimatedOpacity` / `AnimatedSwitcher`. Viết controller cho những chỗ đó chỉ thêm code vòng đời và rủi ro quên `dispose()`.
+
+## Cách AnimationController, Ticker, Curve và dispose phối hợp với nhau
+
+Để dùng `AnimationController` mà không sửa mò mỗi khi gặp lỗi vòng đời, bạn cần nắm rõ bốn mắt xích đứng sau nó. Sơ đồ luồng dưới đây mô tả hai kịch bản trên cùng một cấu trúc widget: bấm **Thêm nhiệm vụ** để chạy xuôi (`forward`) và bấm **Xóa nhiệm vụ** để chạy ngược (`reverse`), gọi `onRemoved` rồi `dispose()`. Đây là sơ đồ luồng logic theo từng bước, không phải biểu đồ đo thời gian thực thi.
+
+```d2 mode=flow layout=dagre interval=1500 title="Luồng phản hồi thêm và xóa nhiệm vụ với AnimationController"
+# @flow
+# scenarios:
+#   - id: add-task
+#     label: Thêm nhiệm vụ (forward)
+#     steps:
+#       - edge: "(screen -> tile)[0]"
+#         description: TaskFeedbackScreen chèn mục mới (isNew = true) và gắn AnimatedTaskTile vào danh sách.
+#       - edge: "(tile -> ticker)[0]"
+#         description: SingleTickerProviderStateMixin cấp một Ticker gắn với vsync của cây widget hiện tại.
+#       - edge: "(ticker -> controller)[0]"
+#         description: AnimationController gọi forward() trong didChangeDependencies() và nhận nhịp từng frame từ Ticker (0.0 đến 1.0).
+#       - edge: "(controller -> curve)[0]"
+#         description: CurvedAnimation biến tiến trình tuyến tính thành đường cong easeOutCubic (nhanh đầu, êm cuối).
+#       - edge: "(curve -> transitions)[0]"
+#         description: SizeTransition, FadeTransition và SlideTransition cập nhật kích thước, độ mờ và vị trí theo giá trị đã uốn cong.
+#   - id: remove-task
+#     label: Xóa nhiệm vụ (reverse + dispose)
+#     steps:
+#       - edge: "(tile -> controller)[0]"
+#         description: Người dùng bấm xóa; _handleDelete() chặn bấm trùng và gọi await _controller.reverse().orCancel.
+#       - edge: "(ticker -> controller)[0]"
+#         description: Ticker tiếp tục gõ nhịp từng frame để controller chạy lùi từ 1.0 về 0.0 theo reverseDuration.
+#       - edge: "(controller -> curve)[0]"
+#         description: CurvedAnimation tự chuyển sang reverseCurve (easeInCubic) để thẻ rút gọn dứt khoát.
+#       - edge: "(curve -> transitions)[0]"
+#         description: Các widget Transition thu gọn chiều cao và làm mờ thẻ về 0.0 mà không rebuild lại toàn bộ màn hình cha.
+#       - edge: "(tile -> screen)[0]"
+#         description: Khi reverse() hoàn tất và State vẫn mounted, thẻ gọi onRemoved() để màn hình cha xóa dữ liệu khỏi danh sách.
+#       - edge: "(screen -> tile)[1]"
+#         description: Thẻ bị gỡ khỏi cây; dispose() hủy _curvedAnimation rồi hủy _controller trước super.dispose().
+#       - edge: "(tile -> ticker)[1]"
+#         description: Controller dừng và giải phóng Ticker để không rò rỉ tài nguyên sau khi thẻ biến mất.
+# @endflow
+direction: right
+
+screen: TaskFeedbackScreen\n(giữ danh sách _tasks)
+tile: AnimatedTaskTile\n(State + SingleTickerProvider)
+ticker: Ticker / vsync\n(đồng bộ khung hình)
+controller: AnimationController\n(tiến trình 0.0 .. 1.0)
+curve: CurvedAnimation + Tween\n(đường cong và miền giá trị)
+transitions: Size / Fade / SlideTransition\n(cập nhật phần cần vẽ)
+
+screen -> tile: Chèn thẻ mới
+screen -> tile: Gỡ thẻ sau onRemoved
+tile -> ticker: Tạo Ticker (vsync)
+tile -> ticker: Giải phóng Ticker trong dispose
+tile -> controller: Gọi reverse() khi bấm xóa
+ticker -> controller: Báo nhịp mỗi frame
+controller -> curve: Giá trị tuyến tính t
+curve -> transitions: Giá trị đã uốn cong
+tile -> screen: Gọi onRemoved() khi chạy xong
+```
+
+Bốn mảnh ghép trong sơ đồ trên mỗi mảnh làm đúng một việc; tách chúng ra rõ ràng sẽ giúp bạn đọc mã animation của người khác rất nhanh.
+
+### Ticker và vsync: đồng hồ theo nhịp màn hình
+
+**`Ticker`** là bộ phát tín hiệu gọi một callback mỗi khi Flutter chuẩn bị vẽ một khung hình mới. Thay vì dùng `Timer.periodic` chạy lệch pha với màn hình, `AnimationController` dựa vào `Ticker` để mỗi bước cập nhật khớp đúng nhịp làm tươi của thiết bị.
+
+**`vsync`** (vertical synchronization — đồng bộ dọc theo khung hình) là đầu nối giữa `AnimationController` và một `TickerProvider`. Khi bạn gắn mixin [`SingleTickerProviderStateMixin`](https://api.flutter.dev/flutter/widgets/SingleTickerProviderStateMixin-mixin.html) vào `State` rồi truyền `vsync: this`, Flutter tự động tạm ngưng (`mute`) `Ticker` mỗi khi nhánh widget đó không hiển thị trên màn hình (chẳng hạn lúc màn hình bị đẩy xuống nền hoặc nằm trong tab ẩn theo `TickerMode`).
+
+Quy tắc chọn mixin rất gọn:
+- `State` chỉ tạo **đúng một** `AnimationController` trong suốt vòng đời -> dùng `SingleTickerProviderStateMixin` (gọn nhẹ hơn và báo lỗi ngay nếu bạn vô tình tạo controller thứ hai).
+- `State` cần **từ hai** `AnimationController` trở lên -> dùng `TickerProviderStateMixin`.
+
+### Curve và Tween: đổi tiến trình tuyến tính thành chuyển động tự nhiên
+
+Mặc định, `AnimationController` tạo ra một số `double` chạy đều đặn từ `0.0` đến `1.0`. Chuyển động đều như vậy trông khá cứng vì vật thật ngoài đời hiếm khi khởi động và dừng lại tức thì ở cùng một vận tốc.
+
+Hai công cụ giúp chuyển đổi con số `0.0..1.0` đó thành chuyển động bạn muốn:
+
+- **[`CurvedAnimation`](https://api.flutter.dev/flutter/animation/CurvedAnimation-class.html)** áp dụng một **`Curve`** (hàm toán học ánh xạ tiến trình tuyến tính sang đường cong gia tốc) lên controller. Bạn có thể khai báo riêng `curve` cho chiều chạy xuôi (`forward`) và `reverseCurve` cho chiều chạy ngược (`reverse`).
+- **`Tween`** (viết tắt của *in-betweening* — nội suy giữa hai mốc `begin` và `end`) đổi con số `0.0..1.0` sang kiểu dữ liệu cụ thể như `Offset`, `Color`, `EdgeInsets` hay `double`.
+
+| Loại chuyển động | Curve hay dùng | Lý do cảm giác tự nhiên |
+| --- | --- | --- |
+| Xuất hiện vào màn hình (thêm nhiệm vụ) | `Curves.easeOutCubic` hoặc `Curves.easeOut` | Bắt đầu nhanh để phản hồi ngay cú bấm, rồi chậm dần khi vào vị trí |
+| Biến mất khỏi màn hình (xóa nhiệm vụ) | `Curves.easeInCubic` hoặc `Curves.easeIn` | Bắt đầu nhẹ rồi tăng tốc rút ra khỏi tầm mắt dứt khoát |
+| Đổi trạng thái tại chỗ (đổi màu thẻ hoàn thành) | `Curves.easeInOut` | Mềm ở cả hai đầu, không tạo cảm giác giật |
+
+Trong ví dụ của bài, `AnimatedTaskTile` dùng một `CurvedAnimation` duy nhất với `curve: Curves.easeOutCubic` lúc vào và `reverseCurve: Curves.easeInCubic` lúc xóa, rồi ghép `Tween<Offset>(begin: const Offset(0, -0.15), end: Offset.zero)` cho hiệu ứng trượt nhẹ từ trên xuống. Một chi tiết kỹ thuật đáng nhớ: `CurvedAnimation` đăng ký một status listener lên `parent` để theo dõi chiều chạy của `reverseCurve`, nên bạn nên gọi `_curvedAnimation.dispose()` khi hủy `State`.
+
+### Thu hẹp phạm vi rebuild bằng AnimatedBuilder và tham số child
+
+Một thói quen rất dễ làm phình khối lượng công việc mỗi frame là gọi `_controller.addListener(() => setState(() {}))` trong `State`. Cách viết đó ép toàn bộ hàm `build()` của `State` chạy lại ở từng nhịp `Ticker`, kể cả các widget con không hề đổi trong lúc animation đang chạy.
+
+Thay vì gọi `setState()` mỗi frame, bạn hãy dùng các widget `*Transition` có sẵn (`FadeTransition`, `SlideTransition`, `SizeTransition`) hoặc dùng `AnimatedBuilder` kết hợp tham số `child`. Với `AnimatedBuilder`, phần giao diện tĩnh được dựng một lần và truyền vào `child`; ở từng frame, Flutter chỉ chạy lại hàm `builder` cho lớp bọc hiệu ứng và tái sử dụng lại `staticChild`.
+
+```code-diff
+title: Tách phần tĩnh qua child của AnimatedBuilder thay vì gọi setState() mỗi frame
+language: dart
+view: split
+before:
+  label: Rebuild cả State mỗi nhịp Ticker
+  code: |-
+    @override
+    void initState() {
+      super.initState();
+      _controller = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 260),
+      )..addListener(() {
+          // Gọi setState() khiến toàn bộ build() chạy lại mỗi frame.
+          setState(() {});
+        });
+    }
+
+    @override
+    Widget build(BuildContext context) {
+      return Opacity(
+        opacity: _curvedAnimation.value,
+        child: Transform.translate(
+          offset: Offset(0, -12 * (1 - _curvedAnimation.value)),
+          child: _buildTaskCard(context),
+        ),
+      );
+    }
+after:
+  label: Chỉ dựng lại lớp bọc hiệu ứng, giữ nguyên child tĩnh
+  code: |-
+    @override
+    void initState() {
+      super.initState();
+      _controller = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 260),
+      );
+    }
+
+    @override
+    Widget build(BuildContext context) {
+      return AnimatedBuilder(
+        animation: _curvedAnimation,
+        child: _buildTaskCard(context),
+        builder: (context, staticChild) {
+          return Opacity(
+            opacity: _curvedAnimation.value,
+            child: Transform.translate(
+              offset: Offset(0, -12 * (1 - _curvedAnimation.value)),
+              child: staticChild,
+            ),
+          );
+        },
+      );
+    }
+```
+
+Khi hiệu ứng chỉ xoay quanh độ mờ, dịch chuyển, co giãn hoặc tỷ lệ chiều cao, dùng luôn `FadeTransition`, `SlideTransition`, `SizeTransition` còn gọn hơn cả `AnimatedBuilder` vì chúng kế thừa `AnimatedWidget` và đã tự áp dụng cơ chế tái sử dụng `child` sẵn bên trong.
+
+### Gọi dispose đúng thứ tự và chặn lỗi khi hủy giữa chừng
+
+Mọi `AnimationController` bạn tự tạo đều gắn với một `Ticker`. Nếu widget rời cây trong khi `Ticker` vẫn đang chạy mà bạn quên giải phóng nó, Flutter (ở chế độ debug và trong `flutter test`) sẽ ném lỗi `... was disposed with an active Ticker.` kèm nhắc nhở `The Ticker must be disposed before calling super.dispose().`.
+
+Có ba nguyên tắc ngắn bạn nên biến thành phản xạ mỗi khi viết `AnimationController`:
+
+1. **Hủy theo thứ tự ngược lúc tạo, luôn đặt trước `super.dispose()`.** Cụ thể: `_curvedAnimation.dispose();`, tiếp theo `_controller.dispose();`, cuối cùng mới gọi `super.dispose();`.
+2. **Dùng `.orCancel` khi `await` một `TickerFuture`.** Trong Flutter, nếu bạn chỉ viết `await _controller.reverse();` và widget bị `dispose()` giữa chừng, `TickerFuture` đó có thể không hoàn tất bình thường. Viết `await _controller.reverse().orCancel;` trong khối `try ... on TickerCanceled` giúp hàm bất đồng bộ thoát sạch ngay khi ticker bị hủy.
+3. **Kiểm tra `if (!mounted) return;` sau mỗi `await`.** Sau khi `reverse()` xong, luôn chắc chắn `State` còn gắn trên cây trước khi gọi `widget.onRemoved()` hay chạm vào `context`.
+
+```dart
+Future<void> _handleDelete() async {
+  if (_isRemoving) return;
+  _isRemoving = true;
+
+  if (shouldReduceMotion(context)) {
+    widget.onRemoved();
+    return;
+  }
+
+  try {
+    await _controller.reverse().orCancel;
+  } on TickerCanceled {
+    return;
+  }
+
+  if (!mounted) return;
+  widget.onRemoved();
+}
+```
+
+## Ví dụ tối giản: phản hồi thêm và xóa nhiệm vụ
+
+Bây giờ mình ghép cả hai cơ chế vào một màn hình tối giản tên `TaskFeedbackScreen`:
+- **Implicit animation**: `AnimatedSwitcher` ở thanh trạng thái (đổi dòng `"Đã thêm: ..."` / `"Đã xóa: ..."`) và `AnimatedContainer` ở từng thẻ (đổi màu khi tick hoàn thành).
+- **Explicit animation**: `AnimatedTaskTile` dùng `AnimationController` + `CurvedAnimation` + `Tween<Offset>` để chạy hiệu ứng xuất hiện khi thêm nhiệm vụ mới, và chạy ngược `reverse()` trước khi xóa hẳn nhiệm vụ khỏi danh sách.
+
+### Giải phẫu AnimatedTaskTile từng bước
+
+Khung dưới đây đi lần lượt qua bảy điểm mấu chốt trong `_AnimatedTaskTileState`.
+
+```code-walkthrough
+title: Giải phẫu _AnimatedTaskTileState (explicit + implicit + reduce motion)
+language: dart
+snapshots:
+  - id: tile-state
+    title: AnimatedTaskTile State
+    code: |-
+      class _AnimatedTaskTileState extends State<AnimatedTaskTile>
+          with SingleTickerProviderStateMixin {
+        late final AnimationController _controller;
+        late final CurvedAnimation _curvedAnimation;
+        late final Animation<Offset> _slideAnimation;
+        bool _didStartInitialAnimation = false;
+        bool _isRemoving = false;
+
+        @override
+        void initState() {
+          super.initState();
+          _controller = AnimationController(
+            vsync: this,
+            duration: const Duration(milliseconds: 260),
+            reverseDuration: const Duration(milliseconds: 200),
+          );
+          _curvedAnimation = CurvedAnimation(
+            parent: _controller,
+            curve: Curves.easeOutCubic,
+            reverseCurve: Curves.easeInCubic,
+          );
+          _slideAnimation = Tween<Offset>(
+            begin: const Offset(0, -0.15),
+            end: Offset.zero,
+          ).animate(_curvedAnimation);
+        }
+
+        @override
+        void didChangeDependencies() {
+          super.didChangeDependencies();
+          if (_didStartInitialAnimation) return;
+          _didStartInitialAnimation = true;
+
+          final reduceMotion = shouldReduceMotion(context);
+          if (!widget.task.isNew || reduceMotion) {
+            _controller.value = 1.0;
+          } else {
+            _controller.forward();
+          }
+        }
+
+        Future<void> _handleDelete() async {
+          if (_isRemoving) return;
+          _isRemoving = true;
+
+          if (shouldReduceMotion(context)) {
+            widget.onRemoved();
+            return;
+          }
+
+          try {
+            await _controller.reverse().orCancel;
+          } on TickerCanceled {
+            return;
+          }
+
+          if (!mounted) return;
+          widget.onRemoved();
+        }
+
+        @override
+        void dispose() {
+          _curvedAnimation.dispose();
+          _controller.dispose();
+          super.dispose();
+        }
+
+        @override
+        Widget build(BuildContext context) {
+          final reduceMotion = shouldReduceMotion(context);
+          final scheme = Theme.of(context).colorScheme;
+          final task = widget.task;
+
+          final card = Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: AnimatedContainer(
+              duration: reduceMotion
+                  ? Duration.zero
+                  : const Duration(milliseconds: 220),
+              curve: Curves.easeInOut,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: task.done
+                    ? scheme.secondaryContainer
+                    : scheme.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: task.done ? scheme.secondary : scheme.outlineVariant,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Checkbox(
+                    value: task.done,
+                    onChanged: (_) => widget.onToggleDone(),
+                  ),
+                  Expanded(
+                    child: Text(
+                      task.title,
+                      style: TextStyle(
+                        decoration: task.done ? TextDecoration.lineThrough : null,
+                        color: task.done
+                            ? scheme.onSecondaryContainer
+                            : scheme.onSurface,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Xóa ${task.title}',
+                    onPressed: _handleDelete,
+                    icon: const Icon(Icons.delete_outline),
+                  ),
+                ],
+              ),
+            ),
+          );
+
+          if (reduceMotion) {
+            return card;
+          }
+
+          return SizeTransition(
+            sizeFactor: _curvedAnimation,
+            alignment: Alignment.topCenter,
+            child: FadeTransition(
+              opacity: _curvedAnimation,
+              child: SlideTransition(
+                position: _slideAnimation,
+                child: card,
+              ),
+            ),
+          );
+        }
+      }
+steps:
+  - id: mixin
+    snapshot: tile-state
+    title: 1. Gắn SingleTickerProviderStateMixin
+    description: Thẻ chỉ dùng một AnimationController nên SingleTickerProviderStateMixin là đủ để cấp Ticker theo vsync.
+    ranges: [[1, 2]]
+  - id: init-controller
+    snapshot: tile-state
+    title: 2. Khởi tạo controller, curve và tween trong initState()
+    description: Tách duration (260 ms lúc vào) và reverseDuration (200 ms lúc xóa); ghép CurvedAnimation có riêng curve/reverseCurve và Tween<Offset> cho độ trượt nhẹ.
+    ranges: [[9, 26]]
+  - id: start-in-did-change
+    snapshot: tile-state
+    title: 3. Đọc giảm chuyển động trong didChangeDependencies()
+    description: Không gọi MediaQuery trong initState(). Ở lần chạy đầu của didChangeDependencies(), các mục có sẵn hoặc lúc bật giảm chuyển động nhảy thẳng value = 1.0; chỉ mục mới thêm mới gọi forward().
+    ranges: [[28, 40]]
+  - id: delete-reverse
+    snapshot: tile-state
+    title: 4. Chạy ngược rồi mới xóa dữ liệu trong _handleDelete()
+    description: Chặn bấm trùng bằng _isRemoving; bỏ qua hiệu ứng nếu bật giảm chuyển động; còn lại đợi _controller.reverse().orCancel, bắt TickerCanceled và kiểm tra mounted trước khi gọi onRemoved().
+    ranges: [[42, 59]]
+  - id: dispose-order
+    snapshot: tile-state
+    title: 5. Giải phóng đúng thứ tự trong dispose()
+    description: Gọi _curvedAnimation.dispose() và _controller.dispose() trước super.dispose() để gỡ listener và tắt Ticker sạch sẽ.
+    ranges: [[61, 66]]
+  - id: implicit-card
+    snapshot: tile-state
+    title: 6. Giữ implicit animation cho phần đổi màu hoàn thành
+    description: Đổi màu nền và viền khi tick Checkbox không cần controller riêng; AnimatedContainer xử lý gọn với Duration.zero khi giảm chuyển động đang bật.
+    ranges: [[74, 116]]
+  - id: transitions
+    snapshot: tile-state
+    title: 7. Bọc card bằng các Transition có sẵn
+    description: Khi bật giảm chuyển động thì trả thẳng card; ngược lại, SizeTransition, FadeTransition và SlideTransition cùng đọc _curvedAnimation và tái sử dụng biến card tĩnh.
+    ranges: [[118, 134]]
+```
+
+Chú ý hai điểm nhỏ về API hiện đại ở bước 7: `SizeTransition` trong Flutter gần đây khuyến nghị dùng `alignment: Alignment.topCenter` thay cho `axisAlignment` (đã đánh dấu deprecated từ sau bản 3.41). Giữ `ValueKey(task.id)` ở danh sách cha giúp Flutter gắn đúng `State` và `AnimationController` với từng nhiệm vụ khi thêm hoặc xóa phần tử ở đầu danh sách.
+
+### Mã nguồn đầy đủ chạy được ngay
+
+Bạn có thể dán toàn bộ đoạn mã sau vào `lib/main.dart` của một project mới tạo bằng `flutter create` và chạy thử bằng `flutter run`.
+
+<Callout type="info" title="Lưu ý import trên các bản Flutter">
+  Từ Flutter 3.47 trở đi (mã dưới đây đã kiểm chứng trên Flutter 3.50.1 và Dart 3.14.0), dự án tạo bằng `flutter create` dùng `import 'package:material_ui/material_ui.dart';`. Nếu máy bạn dùng bản Flutter cũ hơn chưa tách `material_ui`, hãy đổi dòng đầu thành `import 'package:flutter/material.dart';` — phần còn lại giữ nguyên.
+</Callout>
+
+```dart
+import 'package:material_ui/material_ui.dart';
+
+bool shouldReduceMotion(BuildContext context) {
+  return MediaQuery.disableAnimationsOf(context) ||
+      MediaQuery.reduceMotionOf(context);
+}
+
+void main() {
+  runApp(const TaskFeedbackApp());
+}
+
+class TaskItem {
+  const TaskItem({
+    required this.id,
+    required this.title,
+    this.done = false,
+    this.isNew = false,
+  });
+
+  final String id;
+  final String title;
+  final bool done;
+  final bool isNew;
+
+  TaskItem copyWith({bool? done, bool? isNew}) {
+    return TaskItem(
+      id: id,
+      title: title,
+      done: done ?? this.done,
+      isNew: isNew ?? this.isNew,
+    );
+  }
+}
+
+class TaskFeedbackApp extends StatelessWidget {
+  const TaskFeedbackApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF0F766E)),
+      ),
+      home: const TaskFeedbackScreen(),
+    );
+  }
+}
+
+class TaskFeedbackScreen extends StatefulWidget {
+  const TaskFeedbackScreen({super.key});
+
+  @override
+  State<TaskFeedbackScreen> createState() => _TaskFeedbackScreenState();
+}
+
+class _TaskFeedbackScreenState extends State<TaskFeedbackScreen> {
+  int _nextId = 3;
+  String _feedbackMessage = 'Chọn một nhiệm vụ để hoàn thành, hoặc thêm/xóa.';
+  final List<TaskItem> _tasks = [
+    const TaskItem(id: 'task-1', title: 'Kiểm tra bộ lọc danh sách'),
+    const TaskItem(id: 'task-2', title: 'Viết widget test cho màn hình'),
+  ];
+
+  void _addTask() {
+    final id = 'task-$_nextId';
+    final title = 'Nhiệm vụ #$_nextId';
+    _nextId += 1;
+
+    setState(() {
+      _tasks.insert(0, TaskItem(id: id, title: title, isNew: true));
+      _feedbackMessage = 'Đã thêm: $title';
+    });
+  }
+
+  void _toggleDone(String id) {
+    setState(() {
+      final index = _tasks.indexWhere((task) => task.id == id);
+      if (index == -1) return;
+      final current = _tasks[index];
+      _tasks[index] = current.copyWith(done: !current.done);
+    });
+  }
+
+  void _removeTaskById(String id) {
+    setState(() {
+      final index = _tasks.indexWhere((task) => task.id == id);
+      if (index == -1) return;
+      final removed = _tasks.removeAt(index);
+      _feedbackMessage = 'Đã xóa: ${removed.title}';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = shouldReduceMotion(context);
+    final scheme = Theme.of(context).colorScheme;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Phản hồi nhiệm vụ')),
+      body: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: scheme.outlineVariant),
+                    ),
+                    child: AnimatedSwitcher(
+                      duration: reduceMotion
+                          ? Duration.zero
+                          : const Duration(milliseconds: 220),
+                      switchInCurve: Curves.easeOut,
+                      switchOutCurve: Curves.easeIn,
+                      child: Align(
+                        key: ValueKey(_feedbackMessage),
+                        alignment: Alignment.centerLeft,
+                        child: Text(_feedbackMessage),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                FilledButton.icon(
+                  onPressed: _addTask,
+                  icon: const Icon(Icons.add),
+                  label: const Text('Thêm nhiệm vụ'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Expanded(
+              child: ListView(
+                children: [
+                  for (final task in _tasks)
+                    AnimatedTaskTile(
+                      key: ValueKey(task.id),
+                      task: task,
+                      onToggleDone: () => _toggleDone(task.id),
+                      onRemoved: () => _removeTaskById(task.id),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class AnimatedTaskTile extends StatefulWidget {
+  const AnimatedTaskTile({
+    super.key,
+    required this.task,
+    required this.onToggleDone,
+    required this.onRemoved,
+  });
+
+  final TaskItem task;
+  final VoidCallback onToggleDone;
+  final VoidCallback onRemoved;
+
+  @override
+  State<AnimatedTaskTile> createState() => _AnimatedTaskTileState();
+}
+
+class _AnimatedTaskTileState extends State<AnimatedTaskTile>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final CurvedAnimation _curvedAnimation;
+  late final Animation<Offset> _slideAnimation;
+  bool _didStartInitialAnimation = false;
+  bool _isRemoving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 260),
+      reverseDuration: const Duration(milliseconds: 200),
+    );
+    _curvedAnimation = CurvedAnimation(
+      parent: _controller,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    _slideAnimation = Tween<Offset>(
+      begin: const Offset(0, -0.15),
+      end: Offset.zero,
+    ).animate(_curvedAnimation);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_didStartInitialAnimation) return;
+    _didStartInitialAnimation = true;
+
+    final reduceMotion = shouldReduceMotion(context);
+    if (!widget.task.isNew || reduceMotion) {
+      _controller.value = 1.0;
+    } else {
+      _controller.forward();
+    }
+  }
+
+  Future<void> _handleDelete() async {
+    if (_isRemoving) return;
+    _isRemoving = true;
+
+    if (shouldReduceMotion(context)) {
+      widget.onRemoved();
+      return;
+    }
+
+    try {
+      await _controller.reverse().orCancel;
+    } on TickerCanceled {
+      return;
+    }
+
+    if (!mounted) return;
+    widget.onRemoved();
+  }
+
+  @override
+  void dispose() {
+    _curvedAnimation.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = shouldReduceMotion(context);
+    final scheme = Theme.of(context).colorScheme;
+    final task = widget.task;
+
+    final card = Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: AnimatedContainer(
+        duration: reduceMotion
+            ? Duration.zero
+            : const Duration(milliseconds: 220),
+        curve: Curves.easeInOut,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: task.done
+              ? scheme.secondaryContainer
+              : scheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: task.done ? scheme.secondary : scheme.outlineVariant,
+          ),
+        ),
+        child: Row(
+          children: [
+            Checkbox(
+              value: task.done,
+              onChanged: (_) => widget.onToggleDone(),
+            ),
+            Expanded(
+              child: Text(
+                task.title,
+                style: TextStyle(
+                  decoration: task.done ? TextDecoration.lineThrough : null,
+                  color: task.done
+                      ? scheme.onSecondaryContainer
+                      : scheme.onSurface,
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Xóa ${task.title}',
+              onPressed: _handleDelete,
+              icon: const Icon(Icons.delete_outline),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (reduceMotion) {
+      return card;
+    }
+
+    return SizeTransition(
+      sizeFactor: _curvedAnimation,
+      alignment: Alignment.topCenter,
+      child: FadeTransition(
+        opacity: _curvedAnimation,
+        child: SlideTransition(
+          position: _slideAnimation,
+          child: card,
+        ),
+      ),
+    );
+  }
+}
+```
+
+## Tôn trọng cài đặt giảm chuyển động
+
+Một số người dùng bị chóng mặt hoặc khó chịu với chuyển động trượt, phóng to/thu nhỏ nên họ bật tùy chọn giảm chuyển động ngay trong cài đặt hệ điều hành. Nếu màn hình vẫn trượt thẻ và co giãn mạnh khi tùy chọn này đang bật, ứng dụng đang đi ngược lại yêu cầu trợ năng (accessibility) của chính người dùng.
+
+Trong Flutter, có hai cờ tách biệt theo hệ điều hành mà bạn cần để ý:
+
+- [`MediaQuery.disableAnimationsOf(context)`](https://api.flutter.dev/flutter/widgets/MediaQuery/disableAnimationsOf.html) ánh xạ với cài đặt **"Remove animations"** trên Android. Cờ nền tương ứng (`SemanticsBinding.instance.disableAnimations`) cũng khiến `AnimationController` với `AnimationBehavior.normal` tự rút ngắn thời lượng chạy xuống còn một phần rất nhỏ.
+- `MediaQuery.reduceMotionOf(context)` ánh xạ với cài đặt **"Reduce Motion"** trên iOS. Khác với `disableAnimations`, cờ này **không** tự thay đổi `AnimationController` của framework; chính widget của bạn cần tự đọc cờ này để bỏ hiệu ứng trượt/thu gọn hoặc đổi sang chuyển cảnh mờ nhẹ.
+
+Vì vậy, viết một hàm gọn `shouldReduceMotion(context)` kiểm tra cả hai cờ rồi dùng thống nhất cho cả implicit lẫn explicit animation là cách an toàn nhất trên cả Android lẫn iOS:
+
+```dart
+bool shouldReduceMotion(BuildContext context) {
+  return MediaQuery.disableAnimationsOf(context) ||
+      MediaQuery.reduceMotionOf(context);
+}
+```
+
+<Callout type="warn" title="Chú ý với animation lặp bằng repeat()">
+  Mặc định, `AnimationController.repeat()` chạy với `AnimationBehavior.preserve` (để tránh trường hợp animation lặp bị tăng tốc nhấp nháy liên tục khi hệ điều hành rút ngắn duration). Điều đó cũng có nghĩa: mọi hiệu ứng lặp như shimmer hay biểu tượng nhấp nháy sẽ **không tự dừng** khi người dùng bật tắt animation. Bạn cần tự kiểm tra `shouldReduceMotion(context)` để dừng hoặc thay bằng trạng thái tĩnh.
+</Callout>
+
+Tóm gọn cách xử lý thực tế: với implicit animation, đổi `duration` về `Duration.zero` khi giảm chuyển động bật; với explicit animation, bỏ qua hiệu ứng trượt/co giãn (nhảy thẳng `value = 1.0` lúc hiện và gọi `onRemoved()` ngay lúc xóa) thay vì bắt người dùng nhìn chuyển động dịch chuyển.
+
+## Lỗi dễ gặp khi làm animation trong Flutter
+
+| Lỗi hay gặp | Nguyên nhân | Cách tránh dứt điểm |
+| --- | --- | --- |
+| `was disposed with an active Ticker.` | Quên gọi `_controller.dispose()`, hoặc gọi **sau** `super.dispose()` | Luôn gọi `_curvedAnimation.dispose()` rồi `_controller.dispose()` **trước** `super.dispose()` |
+| `SingleTickerProviderStateMixin but multiple tickers were created.` | Tạo từ 2 `AnimationController` trở lên trong cùng một `State` chỉ gắn `SingleTickerProviderStateMixin` | Tách thành hai widget riêng, hoặc đổi sang `TickerProviderStateMixin` |
+| Đọc `MediaQuery` trong `initState()` gây exception | `InheritedWidget` chưa sẵn sàng tra cứu trong `initState()` | Khởi tạo controller trong `initState()`, nhưng đọc `MediaQuery` và gọi `forward()` trong `didChangeDependencies()` (kèm cờ chạy một lần) |
+| `AnimatedSwitcher` không chạy hiệu ứng khi đổi nội dung | Widget con mới có cùng `runtimeType` với widget cũ (ví dụ cùng là `Text`) và không có `Key` khác nhau | Gắn `ValueKey` theo dữ liệu thay đổi cho widget con trực tiếp của `AnimatedSwitcher` |
+| Xóa một thẻ nhưng thẻ bên cạnh chạy hiệu ứng nhầm | Danh sách `AnimatedTaskTile` không gắn `ValueKey(task.id)`, nên Flutter tái sử dụng `State` và controller theo vị trí index | Luôn gắn `Key` ổn định theo ID cho mọi item stateful trong danh sách thêm/xóa |
+| Bấm nút Xóa liên tiếp gọi `onRemoved()` nhiều lần | Không khóa thao tác trong lúc `reverse()` đang chạy | Dùng cờ `_isRemoving` để bỏ qua các lần bấm sau khi đã bắt đầu thu gọn |
+| `tester.pumpAndSettle()` treo cho tới khi timeout | Màn hình có animation lặp vô hạn (`_controller.repeat()` hoặc `CircularProgressIndicator`) nên khung hình không bao giờ "yên" | Dùng `tester.pump(Duration(...))` từng bước thay cho `pumpAndSettle()` khi màn hình có chuyển động lặp |
+
+## Tự kiểm tra animation bằng widget test
+
+Điểm lợi lớn của Flutter là đồng hồ trong `flutter_test` là **đồng hồ giả (fake clock)**: bạn không cần `Future.delayed` chờ thời gian thực. Bạn tua chính xác từng mốc bằng ba thao tác:
+- `tester.pump()` vẽ đúng một frame (thấy trạng thái ngay lúc bắt đầu).
+- `tester.pump(const Duration(milliseconds: 130))` tua thẳng đến giữa hành trình để kiểm tra giá trị trung gian.
+- `tester.pumpAndSettle()` tiếp tục bơm frame cho đến khi mọi animation hữu hạn dừng hẳn.
+
+Ngoài ra, test framework của Flutter tự kiểm tra rò rỉ `Ticker` khi dọn cây widget. Nếu bạn thử tạm xóa dòng `_controller.dispose();` trong `AnimatedTaskTile` rồi chạy test số 5 bên dưới, `flutter test` sẽ báo lỗi ngay lập tức.
+
+### Bộ widget test kiểm chứng thêm, xóa, giảm chuyển động và dispose
+
+Tạo file `test/task_animation_test.dart` trong project tạm của bạn (đổi `task_animation_demo` thành đúng `name:` trong `pubspec.yaml`), rồi chạy `flutter analyze` và `flutter test`.
+
+```dart
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:task_animation_demo/main.dart';
+
+void main() {
+  testWidgets('implicit animation đổi màu nền thẻ khi đánh dấu hoàn thành', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const TaskFeedbackApp());
+
+    final firstCardFinder = find.descendant(
+      of: find.byKey(const ValueKey('task-1')),
+      matching: find.byType(AnimatedContainer),
+    );
+    final checkboxFinder = find.descendant(
+      of: find.byKey(const ValueKey('task-1')),
+      matching: find.byType(Checkbox),
+    );
+
+    final beforeDecoration =
+        tester.widget<AnimatedContainer>(firstCardFinder).decoration!
+            as BoxDecoration;
+    final initialColor = beforeDecoration.color;
+
+    await tester.tap(checkboxFinder);
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    final afterDecoration =
+        tester.widget<AnimatedContainer>(firstCardFinder).decoration!
+            as BoxDecoration;
+    expect(afterDecoration.color, isNot(equals(initialColor)));
+  });
+
+  testWidgets('thêm nhiệm vụ chạy explicit forward animation từ 0 đến 1', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const TaskFeedbackApp());
+
+    await tester.tap(find.text('Thêm nhiệm vụ'));
+    await tester.pump(); // Frame đầu: _controller.forward() vừa bắt đầu.
+
+    // Ở frame 0, SizeTransition có chiều cao 0 nên ListView chưa vẽ nó lên vùng hiển thị;
+    // cần skipOffstage: false để đọc giá trị khởi đầu 0.0.
+    final newTile = find.byKey(const ValueKey('task-3'), skipOffstage: false);
+    expect(newTile, findsOneWidget);
+    expect(find.text('Đã thêm: Nhiệm vụ #3'), findsOneWidget);
+
+    final fadeFinder = find.descendant(
+      of: newTile,
+      matching: find.byType(FadeTransition, skipOffstage: false),
+      skipOffstage: false,
+    );
+    expect(tester.widget<FadeTransition>(fadeFinder).opacity.value, 0.0);
+
+    // Tua đồng hồ giả đến giữa hành trình (130 ms / 260 ms): thẻ đã có chiều cao > 0.
+    await tester.pump(const Duration(milliseconds: 130));
+    final onstageTile = find.byKey(const ValueKey('task-3'));
+    expect(onstageTile, findsOneWidget);
+    final onstageFade = find.descendant(
+      of: onstageTile,
+      matching: find.byType(FadeTransition),
+    );
+    final midOpacity = tester.widget<FadeTransition>(onstageFade).opacity.value;
+    expect(midOpacity, greaterThan(0.0));
+    expect(midOpacity, lessThan(1.0));
+
+    // Chạy nốt tới khi hoàn tất.
+    await tester.pumpAndSettle();
+    expect(tester.widget<FadeTransition>(onstageFade).opacity.value, 1.0);
+  });
+
+  testWidgets('xóa nhiệm vụ đợi reverse() hoàn tất rồi mới gỡ khỏi danh sách', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const TaskFeedbackApp());
+
+    final targetTile = find.byKey(const ValueKey('task-1'));
+    final deleteButton = find.descendant(
+      of: targetTile,
+      matching: find.byIcon(Icons.delete_outline),
+    );
+
+    await tester.tap(deleteButton);
+    await tester.pump();
+
+    // Sau 100 ms / 200 ms, thẻ vẫn còn trên cây nhưng đang mờ dần và thu gọn.
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(targetTile, findsOneWidget);
+    final fadeFinder = find.descendant(
+      of: targetTile,
+      matching: find.byType(FadeTransition),
+    );
+    final midOpacity = tester.widget<FadeTransition>(fadeFinder).opacity.value;
+    expect(midOpacity, greaterThan(0.0));
+    expect(midOpacity, lessThan(1.0));
+
+    // Khi reverse() kết thúc, onRemoved() mới xóa nhiệm vụ khỏi state.
+    await tester.pumpAndSettle();
+    expect(targetTile, findsNothing);
+    expect(find.text('Đã xóa: Kiểm tra bộ lọc danh sách'), findsOneWidget);
+  });
+
+  testWidgets('bật disableAnimations hoặc reduceMotion sẽ bỏ qua hiệu ứng trượt/thu gọn', (
+    tester,
+  ) async {
+    for (final useReduceMotionFlag in [false, true]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              disableAnimations: !useReduceMotionFlag,
+              reduceMotion: useReduceMotionFlag,
+            ),
+            child: child!,
+          ),
+          home: const TaskFeedbackScreen(),
+        ),
+      );
+
+      await tester.tap(find.text('Thêm nhiệm vụ'));
+      await tester.pump();
+
+      final newTile = find.byKey(const ValueKey('task-3'));
+      expect(newTile, findsOneWidget);
+      expect(
+        find.descendant(of: newTile, matching: find.byType(SlideTransition)),
+        findsNothing,
+      );
+
+      final deleteButton = find.descendant(
+        of: newTile,
+        matching: find.byIcon(Icons.delete_outline),
+      );
+      await tester.tap(deleteButton);
+      await tester.pump(); // Gỡ ngay trong 1 frame, không phải chờ 200 ms.
+      expect(newTile, findsNothing);
+
+      // Reset cây widget trước khi kiểm tra cờ tiếp theo.
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
+  testWidgets('rời màn hình giữa lúc reverse() đang chạy không rò rỉ Ticker', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const TaskFeedbackApp());
+
+    final deleteButton = find.descendant(
+      of: find.byKey(const ValueKey('task-1')),
+      matching: find.byIcon(Icons.delete_outline),
+    );
+
+    await tester.tap(deleteButton);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+
+    // Giả lập điều hướng sang màn hình khác khi animation chưa chạy xong.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+  });
+}
+```
+
+<Callout type="idea" title="Cách tự chứng minh test thật sự bắt được lỗi">
+  Sau khi thấy cả 5 bài test chạy xanh, bạn thử tạm comment dòng `_controller.dispose();` trong `AnimatedTaskTile` rồi chạy lại `flutter test`. Test số 5 sẽ thất bại ngay vì `Ticker` vẫn còn hoạt động khi widget bị gỡ giữa chừng — đây là cách kiểm chứng trực quan nhất cho vòng đời `dispose()`.
+</Callout>
+
+### Danh sách rà soát trước khi chốt màn hình
+
+| Hạng mục kiểm tra | Dấu hiệu đạt |
+| --- | --- |
+| Lựa chọn đúng loại animation | Đổi giá trị A → B dùng implicit (`Animated*`); chỉ dùng `AnimationController` khi cần điều khiển tiến trình hoặc đợi hoàn tất |
+| `Ticker` và `Key` | Đúng mixin (`SingleTickerProviderStateMixin` / `TickerProviderStateMixin`); các mục thêm/xóa trong danh sách có `ValueKey` theo ID |
+| `Curve` và phạm vi rebuild | Có `curve`/`reverseCurve` phù hợp hướng vào/ra; dùng `*Transition` hoặc `AnimatedBuilder(child: ...)` thay vì `addListener(() => setState(...))` |
+| Vòng đời `dispose()` | Hủy `CurvedAnimation` và `AnimationController` trước `super.dispose()`; dùng `.orCancel` và kiểm tra `mounted` sau `await` |
+| Giảm chuyển động | Đọc cả `MediaQuery.disableAnimationsOf` và `MediaQuery.reduceMotionOf`; không để chuyển động trượt hoặc lặp bỏ qua cài đặt này |
+| Kiểm thử tự động | Có widget test kiểm tra giữa hành trình (`pump(Duration)`), kết thúc (`pumpAndSettle`), chế độ giảm chuyển động và hủy giữa chừng |
+
+## Tài liệu tham khảo và bước tiếp theo
+
+- [Introduction to animations (Flutter Docs)](https://docs.flutter.dev/ui/animations)
+- [Implicit animations (Flutter Docs)](https://docs.flutter.dev/ui/animations/implicit-animations)
+- [Animations API overview (Flutter Docs)](https://docs.flutter.dev/ui/animations/overview)
+- Tham chiếu API: [`AnimationController`](https://api.flutter.dev/flutter/animation/AnimationController-class.html), [`CurvedAnimation`](https://api.flutter.dev/flutter/animation/CurvedAnimation-class.html), [`SingleTickerProviderStateMixin`](https://api.flutter.dev/flutter/widgets/SingleTickerProviderStateMixin-mixin.html), [`MediaQuery.disableAnimationsOf`](https://api.flutter.dev/flutter/widgets/MediaQuery/disableAnimationsOf.html), [`MediaQueryData.disableAnimations`](https://api.flutter.dev/flutter/widgets/MediaQueryData/disableAnimations.html)
+
+<Cards>
+  <Card
+    title="Theme và giao diện thích ứng"
+    href="/docs/giao-dien/theming-va-responsive/"
+    description="Kết hợp ColorScheme và ThemeExtension với hiệu ứng chuyển màu mượt của AnimatedContainer."
+  />
+  <Card
+    title="StatefulWidget và vòng đời"
+    href="/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/"
+    description="Nắm chắc initState, didChangeDependencies và dispose — nền tảng để quản lý AnimationController an toàn."
+  />
+  <Card
+    title="Accessibility và đa ngôn ngữ"
+    href="/docs/kiem-thu-va-phat-hanh/accessibility-va-i18n/"
+    description="Đi sâu vào trợ năng, giảm chuyển động, cỡ chữ lớn và trình đọc màn hình."
+  />
+  <Card
+    title="Unit, Widget và Integration Test"
+    href="/docs/kiem-thu-va-phat-hanh/unit-widget-integration-test/"
+    description="Tổ chức bộ test Flutter với WidgetTester, đồng hồ giả và kiểm thử luồng người dùng."
+  />
+</Cards>

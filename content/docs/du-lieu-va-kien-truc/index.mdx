@@ -3,20 +3,157 @@ title: "Dữ liệu và kiến trúc"
 description: "Kết nối service ngoài, lưu dữ liệu trên thiết bị và tổ chức luồng dữ liệu."
 ---
 
-Đây là trang khung của nhóm **Dữ liệu và kiến trúc**.
+Khi ứng dụng vượt qua giai đoạn giữ vài biến trong RAM, bài toán khó nhất không còn nằm ở cách vẽ widget mà ở đường đi của dữ liệu. Chỉ cần gọi `http.get` trực tiếp trong `StatefulWidget`, lưu tạm cả danh sách công việc lẫn token vào `SharedPreferences`, rồi bật thử chế độ máy bay là đủ thấy mọi thứ rối vào nhau: màn hình quay vòng vô hạn, lỗi mạng bị đánh đồng với lỗi sai JSON, dữ liệu cũ biến mất ngay sau một lần kéo làm mới thất bại, còn muốn viết unit test thì không tách nổi tầng mạng ra khỏi giao diện.
+
+Nhóm **Dữ liệu và kiến trúc** giải quyết trọn chuỗi đó trên **cùng một tình huống là ứng dụng TaskBoard** (quản lý danh sách nhiệm vụ `Task` kết nối tới API minh họa `tasks.example.invalid`). Qua bốn bài nối tiếp nhau, bạn sẽ đi từ tầng gọi HTTP và parse JSON an toàn, chọn đúng kho lưu trữ cục bộ theo từng loại dữ liệu, tách màn hình thành bốn vai trò theo mô hình ViewModel – Repository, rồi bổ sung chiến lược đọc từ cache để màn hình vẫn dùng được khi mất mạng.
+
+<Callout type="info" title="Điều kiện đọc và mốc đầu ra của nhóm">
+  Nhóm này giả định bạn đã nắm `Future`/`Stream` ở [Future, async/await và Stream](/docs/dart/future-va-stream/) và cách tách state cục bộ với state chia sẻ ở nhóm [Trạng thái và điều hướng](/docs/trang-thai-va-dieu-huong/). Học xong bốn bài, bạn sẽ tự tổ chức được một luồng dữ liệu hoàn chỉnh: gọi API có kiểm soát lỗi, chọn đúng kho lưu trữ trên thiết bị, tách UI khỏi nguồn I/O để kiểm thử nhanh không cần mạng thật, và phân biệt rạch ròi giữa **cache** với **nguồn sự thật**.
+</Callout>
 
 ## Mục lục
 
-- [Phạm vi dự kiến](#phạm-vi-dự-kiến)
-- [Các bài trong nhóm](#các-bài-trong-nhóm)
+- [Luồng dữ liệu TaskBoard xuyên suốt bốn bài](#luồng-dữ-liệu-taskboard-xuyên-suốt-bốn-bài)
+  - [Bốn khúc của cùng một lần mở ứng dụng](#bốn-khúc-của-cùng-một-lần-mở-ứng-dụng)
+  - [Đừng nhập nhằng cache với nguồn sự thật](#đừng-nhập-nhằng-cache-với-nguồn-sự-thật)
+- [Lộ trình bốn bài trong nhóm](#lộ-trình-bốn-bài-trong-nhóm)
+  - [Các bài trong nhóm](#các-bài-trong-nhóm)
+  - [Nên bắt đầu từ bài nào?](#nên-bắt-đầu-từ-bài-nào)
+- [Lỗi dễ gặp khi thiết kế tầng dữ liệu](#lỗi-dễ-gặp-khi-thiết-kế-tầng-dữ-liệu)
+- [Tự kiểm trước khi sang Tích hợp đa nền tảng](#tự-kiểm-trước-khi-sang-tích-hợp-đa-nền-tảng)
+- [Bước tiếp theo](#bước-tiếp-theo)
 
-## Phạm vi dự kiến
+## Luồng dữ liệu TaskBoard xuyên suốt bốn bài
 
-Kết nối service ngoài, lưu dữ liệu trên thiết bị và tổ chức luồng dữ liệu.
+Thay vì học từng thư viện rời rạc, cả bốn bài trong nhóm đều lắp thêm một mảnh ghép vào cùng một luồng tải và hiển thị danh sách nhiệm vụ của **TaskBoard**. Nhìn bức tranh tổng thể trước giúp bạn thấy rõ ranh giới trách nhiệm giữa các lớp, tránh để tầng giao diện chạm thẳng vào socket hay cơ sở dữ liệu.
 
-## Các bài trong nhóm
+### Bốn khúc của cùng một lần mở ứng dụng
+
+Hình dung buổi sáng bạn mở TaskBoard khi điện thoại vừa bước vào thang máy sóng yếu. Đằng sau đúng một màn hình danh sách đó là bốn câu hỏi kỹ thuật tương ứng trực tiếp với bốn bài trong nhóm:
+
+1. **Màn hình và điều phối UI (Bài 3 — Repository và ViewModel):** `TaskListView` chỉ vẽ giao diện theo trạng thái `TaskListUiState` (đang tải, đã có dữ liệu, hoặc lỗi có nút thử lại). `TaskListViewModel` giữ trạng thái đó và gọi `load()` qua interface `TaskRepository` mà không biết dữ liệu đến từ máy chủ hay từ đĩa.
+2. **Đọc nhanh từ kho đệm và đánh giá độ tươi (Bài 4 — Cache và offline-first):** `CachedTaskRepository` đọc bản sao danh sách đã lưu trong `LocalTaskCache` kèm mốc thời gian `fetchedAtUtc`. Nếu còn trong hạn **TTL** (*Time To Live* — khoảng thời gian dữ liệu được xem là còn mới), ứng dụng trả ngay mà không tốn request; nếu đã quá hạn (*stale*), ứng dụng vẫn hiện bản cũ ngay lập tức rồi mới âm thầm làm mới ở nền.
+3. **Chọn đúng kho trên thiết bị cho từng mảnh dữ liệu (Bài 2 — Lưu trữ cục bộ):** Không phải dữ liệu nào trên máy cũng nằm chung một chỗ. TaskBoard đặt danh sách nhiều bản ghi `Task` cần lọc và nâng cấp schema vào SQLite (`sqflite` hoặc `drift`), đặt bộ lọc giao diện nhỏ gọn vào `shared_preferences`, xuất tệp `tasks_backup.json` ra thư mục ứng dụng qua `path_provider` + `dart:io`, và tách token phiên nhạy cảm sang `flutter_secure_storage`.
+4. **Gọi API và phân loại lỗi ở ranh giới mạng (Bài 1 — HTTP và JSON):** Khi cần đồng bộ với máy chủ, `TaskApiClient` gửi `GET /api/v1/tasks` có `timeout` rõ ràng, giải mã UTF-8 an toàn cho tiếng Việt, kiểm tra kiểu từng trường JSON thay vì ép kiểu mù, và tách rạch ròi ba nhóm lỗi: lỗi mạng (`NetworkException`), lỗi mã trạng thái (`HttpStatusException`) và lỗi sai định dạng dữ liệu (`ResponseFormatException`).
+
+Sơ đồ dưới đây nối cả bốn bài trên cùng một kiến trúc của TaskBoard, làm rõ hướng phụ thuộc một chiều từ UI xuống tầng dữ liệu và vị trí thật sự của bộ nhớ đệm.
+
+```d2 title="Luồng dữ liệu của TaskBoard xuyên suốt bốn bài trong nhóm"
+direction: right
+
+ui: "Tầng UI (Bài 3)" {
+  view: "TaskListView\n(vẽ UI state, nhận thao tác)"
+  vm: "TaskListViewModel\n(giữ TaskListUiState,\nđiều phối load / retry / refresh)"
+  view -> vm: "Gọi hành động\nvà lắng nghe"
+}
+
+repo: "Nguồn sự thật cho UI\n(Bài 3 & 4)" {
+  contract: "TaskRepository / CachedTaskRepository\n(đọc cache trước, kiểm tra TTL,\nchuẩn hóa lỗi domain)"
+}
+
+remote: "Nguồn gốc toàn hệ thống\n(Bài 1)" {
+  api: "TaskApiClient / TaskApiService\n(HTTP, timeout, UTF-8,\nparse JSON và tách 3 lớp lỗi)"
+  server: "API máy chủ\n/api/v1/tasks" {shape: cylinder}
+  api -> server: "GET / POST / DELETE\n(server-authoritative)"
+}
+
+local: "Lưu trữ trên thiết bị\n(Bài 2 & 4)" {
+  cache: "LocalTaskCache (SQLite / File)\nBản sao Task + fetchedAtUtc\n(cache, không phải bản gốc)" {shape: cylinder}
+  device: "Dữ liệu chỉ sống trên máy\nPreferences (bộ lọc UI),\nFile sao lưu, Secure Storage (token)" {shape: cylinder}
+}
+
+ui.vm -> repo.contract: "1. Yêu cầu dữ liệu\n(phụ thuộc interface)"
+repo.contract -> local.cache: "2. Đọc bản sao cục bộ\nvà ghi lại sau khi refresh"
+repo.contract -> remote.api: "3. Gọi nền khi rỗng,\nquá TTL hoặc kéo làm mới"
+repo.contract -> local.device: "Truy cập cấu hình, file,\ntoken qua kho riêng" {
+  style.stroke-dash: 4
+}
+```
+
+Chi tiết quan trọng nhất trên sơ đồ nằm ở chiều mũi tên: `TaskListViewModel` chỉ phụ thuộc vào giao diện `TaskRepository`, không bao giờ gọi thẳng `http.Client`, SQLite hay `SharedPreferences`. Nhờ ranh giới này, bạn có thể thay `RemoteTaskRepository` bằng `FakeTaskRepository` khi viết test, hoặc nâng từ đọc trực tiếp sang `CachedTaskRepository` có cache offline mà hầu như không phải sửa lại màn hình.
+
+### Đừng nhập nhằng cache với nguồn sự thật
+
+Một nguồn gây lỗi rất phổ biến khi nối API với lưu trữ cục bộ là đánh đồng **local cache** (kho đệm trên thiết bị) với **source of truth** (nguồn sự thật duy nhất). Nếu hai khái niệm này bị trộn làm một, bạn dễ rơi vào một trong hai cực đoan: hoặc tin tuyệt đối vào bản sao cũ trên máy mà quên đồng bộ, hoặc bỏ qua kho cục bộ rồi ép từng màn hình tự gọi API riêng khiến hai màn hình hiện hai danh sách lệch nhau.
+
+Để không bị nhập nhằng, hãy tách rõ ba vai trò trên cùng bài toán TaskBoard:
+
+| Vai trò | Là gì trong TaskBoard? | Nằm ở đâu? | Quy tắc thực hành |
+| --- | --- | --- | --- |
+| **Nguồn gốc toàn hệ thống** (*server-authoritative*) | Tập nhiệm vụ chính thức được đồng bộ giữa nhiều thiết bị của người dùng. | Máy chủ backend (`/api/v1/tasks`). | Khi có tranh chấp dữ liệu dùng chung (nhiều thiết bị cùng sửa), quy tắc hợp lệ và phiên bản cuối cùng do backend chốt. |
+| **Nguồn sự thật cho UI** (*single source of truth* trong app) | Cửa ngõ duy nhất mà mọi ViewModel đọc và lắng nghe để hiển thị danh sách nhiệm vụ. | Tầng **Repository** (`CachedTaskRepository`), phản chiếu qua trạng thái đã chuẩn hóa. | Mọi dữ liệu mới tải từ HTTP đều phải đi qua Repository và ghi xuống `LocalTaskCache` trước khi phát ra UI, không truyền tắt sang một màn hình riêng lẻ. |
+| **Local cache** (bộ nhớ đệm cục bộ) | Bản sao của dữ liệu máy chủ lưu tạm trên đĩa kèm mốc `fetchedAtUtc` để mở màn hình tức thì và đọc được khi mất mạng. | `LocalTaskCache` (SQLite hoặc tệp cục bộ). | Luôn gắn tuổi dữ liệu (TTL), chấp nhận có thể cũ (*stale*) hoặc bị xóa khi đăng xuất/dọn bộ nhớ, và không xóa màn hình đang hiện khi lượt làm mới nền bị lỗi. |
+| **Dữ liệu gốc chỉ sống trên thiết bị** (*local-only*) | Cài đặt giao diện cá nhân (bộ lọc `hideCompleted`) hoặc tệp sao lưu `tasks_backup.json` người dùng tự xuất. | `shared_preferences`, thư mục tệp ứng dụng. | Không cần đối chiếu TTL với backend vì thiết bị chính là nơi sinh ra dữ liệu đó; mất đi chỉ quay về mặc định. |
+
+Nói ngắn gọn: **cache là bản sao cục bộ có hạn sử dụng, còn Repository là nguồn sự thật duy nhất mà UI tin tưởng — trong khi máy chủ vẫn giữ quyền nguồn gốc cho dữ liệu chia sẻ giữa nhiều thiết bị.** Mình khuyên giữ nguyên ranh giới này ngay từ thiết kế ban đầu; chỉ khi sản phẩm buộc phải hỗ trợ **ghi lúc mất mạng** (*offline write*) thì bạn mới mở rộng thêm hàng đợi outbox và chiến lược giải quyết xung đột (như phân tích ở phần nâng cao của bài 4).
+
+## Lộ trình bốn bài trong nhóm
+
+Bốn bài trong nhóm được xếp theo thứ tự xây từ ranh giới I/O bên dưới lên tới lớp điều phối kiến trúc và trải nghiệm offline: nắm vững đường đi mạng và kho đĩa trước, rồi ghép chúng sau giao diện Repository/ViewModel, sau cùng mới thêm chính sách cache và xử lý mất mạng.
+
+### Các bài trong nhóm
 
 - [HTTP và JSON](/docs/du-lieu-va-kien-truc/http-va-json/) — Gọi API, chuyển đổi JSON và phân biệt lỗi mạng, HTTP và dữ liệu.
 - [Lưu trữ cục bộ](/docs/du-lieu-va-kien-truc/luu-tru-cuc-bo/) — Chọn preferences, file, cơ sở dữ liệu hoặc kho bảo mật theo loại dữ liệu.
 - [Repository và ViewModel](/docs/du-lieu-va-kien-truc/repository-va-view-model/) — Tách UI khỏi nguồn dữ liệu bằng repository, service và UI state.
 - [Cache và offline-first](/docs/du-lieu-va-kien-truc/cache-va-offline/) — Thiết kế tải từ cache, đồng bộ nền và xử lý dữ liệu cũ.
+
+### Nên bắt đầu từ bài nào?
+
+Nếu bạn đang dựng tính năng kết nối backend lần đầu trên Flutter, hãy đi tuần tự từ bài 1 đến bài 4 vì mỗi bài dùng lại chính mô hình `Task` và quy ước xử lý lỗi của bài trước. Trường hợp bạn đã có nền tảng sẵn và muốn giải quyết một nút thắt cụ thể, hãy chọn thẳng điểm vào phù hợp:
+
+- **Đang gặp lỗi parse JSON, vỡ dấu tiếng Việt hoặc không phân biệt nổi lỗi `422`/`503` với mất mạng:** Bắt đầu từ [HTTP và JSON](/docs/du-lieu-va-kien-truc/http-va-json/) để khóa chặt tầng gọi API và học cách test bằng `MockClient`.
+- **Phân vân nên lưu token, bộ lọc hay danh sách bản ghi vào đâu (hoặc cần nâng cấp `SharedPreferences` cũ):** Mở thẳng [Lưu trữ cục bộ](/docs/du-lieu-va-kien-truc/luu-tru-cuc-bo/).
+- **Code gọi API đang nằm lẫn trong `StatefulWidget`, khó tách test luồng `load`/`retry`/`refresh`:** Vào ngay [Repository và ViewModel](/docs/du-lieu-va-kien-truc/repository-va-view-model/), sau đó rà lại cách phân loại lỗi ở bài 1.
+- **Ứng dụng đã có API và kho cục bộ nhưng bị treo vòng xoay hoặc trắng màn hình khi sóng yếu:** Đọc [Cache và offline-first](/docs/du-lieu-va-kien-truc/cache-va-offline/) để áp dụng `stale-while-revalidate` và tránh bẫy `connectivity_plus`.
+
+Khi cần đối chiếu trực tiếp với khuyến nghị gốc của đội ngũ Flutter, bạn có thể tham khảo bốn tài liệu chính thức tương ứng với nhóm này: [Networking overview](https://docs.flutter.dev/data-and-backend/networking), [SQLite persistence cookbook](https://docs.flutter.dev/cookbook/persistence/sqlite), [Guide to app architecture](https://docs.flutter.dev/app-architecture/guide) và [Offline-first support](https://docs.flutter.dev/app-architecture/design-patterns/offline-first).
+
+## Lỗi dễ gặp khi thiết kế tầng dữ liệu
+
+<Callout type="warn" title="Bốn cái bẫy thường khiến tầng dữ liệu khó sửa về sau">
+  Phần lớn lỗi ở nhóm này không nằm ở cú pháp Dart, mà ở việc trộn sai ranh giới: để UI biết chi tiết HTTP, lưu sai loại kho trên máy, đánh đồng cache với dữ liệu gốc, hoặc tin rằng trạng thái Wi-Fi đồng nghĩa với việc gọi được máy chủ.
+</Callout>
+
+- **Gọi `http.get` và `jsonDecode` thẳng trong `Widget`:** Màn hình gắn chặt vào mạng thật, rất khó kiểm thử nhánh lỗi `422`/`503` hay `timeout`, và khi thêm cache cục bộ bạn buộc phải đập đi viết lại lớp giao diện.
+- **Nhồi mọi loại dữ liệu vào `SharedPreferences`:** Lưu token đăng nhập ở dạng văn bản thuần gây rủi ro bảo mật, còn lưu cả danh sách nhiệm vụ thành một chuỗi JSON dài buộc bạn phải ghi đè toàn bộ mỗi lần sửa một mục và mất luôn khả năng truy vấn hay nâng cấp schema.
+- **Lấy `LocalTaskCache` làm nguồn gốc tuyệt đối hoặc bỏ quên mốc tươi (`fetchedAtUtc`):** Không có TTL và chỉ báo `stale`, người dùng tưởng dữ liệu từ ba tiếng trước là mới nhất; ngược lại, nếu một lần làm mới nền lỗi mà lại xóa danh sách đang hiện để bật trang lỗi toàn màn hình, bạn phá hỏng luôn lợi ích của cache.
+- **Dùng `connectivity_plus` để chặn trước lệnh gọi API:** Thấy báo Wi-Fi không bảo đảm máy ra được Internet (chẳng hạn Wi-Fi sân bay có trang đăng nhập hoặc backend trả `503`), còn thấy báo `none` đôi khi chỉ là khoảnh khắc chuyển sóng. Hãy luôn gọi API có `timeout`, xử lý lỗi tại ranh giới request và chỉ dùng trạng thái kết nối làm tín hiệu gợi ý làm mới nền.
+- **Ép mọi màn hình nhỏ đều chia đủ bốn lớp ngay từ đầu:** Một màn hình cài đặt tĩnh chỉ bật tắt hai cờ trong `SharedPreferences` không cần thêm DTO hay tầng trung gian rườm rà. Hãy tách đủ lớp khi màn hình có logic bất đồng bộ phức tạp, nhiều nguồn dữ liệu hoặc cần kiểm thử độc lập.
+
+## Tự kiểm trước khi sang Tích hợp đa nền tảng
+
+Trước khi chuyển sang nhóm [Tích hợp đa nền tảng](/docs/da-nen-tang/), bạn hãy lấy một tính năng có thật trong ứng dụng mình đang xây (ví dụ danh sách đơn hàng hoặc ghi chú cá nhân) và tự rà năm mốc sau trên giấy hoặc sơ đồ ngắn:
+
+1. **Vẽ được đường đi một chiều của dữ liệu:** Bạn chỉ ra được chính xác lớp nào sở hữu `http.Client`, lớp nào parse JSON sang model an toàn kiểu, lớp nào giữ UI state và lớp nào chịu trách nhiệm gọi `dispose()` / `close()`.
+2. **Phân loại được từng mảnh dữ liệu trên thiết bị:** Mỗi trường bạn định lưu cục bộ đều đã được xếp đúng vào một trong bốn nhóm (preferences, file, SQLite hoặc kho bảo mật) kèm kế hoạch dọn dẹp khi người dùng đăng xuất.
+3. **Tách rạch ròi nguồn sự thật và bộ nhớ đệm:** Bạn giải thích được đâu là nguồn dữ liệu gốc của hệ thống, vì sao UI chỉ đọc qua Repository thay vì gọi thẳng API/cache, và màn hình sẽ hiển thị gì khi dữ liệu đã quá TTL mà lần làm mới nền thất bại.
+4. **Kiểm soát đủ ba nhóm lỗi I/O:** Bạn chỉ ra được ứng dụng phản ứng khác nhau thế nào giữa mất mạng/`timeout`, phản hồi `401`/`422`/`503`, và phản hồi `200 OK` nhưng sai kiểu trường JSON.
+5. **Chạy được bài test không cần mạng thật:** Ít nhất một luồng `load -> error -> retry` hoặc `stale -> refresh fail` có thể kiểm chứng trong vài mili-giây bằng `MockClient` hoặc `FakeRepository` mà không cần dựng máy chủ backend.
+
+## Bước tiếp theo
+
+Nếu đi theo đúng lộ trình của nhóm, hãy bắt đầu từ bài [HTTP và JSON](/docs/du-lieu-va-kien-truc/http-va-json/) để dựng tầng kết nối API có kiểm thử bằng `MockClient`, rồi lần lượt đi tiếp sang lưu trữ cục bộ, kiến trúc Repository/ViewModel và cache offline. Khi đã hoàn thành đủ năm mốc tự kiểm ở trên, bạn có thể chuyển sang nhóm **Tích hợp đa nền tảng** để xử lý plugin, platform channel và khác biệt giữa mobile, web và desktop.
+
+<Cards>
+  <Card
+    title="HTTP và JSON"
+    href="/docs/du-lieu-va-kien-truc/http-va-json/"
+    description="Bài 1 trong nhóm: tiêm http.Client, kiểm soát timeout/UTF-8, parse JSON an toàn và test bằng MockClient."
+  />
+  <Card
+    title="Repository và ViewModel"
+    href="/docs/du-lieu-va-kien-truc/repository-va-view-model/"
+    description="Bài 3 trong nhóm: tách UI khỏi nguồn I/O, chốt ranh giới sở hữu vòng đời và kiểm thử với FakeRepository."
+  />
+  <Card
+    title="Cache và offline-first"
+    href="/docs/du-lieu-va-kien-truc/cache-va-offline/"
+    description="Bài 4 trong nhóm: thiết kế stale-while-revalidate, xử lý refresh lỗi và tránh bẫy connectivity_plus."
+  />
+  <Card
+    title="Tích hợp đa nền tảng"
+    href="/docs/da-nen-tang/"
+    description="Nhóm kế tiếp: chọn plugin theo nền tảng, kết nối mã native và xử lý quyền, vòng đời, web/desktop."
+  />
+</Cards>

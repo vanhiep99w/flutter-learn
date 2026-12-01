@@ -3,8 +3,753 @@ title: "Kiểu dữ liệu và null safety"
 description: "Tìm hiểu type inference, giá trị nullable và cách thu hẹp kiểu."
 ---
 
-Tìm hiểu type inference, giá trị nullable và cách thu hẹp kiểu.
+Khi ứng dụng Flutter nhận một payload hồ sơ người dùng từ API (thường là `Map` giải mã từ JSON), dữ liệu hiếm khi gọn gàng như trên bản thiết kế. Trường `bio` có thể là `null`, `nickname` có thể không gửi về, còn `age` đôi khi lại thành chuỗi `'26'` thay vì số nguyên `26`. Nếu bạn dùng `dynamic` hoặc thêm `!` cho qua lỗi gạch đỏ của trình soạn thảo, chương trình biên dịch trơn tru nhưng sẽ văng lỗi ngay khi gặp một hồ sơ thiếu dữ liệu.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Bài này lấy đúng bài toán đọc và chuẩn hóa hồ sơ người dùng làm sợi chỉ xuyên suốt. Sau khi đọc xong, bạn sẽ biết cách chọn giữa `var`, `final` và khai báo kiểu tường minh, phân biệt `Object?` với `dynamic`, dùng flow promotion cùng các toán tử `?.`/`??` để xử lý dữ liệu thiếu, nhận diện rủi ro của `!`/`late`, và đọc hiểu mã lỗi từ `dart analyze`.
+
+<Callout type="info" title="Phạm vi và môi trường kiểm chứng">
+  Các ví dụ Dart CLI và kết quả `dart analyze` trong bài đã được chạy thực tế trên Dart SDK 3.14.0 (tương thích Dart 3.2 trở lên nhờ tính năng promote private `final` field). Bạn có thể chạy toàn bộ ví dụ bằng `dart analyze` và `dart run` mà không cần tạo project Flutter đầy đủ.
 </Callout>
+
+## Mục lục
+
+- [Bài toán đọc hồ sơ và vai trò của hệ thống kiểu](#bài-toán-đọc-hồ-sơ-và-vai-trò-của-hệ-thống-kiểu)
+- [Type inference với var, final và kiểu tĩnh](#type-inference-với-var-final-và-kiểu-tĩnh)
+  - [Khi nào chọn final, var hay khai báo kiểu tường minh](#khi-nào-chọn-final-var-hay-khai-báo-kiểu-tường-minh)
+  - [Bẫy khai báo var không có giá trị khởi tạo](#bẫy-khai-báo-var-không-có-giá-trị-khởi-tạo)
+- [Phân biệt Object?, Object và dynamic](#phân-biệt-object-object-và-dynamic)
+  - [Sơ đồ hệ phân cấp kiểu trong Sound Null Safety](#sơ-đồ-hệ-phân-cấp-kiểu-trong-sound-null-safety)
+  - [So sánh nhanh và nguyên tắc chọn kiểu](#so-sánh-nhanh-và-nguyên-tắc-chọn-kiểu)
+- [Nullable và non-nullable trong Sound Null Safety](#nullable-và-non-nullable-trong-sound-null-safety)
+- [Flow analysis và type promotion](#flow-analysis-và-type-promotion)
+  - [Thu hẹp kiểu khi đọc dữ liệu hồ sơ](#thu-hẹp-kiểu-khi-đọc-dữ-liệu-hồ-sơ)
+  - [Khi nào Dart không thể tự promote](#khi-nào-dart-không-thể-tự-promote)
+- [Toán tử null-aware để xử lý dữ liệu thiếu](#toán-tử-null-aware-để-xử-lý-dữ-liệu-thiếu)
+- [Rủi ro của toán tử khẳng định null và từ khóa late](#rủi-ro-của-toán-tử-khẳng-định-null-và-từ-khóa-late)
+  - [Toán tử khẳng định null và lỗi runtime](#toán-tử-khẳng-định-null-và-lỗi-runtime)
+  - [Từ khóa late và khởi tạo lười](#từ-khóa-late-và-khởi-tạo-lười)
+  - [So sánh cách viết rủi ro với cách viết null-safe](#so-sánh-cách-viết-rủi-ro-với-cách-viết-null-safe)
+- [Ví dụ Dart CLI hoàn chỉnh và dấu hiệu lỗi analyzer](#ví-dụ-dart-cli-hoàn-chỉnh-và-dấu-hiệu-lỗi-analyzer)
+  - [Chương trình đọc hồ sơ chạy được](#chương-trình-đọc-hồ-sơ-chạy-được)
+  - [Đọc mã lỗi từ dart analyze](#đọc-mã-lỗi-từ-dart-analyze)
+- [Lỗi dễ gặp khi làm việc với kiểu và null safety](#lỗi-dễ-gặp-khi-làm-việc-với-kiểu-và-null-safety)
+- [Bước tự kiểm](#bước-tự-kiểm)
+  - [Chạy thành công chương trình mẫu](#chạy-thành-công-chương-trình-mẫu)
+  - [Tự kích hoạt lỗi public field promotion](#tự-kích-hoạt-lỗi-public-field-promotion)
+  - [Thấy sự khác biệt giữa dynamic và Object?](#thấy-sự-khác-biệt-giữa-dynamic-và-object)
+- [Tài liệu tham khảo và bài tiếp theo](#tài-liệu-tham-khảo-và-bài-tiếp-theo)
+
+## Bài toán đọc hồ sơ và vai trò của hệ thống kiểu
+
+Giả sử ứng dụng của bạn vừa tải về hai bản ghi hồ sơ người dùng dưới dạng `Map`:
+
+```dart
+final completeRaw = <String, Object?>{
+  'id': 'u-01',
+  'displayName': '  Minh Anh  ',
+  'nickname': '  Mina ',
+  'bio': 'Lập trình viên Flutter',
+  'age': 26,
+  'socialLinks': {'github': '@mina-demo'},
+};
+
+final partialRaw = <String, Object?>{
+  'id': 'u-02',
+  'displayName': null,
+  'bio': '   ',
+  'age': '26', // API gửi nhầm chuỗi thay vì số nguyên
+};
+```
+
+Mục tiêu ở đây là biến hai map thô đó thành đối tượng `UserProfile` gọn gàng để màn hình Flutter hiển thị lời chào, tóm tắt `bio`, độ tuổi và tài khoản GitHub mà không bị văng lỗi lúc chạy.
+
+Để làm được việc đó một cách nhất quán, Dart dùng **static typing** (kiểm tra kiểu tĩnh lúc biên dịch) kết hợp với **sound null safety** (đảm bảo kiểu non-nullable không bao giờ chứa `null` lúc chạy). Thay vì chờ màn hình crash trên máy người dùng, Dart analyzer sẽ chặn trước những chỗ bạn quên kiểm tra `null` hoặc gán nhầm kiểu.
+
+## Type inference với var, final và kiểu tĩnh
+
+Nhiều bạn chuyển từ JavaScript sang thường hiểu nhầm `var` trong Dart là biến không cố định kiểu. Thực tế hoàn toàn ngược lại: Dart có kiểu tĩnh, còn `var` chỉ bật **type inference** — cơ chế để trình biên dịch tự suy luận kiểu cố định từ giá trị khởi tạo ở vế phải.
+
+Hãy xem đoạn khai báo thông tin hồ sơ sau:
+
+```dart
+var displayName = 'Minh Anh'; // Kiểu tĩnh được suy luận là String
+displayName = 'Hoàng Nam';    // Hợp lệ: vẫn là String
+// displayName = 42;          // Lỗi biên dịch: invalid_assignment
+
+final userId = 'u-01';        // Kiểu tĩnh là String, không thể gán lại
+const fallbackName = 'Người dùng mới'; // Hằng số biết ngay lúc biên dịch
+```
+
+Ở dòng đầu tiên, `displayName` bị khóa cứng ở kiểu `String` ngay khi gán `'Minh Anh'`. Bạn vẫn có thể gán lại chuỗi khác cho nó, nhưng gán số `42` vào sẽ bị analyzer từ chối ngay trước khi chương trình chạy.
+
+### Khi nào chọn final, var hay khai báo kiểu tường minh
+
+Bạn sẽ gặp bốn cách khai báo biến phổ biến trong Dart. Thay vì chọn theo cảm tính, mình khuyến nghị quy tắc mặc định sau:
+
+| Cách khai báo | Gán lại được? | Nên dùng khi nào |
+| --- | --- | --- |
+| `final x = ...` | Không | **Lựa chọn mặc định** cho hầu hết biến cục bộ và field chỉ gán một lần. |
+| `const x = ...` | Không | Giá trị cố định biết từ lúc biên dịch (chuỗi mặc định, số cấu hình, widget bất biến). |
+| `var x = ...` | Có | Biến cục bộ thật sự cần gán lại và kiểu vế phải đã hiển nhiên (như `var count = 0;`). |
+| `String? bio;` | Có | Biến khởi tạo là `null`, field của class, hoặc tham số/kiểu trả về của hàm công khai. |
+
+Ghi kiểu tường minh cho field và chữ ký hàm (parameter, return type) giúp người đọc hiểu ngay hợp đồng dữ liệu mà không phải dò vào thân hàm. Với biến cục bộ trong thân hàm, `final` kèm type inference giữ code ngắn mà vẫn giữ nguyên độ chặt của kiểu tĩnh.
+
+### Bẫy khai báo var không có giá trị khởi tạo
+
+Nếu bạn viết `var` mà bỏ trống vế phải, trình biên dịch không có dữ kiện nào để suy luận kiểu cụ thể nên sẽ gán kiểu **`dynamic`**.
+
+```dart
+void demoUninitializedVar() {
+  var nickname;        // Kiểu tĩnh là dynamic, không phải String?
+  nickname = 'Mina';
+  nickname = 42;       // Analyzer không báo lỗi
+  print(nickname.runtimeType); // In ra: int
+}
+```
+
+Đoạn code trên vượt qua `dart analyze` với 0 cảnh báo dù biến `nickname` đổi từ `String` sang `int`. Nguyên tắc rất đơn giản: **không bao giờ viết `var x;` không khởi tạo**. Nếu biến ban đầu chưa có giá trị, hãy khai báo tường minh kiểu nullable như `String? nickname;`.
+
+## Phân biệt Object?, Object và dynamic
+
+Khi giải mã JSON bằng `jsonDecode`, kết quả trả về có kiểu `dynamic`, và nhiều ví dụ cũ viết kiểu dữ liệu là `Map<String, dynamic>`. Điều này tiện lúc gõ ban đầu nhưng lại mở một lỗ hổng lớn ngay tại biên nhập dữ liệu.
+
+Hãy xem chuyện gì xảy ra nếu hồ sơ trả về `'displayName': 404` trong một `Map<String, dynamic>`:
+
+```dart
+void main() {
+  final Map<String, dynamic> raw = {'id': 'u-04', 'displayName': 404};
+  final name = raw['displayName']; // Kiểu tĩnh là dynamic
+  print(name.trim());              // dart analyze: 0 lỗi!
+}
+```
+
+Khi chạy chương trình trên bằng `dart run`, nó sập ngay với lỗi runtime:
+
+```text
+Unhandled exception:
+NoSuchMethodError: Class 'int' has no instance method 'trim'.
+Receiver: 404
+Tried calling: trim()
+```
+
+Lý do là `dynamic` không chỉ có nghĩa là "chứa được mọi giá trị" — nó còn **tắt kiểm tra member tĩnh** (static member checking) của Dart analyzer. Bạn gọi `name.trim()` hay thậm chí `name.khongTonTai()` thì analyzer vẫn im lặng để trình chạy tự gánh hậu quả.
+
+Ngược lại, `Object?` cũng chứa được mọi giá trị (kể cả `null`), nhưng **giữ nguyên kiểm tra tĩnh**. Vì `Object?` không có method `.trim()`, analyzer ép bạn phải kiểm tra kiểu bằng `is String` trước khi gọi.
+
+### Sơ đồ hệ phân cấp kiểu trong Sound Null Safety
+
+Để thấy rõ vị trí của `Object?`, `Object`, `Null` và `dynamic`, sơ đồ dưới đây đặt hệ phân cấp kiểu chuẩn bên cạnh cơ chế thoát kiểm tra của `dynamic`:
+
+```d2 title="Hệ phân cấp kiểu trong Sound Null Safety của Dart"
+direction: down
+
+hierarchy: Hệ phân cấp kiểm tra tĩnh {
+  object_nullable: "Object?\n(Top type: mọi giá trị + null)"
+  object_non_null: "Object\n(Mọi giá trị khác null)"
+  null_type: "Null\n(Chỉ chứa giá trị null)"
+  concrete: "String, int, UserProfile\n(Các kiểu non-nullable cụ thể)"
+  never_type: "Never\n(Bottom type: throw / không bao giờ trả về)"
+
+  object_nullable -> object_non_null: "Nhánh non-nullable"
+  object_nullable -> null_type: "Nhánh nullable"
+  object_non_null -> concrete: "Kế thừa"
+  concrete -> never_type: "Kiểu con của mọi kiểu"
+  null_type -> never_type: "Kiểu con của mọi kiểu"
+}
+
+escape: Tắt kiểm tra tĩnh {
+  dynamic_type: "dynamic\n(Chấp nhận mọi giá trị và mọi lời gọi method lúc biên dịch)"
+}
+
+hierarchy.object_nullable -- escape.dynamic_type: "Cùng chứa mọi giá trị,\nkhác nhau ở static check" {
+  style.stroke-dash: 4
+}
+```
+
+Trong hệ thống sound null safety, mọi kiểu khác `null` (như `String`, `int`, `UserProfile`) đều nằm dưới `Object`, còn riêng `Null` đứng thành một nhánh tách biệt. Chỉ khi bạn viết `Object?` — hợp của `Object` và `Null` — thì biến đó mới chấp nhận cả hai nhánh. Ở đáy sơ đồ, `Never` là kiểu biểu diễn những biểu thức không bao giờ kết thúc bình thường (ví dụ câu lệnh `throw`), giúp flow analysis biết chắc đoạn code phía sau nhánh `throw` sẽ không chạy tiếp.
+
+### So sánh nhanh và nguyên tắc chọn kiểu
+
+| Kiểu | Nhận `null`? | Gọi `.trim()` trực tiếp? | Khi nào phát hiện sai kiểu | Nên dùng khi nào |
+| --- | --- | --- | --- | --- |
+| `Object` | Không | Không (`undefined_method`) | Lúc biên dịch (`dart analyze`) | Nhận mọi đối tượng nhưng chắc chắn không `null`. |
+| `Object?` | Có | Không (`unchecked_use_of_nullable_value`) | Lúc biên dịch (`dart analyze`) | **Mặc định cho dữ liệu chưa biết rõ kiểu**, như `Map<String, Object?>` khi parse JSON. |
+| `dynamic` | Có | Có (bỏ qua kiểm tra) | Lúc chạy (`NoSuchMethodError` / `TypeError`) | Chỉ dùng khi buộc phải tương tác với API trả `dynamic`, và nên thu hẹp sang `Object?` hoặc model cụ thể ngay tại ranh giới. |
+
+Tóm lại: hễ cần một kiểu "chứa được mọi thứ" trong Dart hiện đại, hãy chọn **`Object?`**, đừng chọn `dynamic`.
+
+## Nullable và non-nullable trong Sound Null Safety
+
+Trước khi có null safety, mọi biến `String` đều ngầm cho phép chứa `null`, khiến lập trình viên phải đoán xem giá trị nào có thể rỗng. Với sound null safety, mặc định mọi kiểu đều là **non-nullable** (không được phép `null`). Muốn cho phép giá trị thiếu, bạn phải đánh dấu tường minh bằng hậu tố `?`:
+
+```dart
+String id = 'u-01';  // Non-nullable: chắc chắn luôn là một String hợp lệ
+String? bio;         // Nullable: tự động khởi tạo bằng null nếu không gán
+```
+
+Với biến non-nullable chưa khởi tạo ngay lúc khai báo, Dart không bắt bạn gán giá trị giả (như chuỗi rỗng `''`), miễn là mọi nhánh rẽ đều gán giá trị trước khi bạn đọc biến đó. Cơ chế này gọi là **definite assignment** (gán chắc chắn trên mọi đường chạy):
+
+```dart
+String resolveBadge(int? age) {
+  String badge; // Chưa gán ngay lúc khai báo, vẫn hợp lệ
+  if (age != null && age >= 18) {
+    badge = 'Thành viên xác thực';
+  } else {
+    badge = 'Thành viên cơ bản';
+  }
+  return badge; // Hợp lệ: cả hai nhánh if/else đều đã gán badge
+}
+```
+
+Nếu bạn bỏ nhánh `else`, Dart analyzer lập tức báo lỗi `not_assigned_potentially_non_nullable_local_variable` ngay tại dòng `return badge;`.
+
+Áp dụng vào bài toán hồ sơ `UserProfile`, bạn có thể diễn đạt thẳng quy tắc nghiệp vụ vào chữ ký kiểu:
+
+- `id` và `displayName` bắt buộc phải có khi hiển thị nên dùng `String` (non-nullable).
+- `bio`, `_nickname`, `age` và `socialLinks` là thông tin tùy chọn từ người dùng nên dùng `String?`, `int?` và `Map<String, String>?`.
+
+Khi model được thiết kế đúng như vậy, phần giao diện Flutter phía sau chỉ cần nhìn vào kiểu của từng field là biết ngay trường nào luôn sẵn sàng và trường nào cần fallback.
+
+## Flow analysis và type promotion
+
+Khai báo được `Object?` hay `String?` mới chỉ là nửa đầu câu chuyện. Nửa còn lại là cách làm việc với chúng mà không phải ép kiểu thủ công ở mọi dòng.
+
+Dart có bộ phân tích luồng điều khiển gọi là **flow analysis**. Khi bạn kiểm tra kiểu (`is String`, `is! String`) hoặc kiểm tra khác `null` (`!= null`, `== null` kèm `return`/`throw`), bộ phân tích sẽ tự động thu hẹp kiểu của biến từ rộng sang hẹp — ví dụ từ `Object?` hoặc `String?` lên `String`. Quá trình này gọi là **type promotion**.
+
+### Thu hẹp kiểu khi đọc dữ liệu hồ sơ
+
+Hãy đi từng bước qua hàm `parseProfile` và hai phương thức trong `UserProfile` để thấy chính xác dòng nào kích hoạt type promotion và tại sao field public phải xử lý khác field private:
+
+```code-walkthrough
+title: Flow analysis và type promotion khi đọc hồ sơ người dùng
+language: dart
+snapshots:
+  - id: parse-profile
+    title: parse_profile.dart
+    code: |-
+      UserProfile parseProfile(Map<String, Object?> raw) {
+        final rawId = raw['id'];
+        if (rawId is! String || rawId.trim().isEmpty) {
+          throw const FormatException('Thiếu hoặc sai kiểu trường "id".');
+        }
+
+        final rawName = raw['displayName'];
+        final displayName = (rawName is String && rawName.trim().isNotEmpty)
+            ? rawName.trim()
+            : 'Người dùng mới';
+
+        final rawBio = raw['bio'];
+        final bio = rawBio is String ? rawBio : null;
+
+        return UserProfile(
+          id: rawId.trim(),
+          displayName: displayName,
+          bio: bio,
+        );
+      }
+  - id: field-promotion
+    title: user_profile.dart
+    code: |-
+      class UserProfile {
+        final String displayName;
+        final String? bio;
+        final String? _nickname;
+
+        const UserProfile({
+          required this.displayName,
+          this.bio,
+          String? nickname,
+        }) : _nickname = nickname;
+
+        String buildGreeting() {
+          if (_nickname != null && _nickname.trim().isNotEmpty) {
+            return 'Xin chào, ${_nickname.trim()}!';
+          }
+          return 'Xin chào, $displayName!';
+        }
+
+        String formatBioSummary() {
+          final currentBio = bio;
+          if (currentBio == null || currentBio.trim().isEmpty) {
+            return 'Chưa cập nhật giới thiệu';
+          }
+          return currentBio.trim();
+        }
+      }
+steps:
+  - id: read-object-nullable
+    snapshot: parse-profile
+    title: Đọc trường thô có kiểu Object?
+    description: Vì raw là Map<String, Object?>, biến cục bộ rawId nhận kiểu tĩnh Object?. Bạn không thể gọi rawId.trim() ngay tại dòng 2.
+    ranges: [[1, 2]]
+  - id: guard-id
+    snapshot: parse-profile
+    title: Guard clause với is! String và throw
+    description: Nếu rawId không phải String thì nhánh if ném FormatException (kiểu Never). Nhờ short-circuiting của ||, vế phải rawId.trim().isEmpty chỉ chạy khi rawId đã là String.
+    ranges: [[3, 5]]
+  - id: fallback-name
+    snapshot: parse-profile
+    title: Promote ngay trong biểu thức điều kiện
+    description: Trong điều kiện rawName is String && rawName.trim().isNotEmpty, vế trái thu hẹp rawName thành String cho vế phải và nhánh true. Nếu thiếu hoặc sai kiểu, displayName nhận giá trị mặc định.
+    ranges: [[7, 13]]
+  - id: construct-safe
+    snapshot: parse-profile
+    title: Dùng biến đã promote không cần ép kiểu
+    description: Sau guard ở dòng 3-5, rawId mang kiểu String trong phần còn lại của hàm, nên rawId.trim() hợp lệ mà không cần ! hay as String.
+    ranges: [[15, 19]]
+  - id: private-final-promote
+    snapshot: field-promotion
+    title: Private final field tự promote từ Dart 3.2
+    description: _nickname là private final field (không có getter ngoài thư viện ghi đè được), nên sau _nickname != null bạn gọi thẳng _nickname.trim() được.
+    ranges: [[4, 4], [12, 16]]
+  - id: public-field-local
+    snapshot: field-promotion
+    title: Copy public final field ra biến cục bộ
+    description: bio là public final field nên subclass ở thư viện khác có thể override getter và trả về null giữa hai lần đọc. Gán sang biến cục bộ currentBio giữ cố định một lần đọc để Dart promote an toàn.
+    ranges: [[3, 3], [19, 25]]
+```
+
+Điểm dễ gây bất ngờ nhất cho người mới nằm ở bước 5 và bước 6: tại sao `_nickname` viết thẳng được `if (_nickname != null) _nickname.trim()`, còn `bio` (cũng `final String?`) lại phải gán qua `final currentBio = bio;`?
+
+### Khi nào Dart không thể tự promote
+
+Flow analysis chỉ promote khi nó **chứng minh chắc chắn** giá trị của biến không thể âm thầm đổi thành `null` giữa thời điểm kiểm tra và thời điểm sử dụng. Có ba tình huống phổ biến khiến Dart từ chối promote:
+
+1. **Public field hoặc non-final field của class:** Dù `bio` có từ khóa `final`, nó là property công khai nên một lớp con ở thư viện khác vẫn có thể khai báo `String? get bio => ...` trả về non-null ở lần đọc thứ nhất và `null` ở lần đọc thứ hai. (Riêng **private `final` field** như `_nickname` thì thư viện ngoài không override được, nên từ Dart 3.2 trở đi Dart cho phép promote trực tiếp miễn trong cùng library không có trường/getter nào trùng tên và không `final`.)
+2. **Biến top-level hoặc biến `static` có thể gán lại:** Một hàm bất kỳ gọi ở giữa có thể đổi giá trị biến toàn cục thành `null`.
+3. **Biến cục bộ bị gán lại trong nhánh hoặc bị bắt vào closure ghi đè:** Nếu có đoạn code gán `bio = null` ở nơi Dart không chứng minh được thứ tự thực thi, promotion bị hủy.
+
+Cách xử lý nhất quán cho cả ba trường hợp đều giống nhau: **gán giá trị vào một biến cục bộ `final`** (như `final currentBio = bio;`), rồi kiểm tra và dùng biến cục bộ đó. Cách viết này vừa giúp flow analysis promote được, vừa tránh đọc getter nhiều lần.
+
+## Toán tử null-aware để xử lý dữ liệu thiếu
+
+Không phải lúc nào bạn cũng cần viết một khối `if` dài chỉ để tính độ dài `bio` hay đọc một khóa trong `socialLinks`. Dart cung cấp bộ toán tử **null-aware** giúp viết ngắn mà vẫn giữ nguyên an toàn kiểu:
+
+```dart
+final int bioLength = profile.bio?.trim().length ?? 0;
+final String githubHandle = profile.socialLinks?['github'] ?? 'chưa liên kết';
+
+String? draftBio = profile.bio;
+draftBio ??= 'Chưa nhập giới thiệu'; // Chỉ gán nếu draftBio đang là null
+```
+
+Ở dòng đầu tiên có một cơ chế rất đáng nhớ là **null shorting** (ngắt chuỗi khi gặp `null`): nếu `profile.bio` là `null`, toán tử `?.` dừng ngay cả chuỗi gọi phía sau (`.trim().length`) và trả kết quả `null` thay vì cố gọi `.length` trên `null`. Sau đó toán tử `??` bắt giá trị `null` đó và thay bằng `0`, khiến kiểu cuối cùng của `bioLength` là `int` non-nullable.
+
+| Toán tử | Ví dụ với `UserProfile` | Ý nghĩa | Kiểu kết quả |
+| --- | --- | --- | --- |
+| `?.` | `profile.bio?.trim().length` | Gọi tiếp nếu khác `null`; gặp `null` thì ngắt chuỗi và trả `null`. | `int?` |
+| `?[]` | `profile.socialLinks?['github']` | Truy cập chỉ mục/khóa nếu map hoặc list khác `null`. | `String?` |
+| `??` | `bioLengthOrNull ?? 0` | Lấy vế trái nếu khác `null`, ngược lại dùng giá trị mặc định ở vế phải. | `int` (non-nullable nếu vế phải non-nullable) |
+| `??=` | `draftBio ??= 'Chưa nhập'` | Chỉ gán vế phải khi biến ở vế trái đang mang giá trị `null`. | Giữ nguyên kiểu biến (promote trong nhánh sau) |
+
+<Callout type="warn" title="Lưu ý khi dùng ?[] trên List">
+  Toán tử `?[]` chỉ bảo vệ khi bản thân `List?` hoặc `Map?` là `null`. Với `Map<String, String>?`, `socialLinks?['github']` luôn an toàn dù không có khóa `'github'` (trả về `null`). Nhưng với `List<String>?`, nếu list không `null` mà đang rỗng `[]`, gọi `tags?[0]` vẫn ném `RangeError` — lúc đó bạn cần kiểm tra `isNotEmpty` trước.
+</Callout>
+
+## Rủi ro của toán tử khẳng định null và từ khóa late
+
+Trong Dart có hai công cụ giúp bạn "cam kết bằng miệng" với trình biên dịch rằng dữ liệu chắc chắn hợp lệ: toán tử **`!`** (null assertion operator) và từ khóa **`late`**. Cả hai đều dời trách nhiệm kiểm tra từ lúc biên dịch sang lúc chạy — nghĩa là nếu cam kết sai, ứng dụng sẽ sập trên máy người dùng.
+
+### Toán tử khẳng định null và lỗi runtime
+
+Khi bạn viết `bio!.trim()`, bạn đang bảo Dart: "cứ coi `bio` là `String` đi, tôi đảm bảo lúc chạy nó không `null`". Nếu payload thực tế trả về `'bio': null`, chương trình vượt qua `dart analyze` êm ru rồi ném lỗi ngay lúc chạy:
+
+```dart
+void main() {
+  final Map<String, Object?> raw = {'id': 'u-03', 'bio': null};
+  final bio = raw['bio'] as String?;
+  print(bio!.trim());
+}
+```
+
+Output thực tế khi chạy bằng `dart run`:
+
+```text
+Unhandled exception:
+Null check operator used on a null value
+#0      main (file:///.../runtime_bang.dart:4:12)
+```
+
+Mình khuyên **tránh dùng `!` khi đọc dữ liệu đến từ ngoài ứng dụng** (API, JSON, local storage, input người dùng). Hãy dùng `if (x != null)` trên biến cục bộ, hoặc `?.` kết hợp `??`. Chỉ chấp nhận `!` ở tình huống cực hẹp khi logic nội bộ đảm bảo chắc chắn giá trị không thể `null` mà flow analysis không suy ra được — và nếu có thể gán ra biến cục bộ rồi check `!= null`, cách đó vẫn an toàn hơn.
+
+### Từ khóa late và khởi tạo lười
+
+Từ khóa `late` thực ra đảm nhiệm hai vai trò khác nhau mà người mới rất hay trộn lẫn:
+
+1. **Hứa sẽ gán giá trị sau (trước khi đọc):** Dùng cho biến non-nullable chưa có giá trị tại thời điểm khai báo hoặc constructor, ví dụ `AnimationController` hay `TextEditingController` trong Flutter được khởi tạo ở `initState()`. Nếu bạn quên gán trước khi đọc (hoặc có một nhánh thoát sớm bỏ qua bước gán), Dart ném `LateInitializationError`:
+
+```dart
+class ProfileSession {
+  late String currentUserId;
+
+  String label() => 'User: $currentUserId';
+}
+
+void main() {
+  final session = ProfileSession();
+  print(session.label()); // Chưa gán currentUserId -> LateInitializationError
+}
+```
+
+Output thực tế khi chạy bằng `dart run`:
+
+```text
+Unhandled exception:
+LateInitializationError: Field 'currentUserId' has not been initialized.
+#0      ProfileSession.currentUserId (file:///.../runtime_late.dart)
+#1      ProfileSession.label (file:///.../runtime_late.dart:4:29)
+```
+
+2. **Khởi tạo lười (lazy initialization):** Khi bạn viết `late final String summary = _buildHeavySummary();`, hàm `_buildHeavySummary()` chỉ chạy **đúng một lần vào lần đầu tiên** thuộc tính `summary` được đọc. Nếu chẳng ai đọc `summary`, hàm đó không bao giờ chạy.
+
+Điểm cần lưu ý thêm: với `late final` không có biểu thức khởi tạo, bạn chỉ được gán đúng một lần; gán lần thứ hai cũng sẽ ném `LateInitializationError`.
+
+**Khi nào không nên dùng `late`:** Đừng gắn `late` lên field của model chỉ để tắt lỗi analyzer khi dữ liệu từ API thực tế có thể thiếu. Nếu một hồ sơ có thể không có `bio`, kiểu đúng của nó là `String?`, không phải `late String`.
+
+### So sánh cách viết rủi ro với cách viết null-safe
+
+Đoạn diff dưới đây đối chiếu hai cách viết cùng một lớp đọc hồ sơ. Điểm nguy hiểm nằm ở chỗ **phiên bản bên "Trước" vượt qua `dart analyze` với 0 lỗi**, nhưng chỉ cần nhận payload `{'displayName': 'An'}` (thiếu `bio`), nó lập tức sập với `LateInitializationError: Field 'bio' has not been initialized.`. Nếu `displayName` là `null`, nó sập với lỗi toán tử `!`; còn nếu `displayName` là số `404`, nó sập với `NoSuchMethodError`.
+
+```code-diff
+title: Thay thế dynamic, ! và late bằng Object?, String? và flow promotion
+language: dart
+view: split
+before:
+  label: Rủi ro (0 lỗi analyze, 3 chỗ có thể crash)
+  code: |-
+    class ProfileModel {
+      late String displayName;
+      late String bio;
+
+      ProfileModel.fromRaw(Map<String, dynamic> raw) {
+        displayName = raw['displayName']!.trim();
+        if (raw['bio'] != null) {
+          bio = raw['bio'].trim();
+        }
+      }
+    }
+after:
+  label: Null-safe (kiểm soát thiếu và sai kiểu ngay lúc parse)
+  code: |-
+    class ProfileModel {
+      final String displayName;
+      final String? bio;
+
+      const ProfileModel({
+        required this.displayName,
+        this.bio,
+      });
+
+      factory ProfileModel.fromRaw(Map<String, Object?> raw) {
+        final rawName = raw['displayName'];
+        final name = (rawName is String && rawName.trim().isNotEmpty)
+            ? rawName.trim()
+            : 'Người dùng mới';
+
+        final rawBio = raw['bio'];
+        final cleanedBio = rawBio is String ? rawBio.trim() : null;
+
+        return ProfileModel(
+          displayName: name,
+          bio: (cleanedBio != null && cleanedBio.isNotEmpty) ? cleanedBio : null,
+        );
+      }
+    }
+```
+
+Đổi sang phiên bản bên "Sau" dài thêm vài dòng ở `factory`, nhưng đổi lại bạn khóa chặt toàn bộ dữ liệu bất định tại đúng một cửa vào. Toàn bộ phần UI đọc `ProfileModel` phía sau biết chắc `displayName` luôn là chuỗi không rỗng, còn `bio` chỉ có hai trạng thái rõ ràng: chuỗi đã cắt khoảng trắng hoặc `null`.
+
+## Ví dụ Dart CLI hoàn chỉnh và dấu hiệu lỗi analyzer
+
+Để tự tay kiểm chứng mọi cơ chế vừa học, bạn hãy chạy chương trình CLI độc lập dưới đây. Chương trình gom đủ `Object?`, `String?`, private `final` field promotion, public field copy sang biến cục bộ, `?.`, `?[]` và `??`.
+
+### Chương trình đọc hồ sơ chạy được
+
+Tạo file `profile_demo.dart` (cùng một file `pubspec.yaml` tối thiểu khai báo `environment: { sdk: ^3.5.0 }`):
+
+```dart
+class UserProfile {
+  final String id;
+  final String displayName;
+  final String? bio;
+  final String? _nickname;
+  final int? age;
+  final Map<String, String>? socialLinks;
+
+  const UserProfile({
+    required this.id,
+    required this.displayName,
+    this.bio,
+    String? nickname,
+    this.age,
+    this.socialLinks,
+  }) : _nickname = nickname;
+
+  String buildGreeting() {
+    // Private final field (Dart >= 3.2) được flow analysis tự promote:
+    if (_nickname != null && _nickname.trim().isNotEmpty) {
+      return 'Xin chào, ${_nickname.trim()}!';
+    }
+    return 'Xin chào, $displayName!';
+  }
+
+  String formatBioSummary() {
+    // Public final field cần gán vào biến cục bộ trước khi thu hẹp kiểu:
+    final currentBio = bio;
+    if (currentBio == null || currentBio.trim().isEmpty) {
+      return 'Chưa cập nhật giới thiệu';
+    }
+    return currentBio.trim();
+  }
+}
+
+UserProfile parseProfile(Map<String, Object?> raw) {
+  final rawId = raw['id'];
+  if (rawId is! String || rawId.trim().isEmpty) {
+    throw const FormatException('Thiếu hoặc sai kiểu trường "id".');
+  }
+
+  final rawName = raw['displayName'];
+  final displayName = (rawName is String && rawName.trim().isNotEmpty)
+      ? rawName.trim()
+      : 'Người dùng mới';
+
+  final rawBio = raw['bio'];
+  final bio = rawBio is String ? rawBio : null;
+
+  final rawNickname = raw['nickname'];
+  final nickname = rawNickname is String ? rawNickname : null;
+
+  final rawAge = raw['age'];
+  final age = rawAge is int ? rawAge : null;
+
+  final rawLinks = raw['socialLinks'];
+  Map<String, String>? socialLinks;
+  if (rawLinks is Map) {
+    final cleaned = <String, String>{};
+    for (final entry in rawLinks.entries) {
+      final key = entry.key;
+      final value = entry.value;
+      if (key is String && value is String) {
+        cleaned[key] = value;
+      }
+    }
+    socialLinks = cleaned;
+  }
+
+  return UserProfile(
+    id: rawId.trim(),
+    displayName: displayName,
+    bio: bio,
+    nickname: nickname,
+    age: age,
+    socialLinks: socialLinks,
+  );
+}
+
+void main() {
+  final samples = <Map<String, Object?>>[
+    {
+      'id': 'u-01',
+      'displayName': '  Minh Anh  ',
+      'nickname': '  Mina ',
+      'bio': 'Lập trình viên Flutter',
+      'age': 26,
+      'socialLinks': {'github': '@mina-demo'},
+    },
+    {
+      'id': 'u-02',
+      'displayName': null,
+      'bio': '   ',
+      'age': '26',
+    },
+  ];
+
+  for (final raw in samples) {
+    final profile = parseProfile(raw);
+    final bioLength = profile.bio?.trim().length ?? 0;
+    final githubHandle = profile.socialLinks?['github'] ?? 'chưa liên kết';
+    final ageLabel = profile.age != null ? '${profile.age} tuổi' : 'Chưa rõ tuổi';
+
+    print('--- ${profile.id} ---');
+    print(profile.buildGreeting());
+    print('Bio ($bioLength ký tự): ${profile.formatBioSummary()}');
+    print('Tuổi: $ageLabel | GitHub: $githubHandle');
+  }
+}
+```
+
+### Đọc mã lỗi từ dart analyze
+
+Bây giờ hãy đối chiếu kết quả chạy `profile_demo.dart` với một file mẫu `profile_errors.dart` cố ý gom các lỗi null safety phổ biến nhất:
+
+```dart
+class ProfileDraft {
+  final String? bio;
+  ProfileDraft(this.bio);
+
+  String badFieldPromotion() {
+    if (bio != null) {
+      return bio.trim(); // Lỗi: public field không tự promote
+    }
+    return '';
+  }
+}
+
+void checkDiagnostics(Map<String, Object?> raw) {
+  String name = raw['displayName']; // Lỗi: Object? -> String
+  print(name);
+
+  String? nickname;
+  print(nickname.trim()); // Lỗi: gọi method trên String?
+
+  String city;
+  print(city); // Lỗi: chưa gán giá trị cho non-nullable
+
+  const String fixedRole = 'member';
+  print(fixedRole!); // Cảnh báo: ! dư thừa
+  print(fixedRole ?? 'guest'); // Cảnh báo: vế phải không bao giờ chạy
+}
+```
+
+Phiên terminal dưới đây ghi lại đúng kết quả quan sát được khi chạy `dart analyze` và `dart run` trên Dart SDK 3.14.0:
+
+```terminal-session
+title: Kiểm tra phân tích tĩnh và chạy ví dụ hồ sơ bằng Dart CLI
+description: Kết quả thực tế quan sát trên Dart SDK 3.14.0 trong thư mục dự án tạm có pubspec.yaml (sdk ^3.5.0).
+context:
+  kind: local
+  label: Dart 3.14.0
+  cwd: ~/profile_null_safety_demo
+steps:
+  - id: analyze-ok
+    title: Phân tích file đúng chuẩn null safety
+    command: dart analyze profile_demo.dart
+    outputs:
+      - stream: stdout
+        text: |-
+          Analyzing profile_demo.dart...
+          No issues found!
+    expected: Không có lỗi hay cảnh báo phân tích tĩnh nào.
+    exitCode: 0
+  - id: run-ok
+    title: Chạy ví dụ với cả hồ sơ đầy đủ và hồ sơ thiếu trường
+    command: dart run profile_demo.dart
+    outputs:
+      - stream: stdout
+        text: |-
+          --- u-01 ---
+          Xin chào, Mina!
+          Bio (22 ký tự): Lập trình viên Flutter
+          Tuổi: 26 tuổi | GitHub: @mina-demo
+          --- u-02 ---
+          Xin chào, Người dùng mới!
+          Bio (0 ký tự): Chưa cập nhật giới thiệu
+          Tuổi: Chưa rõ tuổi | GitHub: chưa liên kết
+    expected: Hồ sơ u-02 thiếu displayName, bio chỉ có khoảng trắng và age sai kiểu vẫn hiển thị fallback an toàn.
+    exitCode: 0
+  - id: analyze-errors
+    title: Quan sát mã lỗi analyzer khi vi phạm null safety
+    command: dart analyze profile_errors.dart
+    outputs:
+      - stream: stdout
+        text: |-
+          Analyzing profile_errors.dart...
+
+            error - profile_errors.dart:7:18 - The method 'trim' can't be unconditionally invoked because the receiver can be 'null'. Try making the call conditional (using '?.') or adding a null check to the target ('!'). - unchecked_use_of_nullable_value
+                     - 'bio' refers to a public property so it couldn't be promoted.  See https://dart.dev/go/non-promo-public-field at profile_errors.dart:2:17.
+            error - profile_errors.dart:14:17 - A value of type 'Object?' can't be assigned to a variable of type 'String'. Try changing the type of the variable, or casting the right-hand type to 'String'. - invalid_assignment
+            error - profile_errors.dart:18:18 - The method 'trim' can't be unconditionally invoked because the receiver can be 'null'. Try making the call conditional (using '?.') or adding a null check to the target ('!'). - unchecked_use_of_nullable_value
+            error - profile_errors.dart:21:9 - The non-nullable local variable 'city' must be assigned before it can be used. Try giving it an initializer expression, or ensure that it's assigned on every execution path. - not_assigned_potentially_non_nullable_local_variable
+          warning - profile_errors.dart:24:18 - The '!' will have no effect because the receiver can't be null. Try removing the '!' operator. - unnecessary_non_null_assertion
+          warning - profile_errors.dart:25:22 - The left operand can't be null, so the right operand is never executed. Try removing the operator and the right operand. - dead_null_aware_expression
+
+          6 issues found.
+        annotations:
+          - id: public-field-hint
+            title: Gợi ý lý do không promote được public field
+            description: Analyzer nêu rõ bio là public property nên không thể promote dù đã có if (bio != null).
+            ranges: [[3, 4]]
+          - id: assignment-error
+            title: Chặn gán Object? vào String
+            description: Khác với dynamic, Object? bị chặn ngay lúc phân tích tĩnh thay vì để lỗi lúc chạy.
+            ranges: [[5, 5]]
+    expected: Exit code khác 0 (3) và liệt kê rõ mã lỗi ở cuối mỗi dòng để tra cứu nhanh.
+    exitCode: 3
+```
+
+Khi nhìn thấy báo lỗi trong IDE hoặc terminal, bạn chỉ cần đọc phần mã ở cuối dòng để quyết định cách sửa đúng:
+
+| Mã lỗi / cảnh báo của analyzer | Ý nghĩa | Cách sửa ưu tiên |
+| --- | --- | --- |
+| `unchecked_use_of_nullable_value` | Gọi method/property trực tiếp trên biến có thể `null` (hoặc public field chưa copy ra biến cục bộ). | Dùng `?.`/`??`, hoặc gán ra biến cục bộ `final v = field;` rồi kiểm tra `if (v != null)`. Tránh nhét `!` theo phản xạ. |
+| `invalid_assignment` | Gán giá trị kiểu rộng hơn hoặc khác kiểu (như `Object?` hay `String?`) vào biến kiểu hẹp hơn (`String`). | Kiểm tra `is String` hoặc cung cấp giá trị mặc định bằng `??`. |
+| `not_assigned_potentially_non_nullable_local_variable` | Có ít nhất một nhánh thực thi đọc biến non-nullable khi biến chưa được gán. | Khởi tạo giá trị ban đầu, bổ sung nhánh `else`, hoặc đổi sang `T?` nếu thiếu giá trị là hợp lệ. |
+| `undefined_method` | Gọi method không tồn tại trên kiểu tĩnh hiện tại (ví dụ gọi `.toUpperCase()` trên `Object`). | Thu hẹp kiểu bằng `is String` trước khi gọi. |
+| `unnecessary_non_null_assertion` | Dùng `!` trên biểu thức đã chắc chắn không `null`. | Xóa dấu `!` dư thừa. |
+| `dead_null_aware_expression` | Dùng `??` trên vế trái không bao giờ `null` nên vế phải là code chết. | Xóa `??` và vế phải, hoặc kiểm tra xem bạn có khai báo nhầm kiểu non-nullable hay không. |
+
+## Lỗi dễ gặp khi làm việc với kiểu và null safety
+
+1. **Dùng `as String` trực tiếp thay vì `is String` khi đọc map thô:** Viết `raw['displayName'] as String` sẽ biên dịch không lỗi, nhưng ném `TypeError` ngay lập tức nếu giá trị là `null` hoặc là `int`. Chỉ dùng `as` khi bạn thật sự muốn ném ngoại lệ ở sai kiểu; với dữ liệu hồ sơ có thể thiếu, `is String` hoặc pattern matching luôn an toàn hơn.
+2. **Bấm quick-fix thêm `!` mỗi khi IDE gợi ý:** Thông báo lỗi của analyzer thường gợi ý cả `?.` lẫn `!`. Nếu bạn bấm chọn thêm `!` cho xong gạch đỏ, bạn đã tự tay vô hiệu hóa lớp bảo vệ của null safety.
+3. **Khai báo `var x;` không khởi tạo:** Như đã chứng minh ở trên, biến đó thành `dynamic` và bỏ qua kiểm tra kiểu. Luôn khởi tạo ngay hoặc ghi kiểu tường minh `String? x;`.
+4. **Dùng `late` để "chữa cháy" trường tùy chọn:** Nếu trường dữ liệu có thể không tồn tại trong một số trạng thái của ứng dụng, hãy mô hình hóa nó là `T?` thay vì dùng `late T` rồi đi săn `LateInitializationError` sau này.
+5. **Kiểm tra `if (profile.bio != null)` rồi gọi `profile.bio.trim()`:** Nhớ quy tắc promotion cho public field — gán `final bio = profile.bio;` trước khi kiểm tra để vừa gọn vừa không đọc getter hai lần.
+
+## Bước tự kiểm
+
+Hãy thực hành nhanh 3 bước sau trong một thư mục tạm ngoài dự án chính để chắc chắn bạn nắm được hành vi thực tế của analyzer:
+
+<Steps>
+<Step>
+
+### Chạy thành công chương trình mẫu
+
+Tạo thư mục tạm có `pubspec.yaml` (`environment: { sdk: ^3.5.0 }`) và lưu đoạn code `profile_demo.dart` ở trên. Chạy `dart analyze profile_demo.dart` và `dart run profile_demo.dart`. Thành công khi analyzer báo `No issues found!` và output in đủ hai hồ sơ `u-01`, `u-02` không ném ngoại lệ.
+
+</Step>
+<Step>
+
+### Tự kích hoạt lỗi public field promotion
+
+Trong `formatBioSummary()`, thử xóa dòng `final currentBio = bio;` và đổi điều kiện thành `if (bio == null || bio.trim().isEmpty)` rồi gọi `return bio.trim();`. Chạy lại `dart analyze profile_demo.dart` và xác nhận analyzer báo `unchecked_use_of_nullable_value` kèm dòng giải thích `public property so it couldn't be promoted`. Sau đó hoàn tác lại dùng biến cục bộ.
+
+</Step>
+<Step>
+
+### Thấy sự khác biệt giữa dynamic và Object?
+
+Trong một file thử nghiệm riêng, khai báo `final Map<String, dynamic> raw = {'displayName': 404};` rồi gọi `print(raw['displayName'].trim());`. Chạy `dart analyze` (0 lỗi) rồi chạy `dart run` để thấy `NoSuchMethodError`. Tiếp theo đổi `dynamic` thành `Object?` và chạy lại `dart analyze` — bạn sẽ thấy lỗi bị chặn ngay từ bước phân tích tĩnh.
+
+</Step>
+</Steps>
+
+## Tài liệu tham khảo và bài tiếp theo
+
+Nguồn chính thức để tra cứu sâu hơn về hệ thống kiểu và danh mục mã lỗi của Dart:
+
+- [Sound null safety — dart.dev](https://dart.dev/null-safety)
+- [Understanding null safety — dart.dev](https://dart.dev/null-safety/understanding-null-safety)
+- [The Dart type system — dart.dev](https://dart.dev/language/type-system)
+- [Variables — dart.dev](https://dart.dev/language/variables)
+- [Diagnostic messages — dart.dev](https://dart.dev/tools/diagnostics)
+
+<Cards>
+  <Card
+    title="Hàm và collections"
+    href="/docs/dart/ham-va-collections/"
+    description="Dùng tham số có tên, required, hàm bậc cao và thao tác an toàn với List, Set, Map."
+  />
+  <Card
+    title="Lớp, generics và mixins"
+    href="/docs/dart/lop-generics-va-mixins/"
+    description="Thiết kế model dữ liệu bằng constructor, interface, generics và mixins."
+  />
+  <Card
+    title="Records, patterns và sealed classes"
+    href="/docs/dart/records-va-patterns/"
+    description="Dùng pattern matching để giải nén và kiểm tra kiểu payload gọn hơn nhiều so với chuỗi if-is."
+  />
+</Cards>

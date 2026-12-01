@@ -3,8 +3,562 @@ title: "Triển khai web và đóng gói desktop"
 description: "Chuẩn bị artifact tĩnh cho web và gói cài đặt theo hệ điều hành desktop."
 ---
 
-Chuẩn bị artifact tĩnh cho web và gói cài đặt theo hệ điều hành desktop.
+Ứng dụng **TaskBoard** của bạn đã chạy ổn trên trình duyệt và máy tính khi thử bằng `flutter run`, nhưng vừa chuyển sang bước bàn giao cho người dùng thật thì hàng loạt vấn đề phát hành mới lộ ra. Bản Web đẩy lên đường dẫn con `/taskboard/` chỉ hiện trang trắng vì trình duyệt tìm sai tệp `flutter_bootstrap.js`; người dùng bấm F5 ở `/taskboard/tasks/42` bị trả 404 hoặc tệ hơn là một tệp ảnh thiếu lại nhận về `200 text/html`; sau đợt phát hành mới, trình duyệt vẫn giữ bản cũ vì cache header không khớp. Ở phía máy tính, có người nén thẳng tệp `.exe` hoặc gửi thư mục `build/` đi cài thử trên máy sạch thì ứng dụng báo thiếu DLL, bị Windows SmartScreen hoặc macOS Gatekeeper chặn đứng.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Bài này nối tiếp phần xử lý mã nguồn đa nền tảng ở bài [Flutter trên web và desktop](/docs/da-nen-tang/web-va-desktop/) và quy trình môi trường ở bài [Flavors và CI](/docs/kiem-thu-va-phat-hanh/flavors-va-ci/). Bạn sẽ biết chính xác `flutter build` tạo ra gì ở mỗi hệ điều hành, cách tách rạch ròi **bản build thô (raw bundle)** với **bộ cài phát hành (installer)**, cách cấu hình static hosting/base path/SPA rewrite/cache cho Web, cách đóng gói và ký số Desktop theo từng nền tảng, cùng một smoke checklist kiểm chứng trước khi bàn giao.
+
+<Callout type="info" title="Phạm vi và mức độ kiểm chứng">
+  Các lệnh `flutter build web --release`, `flutter build web --release --wasm --base-href /taskboard/ --web-content-hash`, nội dung `build/web/index.html`, `build/web/precache_manifest.json`, `build/web/version.json` và danh sách cờ `flutter build {web,linux,windows} --help` đã được chạy kiểm chứng cục bộ trên **Flutter 3.50.1** và **Dart 3.14.0** (Ubuntu Linux x64) trong một dự án tạm riêng ngoài repo. Máy kiểm chứng không cài toolchain C++ cho Linux desktop (`clang++`, `cmake`, `ninja`, `pkg-config`) và không phải host macOS/Windows, nên các lệnh build, đóng gói và ký số Desktop cùng cấu hình máy chủ tĩnh trong bài được đối chiếu từ tài liệu chính thức của Flutter 3.50 và trình bày dưới dạng mẫu hướng dẫn — bài viết không chạy deploy thật lên hosting hay kho ứng dụng.
 </Callout>
+
+## Mục lục
+
+- [Phân biệt đầu ra build Web và Desktop theo hệ điều hành host](#phân-biệt-đầu-ra-build-web-và-desktop-theo-hệ-điều-hành-host)
+  - [Vì sao build Web chạy ở mọi máy còn Desktop bị khóa theo host](#vì-sao-build-web-chạy-ở-mọi-máy-còn-desktop-bị-khóa-theo-host)
+  - [Ranh giới giữa bản build thô và bộ cài phát hành](#ranh-giới-giữa-bản-build-thô-và-bộ-cài-phát-hành)
+- [Chuẩn bị artifact tĩnh cho Flutter Web](#chuẩn-bị-artifact-tĩnh-cho-flutter-web)
+  - [Cấu trúc thư mục build web và chế độ JS so với Wasm](#cấu-trúc-thư-mục-build-web-và-chế-độ-js-so-với-wasm)
+  - [Chống lệch cache với web content hash và overlay deployment](#chống-lệch-cache-với-web-content-hash-và-overlay-deployment)
+  - [Cấu hình base href và static assets url khi chạy dưới đường dẫn con](#cấu-hình-base-href-và-static-assets-url-khi-chạy-dưới-đường-dẫn-con)
+- [Cấu hình static hosting, SPA rewrite và HTTP header cho Web](#cấu-hình-static-hosting-spa-rewrite-và-http-header-cho-web)
+  - [Kiểm chứng bộ HTTP header cho HTML, asset có hash và đường dẫn lỗi](#kiểm-chứng-bộ-http-header-cho-html-asset-có-hash-và-đường-dẫn-lỗi)
+  - [Cấu hình mẫu theo máy chủ tĩnh phổ biến](#cấu-hình-mẫu-theo-máy-chủ-tĩnh-phổ-biến)
+  - [Header COOP và COEP khi triển khai WebAssembly đa luồng](#header-coop-và-coep-khi-triển-khai-webassembly-đa-luồng)
+- [Đóng gói bộ cài và ký số Desktop theo từng hệ điều hành](#đóng-gói-bộ-cài-và-ký-số-desktop-theo-từng-hệ-điều-hành)
+  - [Tổng quan định dạng bộ cài và cơ chế tin cậy theo nền tảng](#tổng-quan-định-dạng-bộ-cài-và-cơ-chế-tin-cậy-theo-nền-tảng)
+  - [Quy trình đóng gói và ký số trên macOS, Windows và Linux](#quy-trình-đóng-gói-và-ký-số-trên-macos-windows-và-linux)
+- [Những lỗi dễ gặp khi phát hành Web và Desktop](#những-lỗi-dễ-gặp-khi-phát-hành-web-và-desktop)
+- [Bước tự kiểm và smoke checklist trước khi bàn giao](#bước-tự-kiểm-và-smoke-checklist-trước-khi-bàn-giao)
+  - [Kiểm chứng cục bộ artifact build web](#kiểm-chứng-cục-bộ-artifact-build-web)
+  - [Smoke checklist cho bản phát hành Web](#smoke-checklist-cho-bản-phát-hành-web)
+  - [Smoke checklist cho gói cài đặt Desktop](#smoke-checklist-cho-gói-cài-đặt-desktop)
+- [Tài liệu tham khảo và bước tiếp theo](#tài-liệu-tham-khảo-và-bước-tiếp-theo)
+
+## Phân biệt đầu ra build Web và Desktop theo hệ điều hành host
+
+Trước khi viết pipeline phát hành cho **TaskBoard**, bạn cần chốt hai sự thật vận hành: **máy nào build được nền tảng nào** và **lệnh `flutter build` dừng lại ở bước nào**. Nhầm một trong hai điều này thường dẫn tới thiết kế CI sai runner hoặc giao nhầm thư mục chạy thử thay vì gói cài đặt hoàn chỉnh.
+
+### Vì sao build Web chạy ở mọi máy còn Desktop bị khóa theo host
+
+`flutter build web` chỉ biên dịch mã Dart sang JavaScript (`dart2js`) hoặc WebAssembly (`dart2wasm`) và chép tài nguyên vào `build/web/`. Toàn bộ quá trình nằm trong bộ công cụ Dart/Flutter nên bạn chạy lệnh này trên Linux, macOS hay Windows đều có thể tạo một gói tệp tĩnh. Nếu pipeline chỉ cần build Web, runner Linux là một lựa chọn đơn giản.
+
+Ngược lại, Flutter Desktop **không hỗ trợ biên dịch chéo giữa các hệ điều hành khác nhau** (cross-OS compilation). Mỗi nền tảng desktop phải liên kết trực tiếp với trình biên dịch và SDK native của chính hệ điều hành đó:
+
+- **macOS** cần máy macOS có Xcode để biên dịch runner và tạo `.app` bundle. [Swift Package Manager là mặc định từ Flutter 3.44](https://docs.flutter.dev/packages-and-plugins/swift-package-manager/for-app-developers); chỉ cần CocoaPods nếu dependency còn dùng nó. Trên host Linux, lệnh `flutter build --help` thậm chí không liệt kê lệnh con `macos`.
+- **Windows** cần máy Windows cài Visual Studio với gói *Desktop development with C++* và CMake để biên dịch Win32 C++ runner.
+- **Linux** cần máy Linux có `clang++`, `cmake`, `ninja`, `pkg-config` và thư viện phát triển GTK 3. Riêng Linux cho phép đổi kiến trúc CPU đích trên cùng host Linux qua `--target-platform` (`linux-x64`, `linux-arm64`, `linux-riscv64`) kèm `--target-sysroot`, nhưng vẫn phải chạy trên host Linux.
+
+### Ranh giới giữa bản build thô và bộ cài phát hành
+
+Điểm dễ gây nhầm nhất cho người mới phát hành Flutter Desktop là **coi đầu ra của `flutter build macos`, `flutter build windows` hay `flutter build linux` là bộ cài đặt (installer)**. Thực tế không phải vậy.
+
+Lệnh `flutter build <desktop>` chỉ tạo ra **bản build thô có thể chạy được (raw runnable bundle)**: gồm tệp thực thi native, Flutter engine, thư viện động (`.dll`, `.so`, `.framework`) và mã ứng dụng đã biên dịch cùng tài nguyên. Windows và Linux đặt tài nguyên vào `data/`; macOS bố trí tệp trong cấu trúc `.app`. Nó **chưa** tạo lối tắt Start Menu, chưa khai báo gói phụ thuộc hệ thống, chưa bọc thành trình cài đặt quen thuộc cho người dùng cuối, và chưa hoàn tất bước ký số/công chứng để vượt qua cơ chế bảo vệ của hệ điều hành.
+
+Sơ đồ dưới đây tách rõ ranh giới ba tầng — máy chủ build, đầu ra build thô, và bước đóng gói/phân phối cuối — cho cả Web lẫn ba hệ điều hành Desktop.
+
+```d2 title="Phân tách host build, bản build thô và tầng phát hành giữa Web và Desktop"
+direction: right
+
+hosts: "1. Hệ điều hành host build" {
+  any_os: "Linux / macOS / Windows\n(khuyến nghị Linux trên CI)"
+  mac_host: "macOS host + Xcode"
+  win_host: "Windows host + Visual Studio C++"
+  linux_host: "Linux host + clang/CMake/GTK3"
+}
+
+raw: "2. Đầu ra flutter build (KHÔNG phải installer)" {
+  web_out: "build/web/\nindex.html, flutter_bootstrap.js,\nmain.dart.*, assets/"
+  mac_out: "build/macos/Build/Products/Release/\nTaskBoard.app (bundle thô)"
+  win_out: "build/windows/x64/runner/Release/\ntaskboard.exe + *.dll + data/"
+  linux_out: "build/linux/x64/release/bundle/\ntaskboard + lib/*.so + data/"
+}
+
+dist: "3. Đóng gói, ký số & phát hành" {
+  web_dist: "Static Host / CDN\n(--base-href, SPA rewrite,\nCache-Control, COOP/COEP)"
+  mac_dist: ".pkg (Mac App Store)\nhoặc .dmg/.pkg đã ký Developer ID\n+ Notarization (xcrun notarytool)"
+  win_dist: ".msix (Microsoft Store hoặc ký .pfx)\nhoặc Inno Setup / WiX .exe/.msi\n+ Authenticode signing"
+  linux_dist: "Snap (.snap) trên Snap Store\nhoặc .deb / .rpm / Flatpak / AppImage\n+ kiểm tra ldd & chữ ký GPG"
+}
+
+hosts.any_os -> raw.web_out: "flutter build web"
+hosts.mac_host -> raw.mac_out: "flutter build macos --release"
+hosts.win_host -> raw.win_out: "flutter build windows --release"
+hosts.linux_host -> raw.linux_out: "flutter build linux --release"
+
+raw.web_out -> dist.web_dist: "Upload artifact tĩnh"
+raw.mac_out -> dist.mac_dist: "Archive / productbuild / create-dmg"
+raw.win_out -> dist.win_dist: "Thêm VC++ DLL -> msix / Inno Setup"
+raw.linux_out -> dist.linux_dist: "Snapcraft / dpkg / Flatpak"
+```
+
+Nhìn theo ba cột trên, bạn sẽ thấy vì sao một pipeline phát hành đa nền tảng cần tách rõ **job build** và **job đóng gói/ký số**: Web dừng ở bước upload thư mục tĩnh cùng cấu hình máy chủ, còn mỗi nền tảng Desktop bắt buộc thêm công đoạn đóng gói bộ cài và xác thực chữ ký riêng trên đúng hệ điều hành tương ứng.
+
+## Chuẩn bị artifact tĩnh cho Flutter Web
+
+Với **TaskBoard** bản Web, toàn bộ những gì máy chủ tĩnh cần chỉ nằm trong thư mục `build/web/`. Tuy nhiên, chạy trần `flutter build web` mà không hiểu các cờ biên dịch mới trên Flutter 3.50 rất dễ làm ứng dụng bị lỗi cache sau deploy hoặc rơi vào chế độ tải chậm hơn cần thiết.
+
+### Cấu trúc thư mục build web và chế độ JS so với Wasm
+
+Khi chạy `flutter build web --release`, Flutter mặc định biên dịch sang JavaScript (`dart2js`) ở mức tối ưu `-O4` có rút gọn tên ký hiệu (minify) và tỉa bỏ icon font không dùng (`--tree-shake-icons`). Trên Flutter 3.50, lệnh này còn chạy kèm kiểm tra thử `--wasm-dry-run` để báo sớm xem các phụ thuộc của bạn đã tương thích WebAssembly hay chưa.
+
+Khi bạn thêm cờ `--wasm`, Flutter **không** bỏ qua JavaScript. Thay vào đó, công cụ tạo một **gói đích kép (dual-target bundle)** ngay trong `build/web/`:
+
+- **Nhánh WebAssembly (`dart2wasm`)**: sinh `main.dart.wasm` và module nạp JS đi kèm `main.dart.mjs`, ghép với bộ dựng hình Skwasm.
+- **Nhánh dự phòng JavaScript (`dart2js`)**: vẫn sinh `main.dart.js` ghép với CanvasKit.
+
+Lúc người dùng mở trang, `flutter_bootstrap.js` tự kiểm tra năng lực WebAssembly của trình duyệt (WasmGC, JS String Builtins, Exception Handling) và cấu hình `wasmAllowList`. Trên Flutter 3.50, Chromium 137+ chạy Wasm mặc định, còn Safari và Firefox mặc định tự động lùi về `main.dart.js` + CanvasKit trừ khi bạn chủ động bật `wasmAllowList` (xem bảng tương thích chi tiết tại [Support for WebAssembly (Wasm)](https://docs.flutter.dev/platform-integration/web/wasm)).
+
+Bảng dưới đây đối chiếu những tệp quan trọng thực tế xuất hiện trong `build/web/` khi kiểm chứng trên **Flutter 3.50.1** giữa lệnh mặc định và lệnh phát hành khuyến nghị (`--wasm --base-href /taskboard/ --web-content-hash`):
+
+| Tệp / thư mục trong `build/web/` | Vai trò thực tế | Bản JS mặc định | Bản `--wasm --web-content-hash` |
+| --- | --- | --- | --- |
+| `index.html` | Điểm vào HTML chứa `<base href>` và thẻ nạp `flutter_bootstrap.js` | Không đổi tên | Không đổi tên (`<base href="/taskboard/">`) |
+| `flutter_bootstrap.js` | Script khởi động, chứa `_flutter.buildConfig` trỏ tới tên tệp entrypoint | Không đổi tên | Không đổi tên (cập nhật tên entrypoint có hash bên trong) |
+| `main.dart.js` | Mã ứng dụng biên dịch `dart2js` (hoặc bản dự phòng cho Wasm) | `main.dart.js` | `main.dart.<8-hex>.js` |
+| `main.dart.wasm` & `main.dart.mjs` | Mã ứng dụng `dart2wasm` và bộ nạp JS cho Wasm | Không có | `main.dart.<8-hex>.wasm` & `main.dart.<8-hex>.mjs` |
+| `assets/**` | Font đã tree-shake, ảnh, shader, `AssetManifest`, `FontManifest`, `NOTICES` | Tên gốc | Toàn bộ tệp gắn `<8-hex>` trước phần mở rộng |
+| `precache_manifest.json` | Danh mục `{url, hash, size, urlHashed}` cho service worker tùy biến | Không có | Có (dùng cho Workbox/PWA nếu tự quản lý offline) |
+| `canvaskit/` | Bản sao bộ máy dựng hình cục bộ (chỉ dùng khi truyền `--no-web-resources-cdn`) | Tên cố định | **Không gắn hash** (`urlHashed: false`) |
+| `version.json` & `manifest.json` | Metadata phiên bản từ `pubspec.yaml` và Web App Manifest | Không đổi tên | Không đổi tên |
+
+<Callout type="warn" title="Không đẩy source maps ra public hosting khi bật --source-maps">
+  Nếu bạn thêm `--source-maps` để dịch ngược stack trace production trên Sentry hay Crashlytics, Flutter sẽ sinh các tệp `*.js.map`, `*.mjs.map` hoặc `main.dart.wasm.map` ngay trong `build/web/`. Hãy tải riêng các tệp `.map` lên hệ thống theo dõi lỗi trong CI và **loại trừ `**/*.map`** khi upload lên static host công khai để tránh lộ mã nguồn gốc và cấu trúc nội bộ.
+</Callout>
+
+### Chống lệch cache với web content hash và overlay deployment
+
+Một trong những sự cố khó chịu nhất của Flutter Web là người dùng vẫn thấy giao diện hoặc lỗi từ bản phát hành tuần trước dù bạn vừa deploy xong. Nguyên nhân là trình duyệt và CDN giữ cache theo đường dẫn URL: nếu tên tệp vẫn là `main.dart.js` và host mặc định đặt `Cache-Control: max-age=3600`, trình duyệt sẽ dùng bản cũ thêm tối đa một giờ mà không hỏi lại server.
+
+Từ Flutter 3.50, cờ `--web-content-hash` giải quyết tận gốc bài toán này. Flutter tự chèn chuỗi hash SHA-256 rút gọn 8 ký tự vào tên các tệp entrypoint (`main.dart.0f9b692f.wasm`, `main.dart.6906c5d5.js`) và toàn bộ tệp trong `assets/**` (kể cả `AssetManifest`, `FontManifest`, font, ảnh, `NOTICES`). Đồng thời, `flutter_bootstrap.js` tự ghi nhận tên mới vào `_flutter.buildConfig` để `rootBundle` và `Image.asset` tự ánh xạ đúng tên tệp có hash mà bạn không phải sửa mã Dart.
+
+Để cơ chế này chạy trơn tru trong môi trường thật, bạn cần chia tệp trong `build/web/` thành đúng **hai nhóm cache** — không bao giờ gộp chung một rule cho cả thư mục:
+
+1. **Nhóm tệp có hash trong tên (ví dụ `main.dart.*.js`, `main.dart.*.wasm`, `main.dart.*.mjs` và các asset có `urlHashed: true` trong `precache_manifest.json`)**: nội dung đổi là tên tệp đổi, nên bạn đặt cache dài hạn `Cache-Control: public, max-age=31536000, immutable` để trình duyệt tải một lần rồi giữ nguyên cho mọi lần mở sau.
+2. **Nhóm tệp không gắn hash (`index.html`, `flutter_bootstrap.js`, `flutter.js`, `manifest.json`, `version.json`, `favicon.png`, `icons/**`, `404.html`, `precache_manifest.json`, và `canvaskit/**` khi dùng `--no-web-resources-cdn`)**: luôn phải kiểm tra lại với server bằng `Cache-Control: no-cache` (hoặc `max-age=0, must-revalidate`). Trình duyệt vẫn nhận `304 Not Modified` rất nhanh khi chưa có bản mới, nhưng sẽ lập tức nạp `flutter_bootstrap.js` mới ngay sau khi bạn phát hành.
+
+Còn một tình huống tinh tế nữa khi phát hành lúc đang có người dùng mở sẵn tab: giả sử người dùng đang mở **TaskBoard** bản `N-1`, bạn vừa đẩy bản `N` và xóa sạch tệp cũ trên CDN/bucket, rồi 5 phút sau người dùng đó mở màn hình có tải lười một ảnh hoặc font mang tên hash của bản `N-1` — yêu cầu đó sẽ gặp `404`.
+
+Cách xử lý chuẩn được tài liệu Flutter khuyến nghị là **overlay deployment** (triển khai chồng tệp): giữ lại các tệp đã gắn hash của ít nhất bản `N-1` bên cạnh bản `N` trong 24–72 giờ (rồi mới dọn định kỳ), và chỉ ghi đè `index.html` cùng `flutter_bootstrap.js` ở bước cuối cùng sau khi toàn bộ tệp có hash của bản `N` đã có mặt trên CDN. Lưu ý thêm rằng `--web-content-hash` hiện **không dùng chung** với deferred imports (`deferred as`) hay `--enable-wasm-deferred-loading`, và yêu cầu `web/index.html` dùng cơ chế `flutter_bootstrap.js` hiện đại (không gọi trực tiếp `main.dart.js` hay API cũ `FlutterLoader.loadEntrypoint`).
+
+### Cấu hình base href và static assets url khi chạy dưới đường dẫn con
+
+Mặc định `web/index.html` có thẻ giữ chỗ `<base href="$FLUTTER_BASE_HREF">`. Nếu bạn triển khai **TaskBoard** ở gốc tên miền (`https://tasks.example.invalid/`), giá trị mặc định `/` là đủ. Nhưng ngay khi ứng dụng nằm dưới một đường dẫn con — ví dụ `https://portal.example.invalid/taskboard/` hoặc GitHub Pages dự án — mọi đường dẫn tương đối (`flutter_bootstrap.js`, `manifest.json`, `assets/...`) sẽ trỏ nhầm về gốc `/` và trả 404 nếu bạn không truyền `--base-href`.
+
+Lệnh build chuẩn cho **TaskBoard** chạy dưới `/taskboard/` kết hợp với cấu hình môi trường từ bài [Flavors và CI](/docs/kiem-thu-va-phat-hanh/flavors-va-ci/) như sau:
+
+```bash
+flutter build web --release \
+  --wasm \
+  --web-content-hash \
+  --base-href /taskboard/ \
+  --dart-define-from-file=config/prod.json
+```
+
+Hai chi tiết bắt buộc phải đúng với `--base-href`:
+
+- **Bắt đầu và kết thúc bằng dấu `/`**, ví dụ `/taskboard/`. Nếu bạn viết `taskboard/` hoặc `/taskboard`, `flutter build web` sẽ báo lỗi hoặc làm trình duyệt ghép sai URL tài nguyên.
+- **Không truyền biến bí mật** qua `--dart-define-from-file` hay `--web-define-from-file`: mọi chuỗi cấu hình này đều được biên dịch thẳng vào gói JS/Wasm tải xuống trình duyệt.
+
+Trong trường hợp kiến trúc của bạn để `index.html` ở một tên miền nhưng phục vụ tài nguyên tĩnh qua CDN riêng (ví dụ `https://cdn.tasks.example.invalid/`), bạn đặt biến giữ chỗ `$FLUTTER_STATIC_ASSETS_URL` trong `web/index.html` và truyền `--static-assets-url=https://cdn.tasks.example.invalid/` (cũng kết thúc bằng dấu `/`), hoặc thiết lập `assetBase` và `entrypointBaseUrl` trong `_flutter.loader.load({ config: ... })`. Còn nếu hệ thống chạy trong mạng nội bộ không được gọi ra `www.gstatic.com` để tải CanvasKit/Skwasm, hãy thêm `--no-web-resources-cdn` để đóng gói sẵn `canvaskit/` vào `build/web/` và nhớ giữ `canvaskit/**` ở nhóm `no-cache`.
+
+## Cấu hình static hosting, SPA rewrite và HTTP header cho Web
+
+Có trong tay thư mục `build/web/` mới xong một nửa việc phát hành Web. Nửa còn lại quyết định **TaskBoard** có chịu nổi nút F5, có nhận bản cập nhật mới ngay và có chạy được Wasm đa luồng hay không nằm ở tầng cấu hình máy chủ tĩnh (static host / reverse proxy / CDN).
+
+### Kiểm chứng bộ HTTP header cho HTML, asset có hash và đường dẫn lỗi
+
+Khi **TaskBoard** dùng Path URL strategy (`usePathUrlStrategy()` trong `package:flutter_web_plugins/url_strategy.dart`), đường dẫn trên thanh địa chỉ sẽ là `/taskboard/tasks/42` thay vì `/taskboard/#/tasks/42`. Máy chủ tĩnh không hề có tệp vật lý tên `tasks/42`, nên bạn phải bật **SPA rewrite** (chuyển tiếp các tuyến đường ứng dụng về `/taskboard/index.html`).
+
+Nhưng bẫy rất phổ biến là viết một rule rewrite thô kiểu "mọi đường dẫn không tồn tại đều trả `index.html`". Khi đó, nếu một tệp JS, Wasm hoặc ảnh thực sự bị thiếu, máy chủ lại trả `200 OK` kèm nội dung HTML thay vì `404 Not Found` — trình duyệt cố biên dịch HTML thành WebAssembly hoặc giải mã thành ảnh và chết lặng bằng lỗi cú pháp khó truy vết. Cách làm đúng là **loại trừ rõ các tiền tố tài nguyên tĩnh** (`/assets/**`, `/canvaskit/**`, `/icons/**`, `/main.dart.*`) khỏi SPA rewrite để tài nguyên thiếu luôn trả đúng `404`.
+
+Bảng trao đổi HTTP dưới đây minh họa ba phản hồi bạn nên kiểm tra bằng `curl -I` hoặc tab Network của trình duyệt ngay sau khi dựng máy chủ tĩnh (dùng dữ liệu minh họa cho `/taskboard/`):
+
+```protocol-exchange
+title: Ba phản hồi HTTP cần xác minh trên static host cho TaskBoard Web
+variants:
+  - id: spa-deeplink
+    title: 1. Tải lại F5 trên deep link (SPA rewrite + COOP/COEP + no-cache)
+    request:
+      method: GET
+      url: /taskboard/tasks/42
+      headers:
+        - id: req-accept-html
+          name: Accept
+          value: text/html,application/xhtml+xml
+    response:
+      status: 200
+      statusText: OK
+      headers:
+        - id: res-ct-html
+          name: Content-Type
+          value: text/html; charset=utf-8
+        - id: res-cc-html
+          name: Cache-Control
+          value: no-cache
+        - id: res-coop
+          name: Cross-Origin-Opener-Policy
+          value: same-origin
+        - id: res-coep
+          name: Cross-Origin-Embedder-Policy
+          value: credentialless
+      body:
+        kind: text
+        text: |-
+          <!DOCTYPE html>
+          <html>
+            <head><base href="/taskboard/"></head>
+            <body><script src="flutter_bootstrap.js" async></script></body>
+          </html>
+  - id: hashed-wasm
+    title: 2. Tải entrypoint Wasm có content hash (immutable + application/wasm)
+    request:
+      method: GET
+      url: /taskboard/main.dart.0f9b692f.wasm
+      headers:
+        - id: req-ae
+          name: Accept-Encoding
+          value: br, gzip
+    response:
+      status: 200
+      statusText: OK
+      headers:
+        - id: res-ct-wasm
+          name: Content-Type
+          value: application/wasm
+        - id: res-ce-br
+          name: Content-Encoding
+          value: br
+        - id: res-cc-imm
+          name: Cache-Control
+          value: public, max-age=31536000, immutable
+  - id: missing-asset
+    title: 3. Asset bị thiếu phải trả 404 thật (không bị SPA rewrite thành 200 HTML)
+    request:
+      method: GET
+      url: /taskboard/assets/images/deleted.png
+    response:
+      status: 404
+      statusText: Not Found
+      headers:
+        - id: res-ct-404
+          name: Content-Type
+          value: text/plain; charset=utf-8
+        - id: res-cc-404
+          name: Cache-Control
+          value: max-age=0, must-revalidate
+      body:
+        kind: text
+        text: Not Found
+```
+
+Điểm mấu chốt nằm ở sự phối hợp giữa cả ba nhánh trên: nhánh 1 đảm bảo F5 ở `/taskboard/tasks/42` luôn nạp đúng `index.html` mới nhất và mở khóa cross-origin isolation; nhánh 2 giúp tệp `.wasm` được trình duyệt biên dịch dạng streaming (bắt buộc phải đúng `Content-Type: application/wasm`) và cache 1 năm không cần hỏi lại; còn nhánh 3 chặn đứng lỗi giả `200 text/html` khi một tài nguyên tĩnh vắng mặt.
+
+### Cấu hình mẫu theo máy chủ tĩnh phổ biến
+
+Dưới đây là mẫu Nginx cho bản build `--base-href /taskboard/` đã được chép vào `/var/www/taskboard/`. Thêm các `location` vào cấu hình máy chủ HTTPS của bạn; giữ phần TLS và bảng MIME sẵn có. Mẫu chỉ rewrite các route đã biết (`/taskboard/tasks` và `/taskboard/tasks/<id>`); không trả HTML thay cho tệp bootstrap, ảnh hay Wasm bị thiếu.
+
+```nginx
+# Trong block server HTTPS; include mime.types trong http hoặc server.
+root /var/www;
+index index.html;
+add_header Cache-Control "no-cache" always;
+
+location = /taskboard/index.html {
+  add_header Cache-Control "no-cache" always;
+  add_header Cross-Origin-Opener-Policy "same-origin" always;
+  add_header Cross-Origin-Embedder-Policy "credentialless" always;
+  try_files $uri =404;
+}
+
+# Chỉ áp dụng cho entrypoint đã gắn hash. Không cache 404 với immutable.
+location ~ ^/taskboard/main\.dart\.[0-9a-f]+\.(js|mjs|wasm)$ {
+  add_header Cache-Control "public, max-age=31536000, immutable";
+  try_files $uri =404;
+}
+
+location ~ ^/taskboard/tasks(/[0-9]+)?/?$ {
+  try_files $uri /taskboard/index.html;
+}
+
+location /taskboard/ {
+  try_files $uri $uri/ =404;
+}
+```
+
+Kiểm tra bảng MIME ánh xạ `.wasm` sang `application/wasm` và `.mjs` sang kiểu JavaScript. Mẫu giữ `no-cache` cho mọi asset ngoài entrypoint. Nếu muốn cache thêm asset bất biến, hãy sinh quy tắc từ các URL có `urlHashed: true` trong `precache_manifest.json` thay vì coi cả `assets/` là bất biến mặc định. Nếu app không cần Wasm đa luồng thì có thể bỏ hai header `Cross-Origin-*` trong mẫu.
+
+Với [Firebase Hosting](https://firebase.google.com/docs/hosting/full-config) hoặc [Cloudflare Pages](https://developers.cloudflare.com/pages/configuration/serving-pages/), cách khai báo khác Nginx nhưng vẫn cần tách URL tài nguyên khỏi route ứng dụng. Sau khi cấu hình preview, thử cả `/tasks/42` bên dưới base path lẫn một URL asset cố ý không tồn tại. Không suy ra hành vi của deep link hoặc lỗi 404 chỉ từ việc trang gốc hoạt động.
+
+### Header COOP và COEP khi triển khai WebAssembly đa luồng
+
+Ở chế độ `--wasm`, trình duyệt chỉ cho phép dùng `SharedArrayBuffer` để chạy bộ dựng hình Skwasm đa luồng trên Web Worker tách khỏi luồng chính khi trang đạt trạng thái **cross-origin isolated** (`window.crossOriginIsolated === true`). Để bật trạng thái này, phản hồi tài liệu HTML phải gửi đủ hai header:
+
+- `Cross-Origin-Opener-Policy: same-origin`
+- `Cross-Origin-Embedder-Policy: credentialless` (hoạt động trên Chromium và Firefox mà không bắt mọi ảnh/CDN bên thứ ba phải thêm `Cross-Origin-Resource-Policy`) **hoặc** `Cross-Origin-Embedder-Policy: require-corp` (bắt buộc nếu bạn muốn bật đa luồng trên cả **Safari**, vì WebKit chưa hỗ trợ `credentialless`).
+
+Đánh đổi cần cân nhắc ngay trước khi bật COEP: nếu **TaskBoard** nhúng ảnh đại diện người dùng từ một tên miền ngoài không gửi `Cross-Origin-Resource-Policy: cross-origin` hoặc CORS header, chế độ `require-corp` sẽ khiến trình duyệt chặn tải ảnh đó; tương tự, `COOP: same-origin` cắt kênh `window.opener` với cửa sổ popup đăng nhập OAuth ở tên miền khác. Nói ngắn gọn: hãy bắt đầu bằng `COEP: credentialless`, kiểm tra mọi luồng đăng nhập OAuth và ảnh bên thứ ba, chỉ chuyển sang `require-corp` khi toàn bộ subresource của bạn đã có CORP/CORS đầy đủ — còn nếu chưa đáp ứng được, Skwasm vẫn chạy ổn định ở chế độ đơn luồng thay vì vỡ ứng dụng.
+
+## Đóng gói bộ cài và ký số Desktop theo từng hệ điều hành
+
+Chuyển từ Web sang Desktop là chuyển từ sandbox trình duyệt sang hệ điều hành thực thụ. Ở đây, người dùng không truy cập qua URL mà tải về một gói cài đặt, mở lên trên máy tính cá nhân có sẵn tường bảo vệ (macOS Gatekeeper, Windows SmartScreen, chính sách kho phần mềm Linux). Vì vậy, đầu ra `flutter build` chỉ là nguyên liệu đầu vào cho hai bước bắt buộc tiếp theo: **đóng gói thành bộ cài** và **ký số xác thực nhà phát triển**.
+
+### Tổng quan định dạng bộ cài và cơ chế tin cậy theo nền tảng
+
+Bảng dưới đây gom toàn bộ khác biệt quan trọng giữa ba nền tảng Desktop để bạn nhìn rõ đầu vào, đầu ra và yêu cầu ký số trước khi đi vào từng hệ điều hành:
+
+| Tiêu chí | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| **Host build bắt buộc** | macOS + Xcode | Windows + Visual Studio C++ | Linux + `clang++`, `cmake`, `ninja`, `pkg-config`, GTK3 |
+| **Bản build thô (không phải bộ cài)** | `build/macos/Build/Products/Release/<App>.app` | `build\windows\x64\runner\Release\` (`.exe` + `*.dll` + `data\`) | `build/linux/x64/release/bundle/` (binary + `lib/*.so` + `data/`) |
+| **Kênh Store chính thức** | Mac App Store (`.pkg` qua Xcode Archive hoặc `productbuild` + `productsign`) | Microsoft Store (`.msix` qua package `msix` / `msstore`) | Snap Store (`.snap` qua Snapcraft + LXD) hoặc Flathub (Flatpak) |
+| **Kênh phân phối trực tiếp** | `.dmg` hoặc `.pkg` ngoài Store | `.msix` tự host hoặc bộ cài `.exe`/`.msi` (Inno Setup, WiX) | `.deb`, `.rpm`, Flatpak hoặc AppImage |
+| **Ký số & tin cậy OS** | Store: Mac App/Installer Distribution cert. Ngoài Store: **Developer ID** + **Hardened Runtime** + **Notarization** | Store: Microsoft tự ký. Ngoài Store: chứng chỉ **Authenticode / `.pfx`** từ CA tin cậy để tránh SmartScreen | Store/repo ký gói tự động hoặc ký GPG cho APT/RPM repo; cần kiểm tra thư viện động bằng `ldd` |
+| **Điểm dễ trượt nhất** | Quên `com.apple.security.network.client` trong `Release.entitlements` | Quên kèm VC++ Redistributable (`msvcp140.dll`, `vcruntime140*.dll`) hoặc thiếu thư mục `data\` | Thiếu thư viện GTK/hệ thống trên distro đích khi không đóng gói qua Snap/Flatpak |
+
+### Quy trình đóng gói và ký số trên macOS, Windows và Linux
+
+Mặc định, nếu đội bạn muốn tối giản chi phí hỗ trợ cài đặt và cập nhật tự động, **mình khuyên ưu tiên kênh Store hoặc bộ đóng gói chính thức của hệ điều hành** (Mac App Store / notarized `.dmg`, MSIX / Microsoft Store, Snap / Flatpak) thay vì gửi tệp `.zip` trần. Tệp `.zip` chỉ nên dùng cho bản thử nghiệm nội bộ nơi người nhận hiểu cách giải nén đúng cấu trúc thư mục và chấp nhận cảnh báo bảo mật.
+
+<Tabs items={['macOS', 'Windows', 'Linux']}>
+  <Tab value="macOS">
+    **Bước 1 — Kiểm tra version và Entitlements trước khi build**
+
+    Số phiên bản trong `pubspec.yaml` (`version: 1.0.0+1`) ánh xạ vào `CFBundleShortVersionString` (`--build-name`) và `CFBundleVersion` (`--build-number`). Trước khi build release, mở trực tiếp hai tệp `macos/Runner/DebugProfile.entitlements` và `macos/Runner/Release.entitlements` (Flutter khuyến nghị sửa trực tiếp hai tệp này thay vì chỉnh qua giao diện Xcode Capabilities vì UI dễ chỉ sửa một trong hai tệp).
+
+    Mặc định app macOS bật **App Sandbox**. Nếu **TaskBoard** gọi API HTTPS hoặc mở hộp thoại chọn tệp qua `file_selector`, bạn phải khai báo quyền tương ứng trong cả hai tệp entitlements (nhưng **không** xóa quyền JIT/network server mặc định trong `DebugProfile.entitlements`):
+
+    ```xml
+    <!-- Trích đoạn macos/Runner/Release.entitlements (mẫu minh họa) -->
+    <dict>
+      <key>com.apple.security.app-sandbox</key>
+      <true/>
+      <key>com.apple.security.network.client</key>
+      <true/>
+      <key>com.apple.security.files.user-selected.read-write</key>
+      <true/>
+    </dict>
+    ```
+
+    Thiếu `com.apple.security.network.client` sẽ khiến bản release ném `SocketException: Connection failed (OS Error: Operation not permitted, errno = 1)` dù bản debug chạy bình thường.
+
+    **Bước 2 — Build bản `.app` thô**
+
+    ```bash
+    # Chạy trên máy macOS host (mẫu lệnh hướng dẫn)
+    flutter build macos --release \
+      --dart-define-from-file=config/prod.json \
+      --obfuscate \
+      --split-debug-info=build/symbols/macos
+    ```
+
+    **Bước 3 — Đóng gói và ký số theo kênh phát hành**
+
+    - **Kênh Mac App Store / TestFlight**: mở `open macos/Runner.xcworkspace`, chọn **Product > Archive** → **Validate App** → **Distribute App**. Trên CI không dùng GUI, bạn ký bằng chứng chỉ *Mac App Distribution* và *Mac Installer Distribution*, đóng `.pkg` bằng `xcrun productbuild --component "<App>.app" /Applications/ unsigned.pkg` rồi ký bộ cài bằng `xcrun productsign` (xem quy trình chi tiết tại [Build and release a macOS app](https://docs.flutter.dev/deployment/macos)).
+    - **Kênh tải trực tiếp từ website (ngoài App Store)**: bạn **bắt buộc** ký `.app` bằng chứng chỉ **Developer ID Application**, bật **Hardened Runtime** (lớp bảo vệ chống tiêm mã ở runtime của macOS), đóng gói vào `.dmg` hoặc `.pkg` đã ký, gửi Apple **notarize** (công chứng kiểm tra mã độc tự động) qua `xcrun notarytool submit`, rồi gắn phiếu công chứng vào gói bằng `xcrun stapler staple`. Nếu bỏ qua notarization, Gatekeeper trên macOS hiện đại sẽ chặn người dùng mở ứng dụng.
+  </Tab>
+
+  <Tab value="Windows">
+    **Bước 1 — Build bản thư mục `Release` thô**
+
+    Trên máy Windows đã cài Visual Studio (C++ Desktop workload):
+
+    ```bash
+    # Chạy trên máy Windows host (mẫu lệnh hướng dẫn)
+    flutter build windows --release \
+      --dart-define-from-file=config/prod.json \
+      --obfuscate \
+      --split-debug-info=build/symbols/windows
+    ```
+
+    Lệnh này xuất ra thư mục `build\windows\x64\runner\Release\` (trên một số bản Flutter cũ hơn là `build\windows\runner\Release\`). Nhớ rằng tệp `taskboard.exe` **không thể chạy một mình**: nó luôn phải đi cùng toàn bộ `*.dll` (như `flutter_windows.dll` và DLL plugin) cùng thư mục `data\` (`app.so`, `icudtl.dat`, `flutter_assets\`).
+
+    **Bước 2 — Đóng gói thành bộ cài thực sự**
+
+    - **Hướng ưu tiên — MSIX (Microsoft Store hoặc tải trực tiếp)**: [MSIX](https://learn.microsoft.com/en-us/windows/msix/overview) là định dạng gói cài đặt hiện đại của Windows, hỗ trợ cài/gỡ sạch và kiểm soát quyền rõ ràng. Bạn dùng package [`msix`](https://pub.dev/packages/msix) trên pub.dev, cấu hình khối `msix_config` trong `pubspec.yaml` (nhập `identity_name`, `publisher`, `publisher_display_name` từ Microsoft Partner Center nếu đẩy lên Store), rồi chạy `dart run msix:create` hoặc dùng `msstore package .` trên CI. Trước khi nộp Store, chạy **Windows App Certification Kit** để bắt sớm lỗi cấu hình gói.
+    - **Hướng truyền thống — Inno Setup / WiX (`.exe` / `.msi`) hoặc `.zip` nội bộ**: nếu doanh nghiệp cần bộ cài `.exe`/`.msi` ngoài Store, gom toàn bộ nội dung thư mục `Release\` **cộng thêm bộ Visual C++ Redistributable** (`msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` đặt cạnh `.exe` theo kiểu *application-local*, hoặc để bộ cài Inno Setup tự gọi trình cài đặt VC++ Redistributable) để máy Windows sạch không báo lỗi thiếu `VCRUNTIME140.dll`.
+
+    **Bước 3 — Ký số Windows**
+
+    - **Đẩy lên Microsoft Store**: không cần tự mua chứng chỉ `.pfx`; Microsoft Store tự ký gói sau khi duyệt.
+    - **Phân phối qua website riêng**: **MSIX** bắt buộc có chữ ký số `.pfx` từ Certificate Authority (CA) được Windows tin cậy (chứng chỉ tự ký bằng OpenSSL chỉ dùng để test cục bộ sau khi tự cài vào *Trusted Root Certification Authorities*). Với bộ cài Inno Setup/WiX `.exe`/`.msi`, ký bằng `signtool` và chứng chỉ Authenticode (ưu tiên EV hoặc dịch vụ ký đám mây uy tín) để giảm cảnh báo *Windows protected your PC* từ SmartScreen.
+  </Tab>
+
+  <Tab value="Linux">
+    **Bước 1 — Build bundle thô và kiểm tra thư viện động bằng `ldd`**
+
+    Trên máy Linux đã cài đủ `clang++`, `cmake`, `ninja-build`, `pkg-config` và thư viện phát triển GTK 3:
+
+    ```bash
+    # Chạy trên máy Linux host (mẫu lệnh hướng dẫn)
+    flutter build linux --release \
+      --dart-define-from-file=config/prod.json \
+      --obfuscate \
+      --split-debug-info=build/symbols/linux
+
+    # Kiểm tra các thư viện hệ thống mà binary phụ thuộc
+    ldd build/linux/x64/release/bundle/taskboard
+    ```
+
+    Đầu ra nằm ở `build/linux/x64/release/bundle/`, gồm tệp thực thi `taskboard`, thư mục `lib/` (chứa `libflutter_linux_gtk.so`, `libapp.so` và `.so` của plugin) và thư mục `data/`. Lệnh `ldd` (công cụ liệt kê thư viện động shared library mà binary cần lúc chạy) cho bạn biết chính xác những gói hệ thống máy người dùng phải có, tối thiểu thường gồm `libgtk-3-0`, `libblkid1`, `liblzma5`.
+
+    **Bước 2 — Chọn định dạng đóng gói và ký phân phối**
+
+    - **Snap Store (được Flutter tài liệu hóa chính thức)**: tạo tệp `snap/snapcraft.yaml` đặt `confinement: strict` (chạy trong hộp cát chặt), `base: core22`, `extensions: [gnome]` (tự kéo bộ thư viện GTK 3 cần cho Flutter), khai báo `plugs: [network]` nếu app gọi mạng, rồi đóng gói bằng `snapcraft` (chạy trên LXD) và phát hành qua Snap Store (Snap Store tự quản lý chữ ký assertion của bản phát hành).
+    - **`.deb` / `.rpm` cho Debian/Ubuntu/Fedora**: gom toàn bộ thư mục `bundle/` vào `/usr/lib/<app>/` (hoặc `/opt/<app>/`), tạo symlink thực thi, tệp `.desktop` + icon cho menu ứng dụng, và khai báo đủ danh sách `Depends:` theo kết quả `ldd`. Nếu phát hành qua kho APT/RPM riêng, ký metadata kho bằng khóa **GPG**.
+    - **Flatpak hoặc AppImage**: Flatpak (đặc biệt qua Flathub) đóng gói kèm runtime GNOME thống nhất trên nhiều distro và ký bằng GPG/OSTree; AppImage tiện mang đi chạy thẳng không cần quyền root nhưng cần kiểm tra kỹ tương thích phiên bản `glibc` giữa máy build (nên build trên bản Ubuntu LTS cũ hơn để tương thích rộng) và máy người dùng.
+  </Tab>
+</Tabs>
+
+## Những lỗi dễ gặp khi phát hành Web và Desktop
+
+Dưới đây là bảy lỗi xuất hiện nhiều nhất khi đưa ứng dụng Flutter lên môi trường thật — rà trước từng điểm giúp bạn tránh mất hàng giờ gỡ lỗi sau khi bàn giao:
+
+1. **Gửi thẳng đầu ra `flutter build` desktop cho người dùng như một bộ cài đặt**: Chỉ gửi mỗi tệp `.exe`, thiếu thư mục `data/` hoặc thiếu VC++ Redistributable DLL khiến ứng dụng không khởi động được trên máy sạch. Khắc phục: luôn đóng gói đủ bundle vào bộ cài chính thức (`.dmg`/`.pkg`, `.msix`/Inno Setup, `.snap`/`.deb`/Flatpak) và test cài trên máy ảo sạch.
+2. **Cố chạy build Desktop chéo hệ điều hành trên CI**: Chạy `flutter build macos` hoặc `flutter build windows` trên runner `ubuntu-24.04` rồi ngạc nhiên khi CLI báo lệnh không hỗ trợ. Khắc phục: tách matrix CI theo đúng host (`ubuntu-24.04` cho Web/Linux, `macos-15` cho macOS, `windows-2022` cho Windows).
+3. **Sai dấu `/` ở `--base-href` khi deploy Web dưới subpath**: Viết `--base-href /taskboard` (thiếu `/` cuối) hoặc quên truyền cờ khi host đặt app ở `/taskboard/`, làm trình duyệt tìm `https://portal.example.invalid/flutter_bootstrap.js` và ra trang trắng. Khắc phục: luôn truyền `--base-href /taskboard/` có đủ hai dấu `/` và kiểm tra thẻ `<base href>` trong `build/web/index.html`.
+4. **SPA rewrite nuốt luôn cả đường dẫn tài nguyên tĩnh bị thiếu**: Cấu hình `/* -> /index.html` không loại trừ `/assets/**`, `/canvaskit/**`, `/icons/**`, `/main.dart.*` làm yêu cầu tệp lỗi nhận `200 text/html` thay vì `404`. Khắc phục: loại trừ rõ các tiền tố tĩnh khỏi rule rewrite và kiểm chứng bằng `curl -I` tới một đường dẫn asset không tồn tại.
+5. **Đặt `Cache-Control: immutable` cho `index.html`, `flutter_bootstrap.js` hoặc `canvaskit/**`**: Người dùng kẹt mãi ở bản cũ hoặc tải lệch phiên bản giữa `flutter_bootstrap.js` và `canvaskit.wasm` khi dùng `--no-web-resources-cdn`. Khắc phục: chỉ gắn `immutable` cho tệp thực sự có hash trong tên (`main.dart.<hash>.*` và các asset có `urlHashed: true`); mọi tệp còn lại luôn dùng `no-cache` / `max-age=0, must-revalidate`.
+6. **Bật `--wasm` nhưng thiếu `Content-Type: application/wasm` hoặc chọn sai COEP cho Safari**: Máy chủ trả `.wasm` dưới `application/octet-stream` làm mất streaming compilation, hoặc đặt `COEP: credentialless` mà kỳ vọng Safari bật `SharedArrayBuffer`. Khắc phục: xác nhận MIME `application/wasm`, nén Brotli/Gzip, và chọn `credentialless` vs `require-corp` dựa trên yêu cầu Safari và CORS/CORP của subresource.
+7. **Quên Entitlements hoặc Notarization trên macOS**: Ứng dụng chạy êm ở bản debug, nhưng bản release không gọi được mạng do thiếu `com.apple.security.network.client` trong `Release.entitlements`, hoặc bị Gatekeeper chặn khi tải từ web vì chưa ký Developer ID và notarize. Khắc phục: đồng bộ `DebugProfile.entitlements` với `Release.entitlements`, đồng thời chạy đủ quy trình ký + `notarytool` + `stapler` cho bản phân phối ngoài App Store.
+
+## Bước tự kiểm và smoke checklist trước khi bàn giao
+
+Đừng đợi tới lúc người dùng báo lỗi sau khi đẩy lên môi trường thật mới kiểm tra artifact. Bạn có thể xác minh gần như toàn bộ rủi ro của bản Web ngay trên máy cục bộ trước khi chạm tới bất kỳ nút deploy nào, và dùng bộ smoke checklist riêng cho từng nền tảng Desktop.
+
+### Kiểm chứng cục bộ artifact build web
+
+Phiên lệnh dưới đây ghi lại đúng kết quả đã chạy kiểm chứng cục bộ trên **Flutter 3.50.1** và **Dart 3.14.0** trong một thư mục tạm độc lập (`mktemp -d`), xác minh cả 4 đầu ra then chốt của bản build Web: chế độ dual-target `--wasm`, thẻ `<base href="/taskboard/">`, tên entrypoint gắn content hash, và `precache_manifest.json`.
+
+```terminal-session
+title: Kiểm chứng cục bộ artifact flutter build web với --wasm, --base-href và --web-content-hash
+description: Đầu ra thực tế chạy trên Ubuntu Linux x64 với Flutter 3.50.1 và Dart 3.14.0 trong dự án tạm taskboard_web ngoài repo.
+context:
+  kind: local
+  label: Flutter 3.50.1 / Dart 3.14.0
+  cwd: ~/tmp/taskboard_web
+steps:
+  - id: build-web-wasm-hash
+    title: Build gói Web dual-target (Wasm + JS fallback) cho đường dẫn con /taskboard/
+    command: flutter build web --release --wasm --base-href /taskboard/ --web-content-hash
+    outputs:
+      - stream: stdout
+        text: |-
+          Compiling lib/main.dart for the Web...
+          Font asset "CupertinoIcons.ttf" was tree-shaken, reducing it from 257628 to 844 bytes (99.7% reduction).
+          Font asset "MaterialIcons-Regular.otf" was tree-shaken, reducing it from 1645184 to 1388 bytes (99.9% reduction).
+          Compiling lib/main.dart for the Web...                             25.4s
+          ✓ Built build/web
+
+          Serving tip: Configure your web host to serve "index.html" and "flutter_bootstrap.js"
+          with "Cache-Control: no-cache" (or revalidation) so browser clients immediately pick up new deployments.
+          Hashed entrypoint files (*.<hash>.*) can be served with long-term immutable caching (e.g. "Cache-Control: max-age=31536000, immutable").
+    expected: Sinh đủ main.dart.<hash>.wasm, main.dart.<hash>.mjs, main.dart.<hash>.js và precache_manifest.json trong build/web/.
+    exitCode: 0
+  - id: verify-base-href
+    title: Kiểm tra thẻ <base href> đã được thay đúng trong build/web/index.html
+    command: grep -n "base href" build/web/index.html
+    outputs:
+      - stream: stdout
+        text: |-
+          14:    This is a placeholder for base href that will be replaced by the value of
+          17:  <base href="/taskboard/">
+    expected: Có đúng dòng <base href="/taskboard/"> (đủ dấu / ở đầu và cuối).
+    exitCode: 0
+  - id: verify-hashed-files
+    title: Xác nhận danh sách tệp entrypoint đã gắn content hash và precache_manifest.json
+    command: ls build/web/main.dart.* build/web/precache_manifest.json build/web/version.json
+    outputs:
+      - stream: stdout
+        text: |-
+          build/web/main.dart.0f9b692f.wasm
+          build/web/main.dart.58275bb7.mjs
+          build/web/main.dart.6906c5d5.js
+          build/web/precache_manifest.json
+          build/web/version.json
+    expected: Có đủ bộ ba tệp Wasm/MJS/JS có hash 8 ký tự cùng precache_manifest.json và version.json.
+    exitCode: 0
+  - id: verify-precache-manifest
+    title: Xem nhanh cấu trúc precache_manifest.json cho asset đã hash
+    command: head -n 14 build/web/precache_manifest.json
+    outputs:
+      - stream: stdout
+        text: |-
+          {
+            "version": 1,
+            "entries": [
+              {
+                "url": "assets/AssetManifest.bin.c820842b.json",
+                "hash": "c820842b",
+                "size": 322,
+                "urlHashed": true
+              },
+              {
+                "url": "assets/AssetManifest.eb087103.bin",
+                "hash": "eb087103",
+                "size": 240,
+                "urlHashed": true
+    expected: "Các tệp trong assets/** đều có urlHashed: true; không chứa *.map hay dotfile."
+    exitCode: 0
+```
+
+Để thử chạy cục bộ đúng bản release của `build/web/` mà không cần deploy thật, bạn có thể phục vụ thư mục đó qua một HTTP server cục bộ (ví dụ `python3 -m http.server 8080 --directory build/web` cho bản gốc `/`, hoặc đặt một reverse proxy cục bộ như Nginx/Caddy nếu cần kiểm tra luôn SPA rewrite, `/taskboard/`, và header `COOP`/`COEP`). Lưu ý rằng `python3 -m http.server` không tự cấu hình SPA rewrite hay `COOP`/`COEP`, nên nó chỉ kiểm tra được trang gốc và đường dẫn tài nguyên cơ bản; kiểm tra rewrite và cache header vẫn phải chạy qua cấu hình máy chủ tĩnh thật của bạn ở môi trường staging/preview.
+
+### Smoke checklist cho bản phát hành Web
+
+Rà lần lượt các mục sau trên môi trường preview/staging trước khi mở traffic cho bản chính thức:
+
+- [ ] **Artifact sạch**: Không có tệp `*.map` (nếu dùng `--source-maps`), không có tệp cấu hình bí mật hay khóa API nhạy cảm lộ trong `build/web/` và gói JS/Wasm.
+- [ ] **Base path khớp URL**: Mở đúng đường dẫn gốc hoặc đường dẫn con (ví dụ `/taskboard/`), kiểm tra tab Network không có yêu cầu 404 nào cho `flutter_bootstrap.js`, `manifest.json`, font hay ảnh.
+- [ ] **SPA rewrite & 404 thật**: Điều hướng tới một route sâu (ví dụ `/taskboard/tasks/42`) rồi bấm **F5 (Hard Reload)** — trang mở lại đúng màn hình thay vì 404; đồng thời gọi `curl -I` tới một đường dẫn asset không tồn tại (`/taskboard/assets/does-not-exist.png`) và xác nhận server trả đúng **404**, không phải `200 text/html`.
+- [ ] **Cache-Control đúng nhóm**: `index.html`, `flutter_bootstrap.js`, `version.json` (và `canvaskit/**` nếu `--no-web-resources-cdn`) trả `no-cache` hoặc `max-age=0, must-revalidate`; các entrypoint `main.dart.<hash>.*` được phép trả `public, max-age=31536000, immutable`. Chỉ cấu hình tương tự cho asset đã xác nhận có hash.
+- [ ] **Wasm, MIME & fallback**: Tệp `.wasm` trả `Content-Type: application/wasm` và được nén (`br` hoặc `gzip`); mở console trình duyệt xác nhận `window.crossOriginIsolated` (nếu bật COOP/COEP) và thử thêm trên một trình duyệt chạy fallback JS (như Safari/Firefox mặc định) để chắc cả hai nhánh đều hoạt động không lỗi console.
+- [ ] **CORS & API thật**: Thử đăng nhập, tải danh sách task, tạo/sửa dữ liệu và tải ảnh bên ngoài để chắc chắn không có yêu cầu nào bị chặn bởi CORS hoặc `COEP`.
+
+### Smoke checklist cho gói cài đặt Desktop
+
+Thực hiện các bước này trên một **máy sạch hoặc máy ảo (VM) không cài sẵn Flutter SDK / IDE phát triển** để bắt hết lỗi thiếu thư viện hay lỗi ký số mà máy dev thường che khuất:
+
+- [ ] **Phân tách đúng gói phát hành**: Gói gửi kiểm thử là **bộ cài đặt thực thụ** (`.dmg`/`.pkg`, `.msix`/`.exe`/`.msi`, `.snap`/`.deb`/Flatpak/AppImage) chứ không phải thư mục `build/` thô chép tay.
+- [ ] **Cài đặt & gỡ cài đặt sạch**: Cài mới, mở từ menu ứng dụng/Applications/Start Menu, xác nhận đúng tên app, icon, số phiên bản (`build-name` + `build-number`), rồi thử nâng cấp đè lên phiên bản cũ và gỡ cài đặt xem có để lại rác cấu hình ngoài ý muốn hay không.
+- [ ] **Ký số & cảnh báo bảo mật OS**:
+  - macOS ngoài Store: chạy `spctl -a -vv /Applications/TaskBoard.app` xác nhận được Gatekeeper chấp nhận và đã staple notarization.
+  - Windows ngoài Store: kiểm tra tab *Digital Signatures* trên tệp bộ cài và `.exe`, thử cài trên máy sạch để kiểm tra hành vi SmartScreen và xác nhận không báo thiếu `VCRUNTIME140.dll`.
+  - Linux: cài trên distro mục tiêu tối thiểu, chạy thử ứng dụng và xác nhận không báo thiếu `.so` (đã đối chiếu `ldd` hoặc đóng gói đủ trong Snap/Flatpak).
+- [ ] **Quyền hệ thống & tương tác desktop**: Thử gọi API HTTPS (bắt sớm lỗi thiếu `com.apple.security.network.client` trên macOS hoặc thiếu plug `network` trên Snap), mở/lưu tệp cục bộ, đổi kích thước cửa sổ, phím tắt bàn phím và chế độ sáng/tối.
+- [ ] **Dữ liệu và symbol phòng sự cố**: Xác nhận app trỏ đúng môi trường backend `prod` (không hiện banner `DEV`/`STG`) và thư mục `--split-debug-info` của đúng mã build đó đã được lưu trữ an toàn để giải mã stack trace khi cần.
+
+## Tài liệu tham khảo và bước tiếp theo
+
+- [Build and release a web app — docs.flutter.dev](https://docs.flutter.dev/deployment/web)
+- [Support for WebAssembly (Wasm) — docs.flutter.dev](https://docs.flutter.dev/platform-integration/web/wasm)
+- [Flutter Web FAQ (cache headers, `--web-content-hash`, SEO) — docs.flutter.dev](https://docs.flutter.dev/platform-integration/web/faq)
+- [Configuring the URL strategy on the web — docs.flutter.dev](https://docs.flutter.dev/ui/navigation/url-strategies)
+- [Serve WebAssembly in production — dart.dev](https://dart.dev/web/deployment#serving-wasm-in-production)
+- [Desktop support for Flutter — docs.flutter.dev](https://docs.flutter.dev/platform-integration/desktop)
+- [Build and release a macOS app — docs.flutter.dev](https://docs.flutter.dev/deployment/macos) và [Building macOS apps (Entitlements & Sandbox)](https://docs.flutter.dev/platform-integration/macos/building)
+- [Build and release a Windows desktop app — docs.flutter.dev](https://docs.flutter.dev/deployment/windows) và [Building Windows apps (MSIX & zip)](https://docs.flutter.dev/platform-integration/windows/building)
+- [Build and release a Linux app to the Snap Store — docs.flutter.dev](https://docs.flutter.dev/deployment/linux) và [Build Linux apps (`ldd` & bundle)](https://docs.flutter.dev/platform-integration/linux/building)
+- [`msix` package — pub.dev](https://pub.dev/packages/msix)
+
+<Cards>
+  <Card
+    title="Flutter trên web và desktop"
+    href="/docs/da-nen-tang/web-va-desktop/"
+    description="Điều chỉnh mã nguồn cho bàn phím, chuột, URL, đa cửa sổ, CORS và conditional imports hỗ trợ Wasm."
+  />
+  <Card
+    title="Flavors và CI"
+    href="/docs/kiem-thu-va-phat-hanh/flavors-va-ci/"
+    description="Tách cấu hình môi trường bằng --dart-define-from-file, pin toolchain và bảo vệ bí mật ký trên CI."
+  />
+  <Card
+    title="Phát hành Android và iOS"
+    href="/docs/kiem-thu-va-phat-hanh/release-mobile/"
+    description="Chuẩn bị versioning, ký bản build và phân phối ứng dụng lên Google Play và App Store."
+  />
+  <Card
+    title="Lỗi SDK và build"
+    href="/docs/xu-ly-su-co/loi-sdk-va-build/"
+    description="Chẩn đoán nhanh lỗi toolchain, chứng chỉ ký và sai lệch phiên bản SDK khi biên dịch."
+  />
+</Cards>

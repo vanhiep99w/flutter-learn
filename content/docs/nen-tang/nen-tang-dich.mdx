@@ -3,8 +3,381 @@ title: "Chọn nền tảng đích"
 description: "So sánh mobile, web và desktop để chọn nơi chạy ứng dụng đầu tiên."
 ---
 
-So sánh mobile, web và desktop để chọn nơi chạy ứng dụng đầu tiên.
+Trước khi tải Android Studio, Xcode hay bộ công cụ C++, hãy trả lời một câu hỏi: **hôm nay bạn sẽ chạy ứng dụng Flutter đầu tiên ở đâu?** Chọn một đích trước giúp bạn không mất thời gian xử lý lỗi giả lập hoặc ký ứng dụng của nền tảng chưa dùng.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Tin vui là lựa chọn hôm nay chỉ quyết định tốc độ bắt đầu, không khóa cứng tương lai dự án. Bạn hoàn toàn có thể học tuần đầu trên Chrome hoặc cửa sổ desktop, rồi bổ sung Android, iOS hay nền tảng khác về sau bằng một lệnh `flutter create --platforms=... .` mà không phải viết lại code Dart.
+
+## Mục lục
+
+- [Hôm nay bạn nên chạy ở đâu](#hôm-nay-bạn-nên-chạy-ở-đâu)
+- [So sánh bốn lựa chọn chạy phổ biến](#so-sánh-bốn-lựa-chọn-chạy-phổ-biến)
+  - [Chrome và trình duyệt web](#chrome-và-trình-duyệt-web)
+  - [Android trên máy thật và Emulator](#android-trên-máy-thật-và-emulator)
+  - [iOS trên Simulator và máy thật](#ios-trên-simulator-và-máy-thật)
+  - [Desktop trên Windows, macOS và Linux](#desktop-trên-windows-macos-và-linux)
+- [Hỗ trợ nền tảng đích khác với build trên mọi máy](#hỗ-trợ-nền-tảng-đích-khác-với-build-trên-mọi-máy)
+  - [Tra cứu phiên bản hệ điều hành đúng chỗ](#tra-cứu-phiên-bản-hệ-điều-hành-đúng-chỗ)
+- [Bốn giới hạn thực tế cần cân nhắc sớm](#bốn-giới-hạn-thực-tế-cần-cân-nhắc-sớm)
+  - [Giới hạn về máy chủ biên dịch và toolchain](#giới-hạn-về-máy-chủ-biên-dịch-và-toolchain)
+  - [Giới hạn về plugin và API hệ thống](#giới-hạn-về-plugin-và-api-hệ-thống)
+  - [Khác biệt trải nghiệm người dùng giữa các màn hình](#khác-biệt-trải-nghiệm-người-dùng-giữa-các-màn-hình)
+- [Kiểm tra thực tế trên máy và giới hạn phạm vi dự án](#kiểm-tra-thực-tế-trên-máy-và-giới-hạn-phạm-vi-dự-án)
+- [Lỗi dễ gặp khi chọn nền tảng đích](#lỗi-dễ-gặp-khi-chọn-nền-tảng-đích)
+- [Tự kiểm trước khi sang bước cài đặt](#tự-kiểm-trước-khi-sang-bước-cài-đặt)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Hôm nay bạn nên chạy ở đâu
+
+Nếu mục tiêu hôm nay là cài xong, thấy màn hình đầu tiên chạy lên và bắt đầu luyện Dart cùng widget, mình khuyên bạn chọn **đích có đường đi ngắn nhất trên chiếc máy trước mặt**. Khi chưa đụng tới camera, GPS hay thông báo đẩy, chạy trên Chrome hoặc cửa sổ desktop cùng hệ điều hành cho tốc độ lặp nhanh hơn nhiều so với việc dựng máy ảo di động từ đầu.
+
+Sơ đồ quyết định dưới đây giúp bạn chốt một đích chạy cho buổi học hôm nay theo mục tiêu và thiết bị sẵn có.
+
+```d2 title="Chọn nền tảng chạy đầu tiên hôm nay"
+direction: down
+
+goal: "Mục tiêu buổi học hôm nay?" {shape: diamond}
+
+fast_path: "Chạy nhanh để học Dart & UI"
+mobile_path: "Cần test hành vi trên mobile"
+ios_needed: "Cần kiểm chứng riêng trên iOS?" {shape: diamond}
+need_mac: "Dùng máy Mac để kiểm chứng iOS\nChrome và Android không thay thế được"
+
+has_desktop_tools: "Đã có sẵn toolchain desktop cùng OS?" {shape: diamond}
+chrome: "Chọn Chrome (web)\nKhông cần bộ công cụ build native"
+desktop: "Chọn Desktop cùng OS\nCửa sổ native, dễ kéo đổi cỡ"
+
+has_android_phone: "Có điện thoại Android thật?" {shape: diamond}
+android_real: "Chọn máy Android thật\nNhẹ máy, phản ánh đúng thao tác chạm"
+
+on_mac: "Đang dùng macOS?" {shape: diamond}
+ios_sim: "Chọn iOS Simulator\nSau đó kiểm chứng trên iPhone thật"
+
+ram_ok: "Máy đủ RAM và bật VM acceleration?" {shape: diamond}
+android_emu: "Chọn Android Emulator\nTiện thử nhiều cỡ màn hình"
+fallback_chrome: "Bắt đầu bằng Chrome trước\nBổ sung Android sau khi quen SDK"
+
+goal -> fast_path: "Luyện cú pháp, layout, state"
+goal -> mobile_path: "Test cử chỉ, quyền, phần cứng"
+
+fast_path -> has_desktop_tools
+has_desktop_tools -> desktop: "Có"
+has_desktop_tools -> chrome: "Chưa"
+
+mobile_path -> ios_needed
+ios_needed -> on_mac: "Có"
+on_mac -> ios_sim: "Có"
+on_mac -> need_mac: "Không"
+ios_needed -> has_android_phone: "Không, cần Android hoặc chỉ cần thử mobile"
+has_android_phone -> android_real: "Có"
+has_android_phone -> ram_ok: "Không"
+
+ram_ok -> android_emu: "Có"
+ram_ok -> fallback_chrome: "Không"
+```
+
+Nhìn vào hai nhánh chính, bạn sẽ thấy sự đánh đổi rất rõ. Nhánh **Chrome / Desktop** giảm ma sát cài đặt xuống mức thấp nhất để bạn giữ nhịp học, nhưng không mô phỏng được bàn phím ảo, cử chỉ chạm tự nhiên hay các plugin chỉ chạy trên di động. Nhánh **Android / iOS** đưa bạn sát môi trường sản phẩm di động ngay từ đầu, nhưng đòi hỏi thời gian chuẩn bị toolchain (bộ công cụ biên dịch và SDK nền tảng) nặng hơn.
+
+Nói ngắn gọn: nếu chưa chắc chắn, hãy chọn **Chrome** để chạy bài đầu tiên ngay hôm nay, hoặc chọn **máy Android thật** nếu bạn đã có sẵn điện thoại Android cạnh bên.
+
+## So sánh bốn lựa chọn chạy phổ biến
+
+Bảng dưới đây đặt bốn đích chạy phổ biến cạnh nhau theo những yếu tố ảnh hưởng trực tiếp tới buổi học đầu tiên.
+
+| Đích chạy | Toolchain cần chuẩn bị | Độ nặng khi chạy cục bộ | Kiểm thử cảm ứng và phần cứng | Phù hợp nhất khi |
+| --- | --- | --- | --- | --- |
+| **Chrome (Web)** | Flutter SDK + trình duyệt Chrome (hoặc Edge trên Windows) | Nhẹ, mở tab trình duyệt | Không mô phỏng đúng cảm giác chạm, không có `dart:io` | Mới cài SDK, muốn học Dart, widget, layout và state nhanh |
+| **Android (máy thật / Emulator)** | Android Studio, Android SDK, chấp nhận Android licenses | Máy thật rất nhẹ; Emulator ngốn RAM và cần VM acceleration | Đầy đủ trên máy thật; giới hạn một phần cảm biến trên Emulator | Học làm app mobile, test quyền hệ thống, thông báo, camera |
+| **iOS (Simulator / máy thật)** | **Bắt buộc macOS** và Xcode; máy thật cần Developer Mode và cấu hình ký ứng dụng | Simulator tránh phải cắm iPhone | Simulator không thay được thiết bị thật khi thử phần cứng | Dùng Mac và sản phẩm hướng tới người dùng iPhone/iPad |
+| **Desktop (Windows / macOS / Linux)** | Toolchain biên dịch native của đúng OS đang dùng | Nhẹ, cửa sổ native khởi động nhanh | Không có cảm ứng điện thoại, mạnh về chuột và bàn phím | Luyện giao diện thích ứng (kéo giãn cửa sổ), làm app desktop |
+
+### Chrome và trình duyệt web
+
+Nếu máy đã có Google Chrome, bạn có thể chạy dự án bằng `flutter run -d chrome` mà không phải cài toolchain native. Nếu Flutter liệt kê Microsoft Edge trên Windows, dùng `flutter run -d edge` để chọn Edge. Theo [tài liệu Web FAQ chính thức](https://docs.flutter.dev/platform-integration/web/faq), Flutter hỗ trợ chạy bản dựng web trên Chrome, Safari, Edge và Firefox (cả desktop lẫn mobile), trong khi Chrome (và Edge trên Windows) là trình duyệt mặc định để debug khi phát triển.
+
+Một điểm đáng chú ý nếu bạn từng đọc tài liệu cũ: **hot reload** (nạp nhanh thay đổi code mà giữ nguyên trạng thái màn hình) hiện đã hoạt động trên Flutter Web, không còn bị giới hạn chỉ dùng hot restart như các phiên bản trước đây. Nhờ vậy, trải nghiệm chỉnh giao diện trên Chrome đã mượt hơn đáng kể.
+
+Tuy nhiên, bạn **không nên** chọn Flutter Web làm đích sản phẩm cho mọi loại website. Flutter vẽ giao diện hướng ứng dụng — phù hợp với SPA (ứng dụng trang đơn), PWA (ứng dụng web có thể cài đặt lên màn hình chính) hoặc đưa một app di động sẵn có lên trình duyệt. Với website thiên về văn bản tĩnh cần tối ưu SEO như blog hay trang giới thiệu sản phẩm, HTML truyền thống hoặc công cụ tạo DOM tĩnh phù hợp hơn nhiều.
+
+### Android trên máy thật và Emulator
+
+Android là đích di động dễ tiếp cận nhất vì bạn có thể build và chạy từ cả Windows, macOS lẫn Linux. Để biên dịch, bạn cần cài Android Studio (hoặc Android SDK cùng các thành phần Build-Tools, Platform-Tools, Command-line Tools) và xác nhận điều khoản qua lệnh `flutter doctor --android-licenses`, theo [hướng dẫn cài đặt Android](https://docs.flutter.dev/platform-integration/android/setup).
+
+Nếu có một chiếc điện thoại Android dư hoặc máy đang dùng hàng ngày, hãy cắm cáp USB (hoặc bật Wireless debugging) thay vì vội tạo Android Emulator. Emulator phải chạy cả một hệ điều hành Android ảo trên máy tính nên cần bật **VM acceleration** (tăng tốc ảo hóa phần cứng như KVM trên Linux hoặc Hypervisor trên Windows/macOS) và tiêu tốn khá nhiều RAM. Máy thật giúp máy tính mát hơn, phản ánh đúng hiệu năng cuộn và bàn phím ảo ngay từ ngày đầu. Emulator vẫn rất có giá trị về sau khi bạn cần kiểm tra nhiều tỷ lệ màn hình hoặc phiên bản Android khác nhau.
+
+### iOS trên Simulator và máy thật
+
+Nếu dùng máy Mac và chưa có iPhone, hãy bắt đầu với **iOS Simulator**. Bạn cần cài Xcode, cấu hình command-line tools và tải runtime cho Simulator theo [hướng dẫn cài đặt iOS](https://docs.flutter.dev/platform-integration/ios/setup). Từ Flutter 3.44, [Swift Package Manager là mặc định](https://docs.flutter.dev/packages-and-plugins/swift-package-manager/for-app-developers) cho dependency native trên iOS và macOS; Flutter vẫn dùng CocoaPods khi dependency chưa hỗ trợ SwiftPM.
+
+Chạy lên **iPhone thật** thêm hai rào cản mà người mới hay bất ngờ: bật **Developer Mode** trong cài đặt máy và tạo chứng chỉ **code signing** (ký mã nguồn phát triển để iOS cho phép cài app từ máy Mac của bạn). Tin tốt là để chạy thử cục bộ trên máy mình, một tài khoản Apple ID cá nhân miễn phí đã đủ dùng; bạn chỉ cần trả phí Apple Developer Program khi đưa ứng dụng lên TestFlight rộng rãi hoặc App Store.
+
+### Desktop trên Windows, macOS và Linux
+
+Chạy ứng dụng dưới dạng cửa sổ desktop cùng hệ điều hành là một lựa chọn rất hay bị bỏ qua khi học Flutter. Cửa sổ desktop chạy native, khởi động nhanh, hỗ trợ đầy đủ `dart:io` và cho phép bạn kéo cạnh cửa sổ liên tục để nhìn bố cục phản ứng ra sao khi màn hình co giãn.
+
+Đổi lại, bạn phải cài đúng bộ công cụ biên dịch C++/native cho hệ điều hành đang dùng:
+
+- **Trên Windows:** cần **Visual Studio** (IDE đầy đủ của Microsoft, **không phải** Visual Studio Code) kèm workload *Desktop development with C++* ([hướng dẫn Windows](https://docs.flutter.dev/platform-integration/windows/setup)).
+- **Trên macOS:** cần **Xcode** và command-line tools; kiểm tra thêm cách quản lý dependency native nếu dự án dùng plugin ([hướng dẫn macOS](https://docs.flutter.dev/platform-integration/macos/setup)).
+- **Trên Linux:** cần bộ công cụ biên dịch và thư viện giao diện GTK, ví dụ trên Ubuntu/Debian gồm `clang`, `cmake`, `ninja-build`, `pkg-config`, `libgtk-3-dev` và `libstdc++-12-dev` ([hướng dẫn Linux](https://docs.flutter.dev/platform-integration/linux/setup)).
+
+## Hỗ trợ nền tảng đích khác với build trên mọi máy
+
+Đây là hiểu nhầm tốn nhiều thời gian nhất của người mới: nghe nói "Flutter hỗ trợ 6 nền tảng từ một codebase" rồi mặc định chỉ cần một máy Windows là xuất được cả file cài cho iPhone lẫn macOS. Thực tế, **tập nền tảng Flutter hỗ trợ (supported targets)** và **tập nền tảng một máy tính cụ thể có thể biên dịch (host build capability)** là hai khái niệm khác nhau.
+
+Bạn có thể chuyển qua lại ba tab trong sơ đồ dưới đây để xem chính xác mỗi hệ điều hành máy chủ (host OS) build trực tiếp được những đích nào và bị chặn ở đâu.
+
+```d2 mode=tabs title="Máy bạn đang dùng build được những đích nào?"
+direction: right
+
+host: "Chọn một host OS ở các tab trên"
+
+targets: "6 nền tảng đích Flutter hỗ trợ" {
+  mobile: "Mobile" {
+    android: "Android"
+    ios: "iOS"
+  }
+  web_group: "Web" {
+    web: "Web"
+  }
+  desktop: "Desktop" {
+    windows: "Windows"
+    macos: "macOS"
+    linux: "Linux"
+  }
+}
+
+scenarios: {
+  "Host macOS": {
+    host: "Máy chạy macOS\n(có Xcode + Android SDK)"
+    host -> targets.mobile.android: "Build trực tiếp"
+    host -> targets.mobile.ios: "Build trực tiếp"
+    host -> targets.web_group.web: "Build trực tiếp"
+    host -> targets.desktop.macos: "Build trực tiếp"
+    targets.desktop.windows: "Windows\n(cần host Windows)" {style.opacity: 0.45}
+    targets.desktop.linux: "Linux\n(cần host Linux)" {style.opacity: 0.45}
+  }
+  "Host Windows": {
+    host: "Máy chạy Windows\n(có Visual Studio C++ + Android SDK)"
+    host -> targets.mobile.android: "Build trực tiếp"
+    host -> targets.web_group.web: "Build trực tiếp"
+    host -> targets.desktop.windows: "Build trực tiếp"
+    targets.mobile.ios: "iOS\n(bắt buộc macOS)" {style.opacity: 0.45}
+    targets.desktop.macos: "macOS\n(bắt buộc macOS)" {style.opacity: 0.45}
+    targets.desktop.linux: "Linux\n(cần host Linux)" {style.opacity: 0.45}
+  }
+  "Host Linux": {
+    host: "Máy chạy Linux\n(có clang/cmake/GTK + Android SDK)"
+    host -> targets.mobile.android: "Build trực tiếp"
+    host -> targets.web_group.web: "Build trực tiếp"
+    host -> targets.desktop.linux: "Build trực tiếp"
+    targets.mobile.ios: "iOS\n(bắt buộc macOS)" {style.opacity: 0.45}
+    targets.desktop.macos: "macOS\n(bắt buộc macOS)" {style.opacity: 0.45}
+    targets.desktop.windows: "Windows\n(cần host Windows)" {style.opacity: 0.45}
+  }
+}
+```
+
+Có ba quy tắc cố định chi phối toàn bộ sơ đồ trên:
+
+1. **Web và Android build được trên cả ba hệ điều hành** (Windows, macOS, Linux). Đây là lý do các nhóm học hoặc dự án đa máy tính thường lấy Android và Web làm nền chung dễ nhất.
+2. **Đích Apple (iOS và macOS) bắt buộc phải biên dịch trên macOS có Xcode.** Nếu bạn lập trình hàng ngày trên Windows hoặc Linux, bạn vẫn viết chung code Dart được, nhưng bước biên dịch và ký bản cài cho iOS phải chạy trên một máy Mac hoặc máy chủ build macOS trong hệ thống CI/CD (tự động hóa build và phát hành).
+3. **Desktop không hỗ trợ biên dịch chéo (cross-compile) giữa các hệ điều hành.** Theo [tài liệu Desktop support của Flutter](https://docs.flutter.dev/platform-integration/desktop), muốn tạo bản chạy Windows phải chạy `flutter build windows` trên Windows, bản Linux trên Linux và bản macOS trên macOS.
+
+### Tra cứu phiên bản hệ điều hành đúng chỗ
+
+Bạn có thể thắc mắc: "Vậy hiện tại Flutter hỗ trợ tối thiểu Android API mấy, iOS bản nào hay Ubuntu LTS nào?" Bài này cố tình **không chép lại bảng số phiên bản**, vì các mốc hỗ trợ trượt dần theo mỗi đợt phát hành Flutter và bảng chép tay sẽ lỗi thời rất nhanh.
+
+Thay vào đó, khi cần kiểm tra yêu cầu triển khai cho một dự án thật hoặc trước khi nâng cấp SDK, hãy tra trực tiếp trang [Supported deployment platforms](https://docs.flutter.dev/reference/supported-platforms) và [Flutter SDK release notes](https://docs.flutter.dev/release/release-notes). Trang chính thức phân chia rõ ba mức để bạn biết rủi ro khi chọn đích:
+
+- **Supported:** các phiên bản hệ điều hành/kiến trúc mà đội ngũ Flutter chính thức hỗ trợ.
+- **CI-tested:** các cấu hình được kiểm thử tự động trên từng commit của Flutter — đây là nhóm có độ đảm bảo ổn định cao nhất.
+- **Unsupported:** các phiên bản cũ không còn được kiểm thử hay hỗ trợ.
+
+## Bốn giới hạn thực tế cần cân nhắc sớm
+
+Chọn đúng đích chạy hôm nay mới là một nửa câu chuyện. Nửa còn lại là nhìn sớm bốn giới hạn dễ làm bạn bất ngờ khi chuyển từ ứng dụng mẫu sang tính năng thật: máy chủ biên dịch, toolchain, plugin và trải nghiệm người dùng (UX).
+
+### Giới hạn về máy chủ biên dịch và toolchain
+
+Ngoài quy tắc host OS ở mục trên, rào cản lớn thứ hai là **chi phí cài đặt và bảo trì toolchain**. Một bộ Android Studio kèm SDK và ảnh hệ thống Emulator dễ chiếm hàng chục gigabyte ổ đĩa; Xcode trên macOS và Visual Studio C++ trên Windows cũng tương tự.
+
+Điểm cần nhớ là bạn **không phải giải quyết hết mọi dấu chéo đỏ** của `flutter doctor` ngay lập tức. Tài liệu chính thức của Flutter nói rõ: nếu `flutter doctor` báo thiếu công cụ cho một nền tảng bạn chưa định chạy, bạn cứ bỏ qua cảnh báo đó — hoặc tắt tạm nền tảng khỏi kiểm tra cục bộ bằng lệnh `flutter config --no-enable-<platform>` (ví dụ `flutter config --no-enable-ios`). Khi nào cần dùng tới, bạn bật lại bằng cờ `--enable-...` là xong.
+
+### Giới hạn về plugin và API hệ thống
+
+Trong hệ sinh thái Flutter, rất nhiều gói chức năng gốc (camera, lưu trữ cục bộ, Bluetooth, mở URL...) được tổ chức theo mô hình **federated plugin** (plugin liên kết): bạn chỉ khai báo một tên gói chung trong `pubspec.yaml`, còn bên dưới có thể là các gói triển khai riêng cho từng hệ điều hành (chẳng hạn `url_launcher_android`, `url_launcher_windows`). Vì mỗi hệ điều hành cần người viết phần mã native tương ứng, **không phải plugin nào trên [pub.dev](https://pub.dev) cũng hỗ trợ cả 6 nền tảng**.
+
+Trước khi chốt đích cho một tính năng cụ thể, hãy mở trang gói trên `pub.dev` và nhìn ngay hàng nhãn nền tảng (`ANDROID`, `IOS`, `LINUX`, `MACOS`, `WEB`, `WINDOWS`) ngay dưới tên gói. Một gói thiếu nhãn `WEB` hoặc `LINUX` có nghĩa là bạn không thể gọi nó trên nền tảng đó mà không có phương án dự phòng.
+
+Ranh giới gắt nhất nằm giữa **Web và Native**. Trình duyệt web chạy trong sandbox (môi trường cách ly an toàn) nên không cho truy cập thẳng hệ thống file hay socket cấp thấp. Do đó, thư viện `dart:io` không hoạt động trên Flutter Web: chỉ cần gọi `Platform.isAndroid` từ `dart:io` trên trình duyệt là ứng dụng sẽ ném `UnsupportedError`. Tương tự, `Isolate` của Dart (cơ chế chạy song song bằng luồng tách bộ nhớ trên native) chưa được hỗ trợ trực tiếp trên Web.
+
+Khi cần phân nhánh hành vi theo nền tảng trong code Flutter mà vẫn chạy an toàn trên Web, hãy dùng hằng số [`kIsWeb`](https://api.flutter.dev/flutter/foundation/kIsWeb-constant.html) kết hợp với `defaultTargetPlatform` từ `package:flutter/foundation.dart` thay vì `Platform` của `dart:io`:
+
+```dart
+import 'package:flutter/foundation.dart';
+
+String describeRuntimeTarget({
+  required bool isWeb,
+  required TargetPlatform platform,
+}) {
+  // Luôn kiểm tra kIsWeb trước: trên trình duyệt, defaultTargetPlatform
+  // vẫn trả về hệ điều hành chạy trình duyệt đó (ví dụ linux hoặc macOS).
+  if (isWeb) {
+    return 'Web (chạy trong trình duyệt, không dùng dart:io)';
+  }
+
+  return switch (platform) {
+    TargetPlatform.android => 'Android (mobile/tablet)',
+    TargetPlatform.iOS => 'iOS (mobile/tablet)',
+    TargetPlatform.macOS => 'macOS (desktop)',
+    TargetPlatform.windows => 'Windows (desktop)',
+    TargetPlatform.linux => 'Linux (desktop)',
+    TargetPlatform.fuchsia => 'Fuchsia',
+  };
+}
+
+// Cách gọi thực tế trong widget hoặc tầng cấu hình:
+// final label = describeRuntimeTarget(
+//   isWeb: kIsWeb,
+//   platform: defaultTargetPlatform,
+// );
+```
+
+Để ý thứ tự kiểm tra ở dòng đầu tiên của hàm: bạn phải kiểm tra `isWeb` (`kIsWeb`) **trước** `defaultTargetPlatform`. Nếu đảo ngược, ứng dụng chạy trên Chrome của máy Mac sẽ rơi vào nhánh `TargetPlatform.macOS` và có thể vô tình gọi đoạn mã chỉ dành cho desktop native.
+
+<Callout type="warn" title="Cảnh giác khi import dart:io vào dự án có chạy Web">
+  Ngay cả khi bạn chưa gọi `Platform.is*`, việc `import 'dart:io'` trực tiếp (không dùng conditional import) trong một package cũng khiến công cụ chấm điểm của `pub.dev` đánh dấu gói đó không hỗ trợ Web. Với gọi mạng HTTP, dùng package `http` thay cho `HttpClient` của `dart:io`.
 </Callout>
+
+### Khác biệt trải nghiệm người dùng giữa các màn hình
+
+Một hiểu nhầm phổ biến khác là "chạy lên được trên màn hình lớn tức là đã hỗ trợ desktop/web". Thực tế, ứng dụng chỉ phóng to giao diện điện thoại ra toàn màn hình 27 inch sẽ trông rời rạc và khó dùng. Khi chọn nền tảng đích — nhất là nếu bạn dự định mở rộng ra nhiều loại màn hình — hãy tính sớm ba khác biệt UX sau theo [hướng dẫn Adaptive & Responsive của Flutter](https://docs.flutter.dev/ui/adaptive-responsive/general):
+
+- **Cách nhập liệu khác nhau:** Mobile xoay quanh ngón tay chạm, vùng bấm đủ lớn và bàn phím ảo chiếm gần nửa màn hình. Desktop và web có con trỏ chuột (hover, click phải, cuộn bánh xe) và điều hướng bằng phím Tab/phím tắt. Mẹo thực tế từ đội ngũ Flutter: thiết kế trải nghiệm chạm cho tốt trước, rồi bổ sung mật độ hiển thị và phím tắt/chuột như các bộ tăng tốc (accelerators) cho màn hình lớn.
+- **Đừng rẽ layout theo "tên thiết bị":** Điện thoại gập, máy tính bảng chia đôi màn hình hay cửa sổ desktop kéo hẹp đều có thể thay đổi kích thước bất kỳ lúc nào. Thay vì kiểm tra "có phải Android hay không" hoặc khóa cứng màn hình dọc, hãy đo không gian cửa sổ thực tế bằng `MediaQuery.sizeOf(context)` hoặc `LayoutBuilder` (ví dụ chuyển từ `NavigationBar` ở đáy sang `NavigationRail` bên trái khi chiều rộng đạt ngưỡng màn hình lớn).
+- **Thói quen của từng nền tảng:** Người dùng web kỳ vọng đường link URL có thể sao chép, chia sẻ và bấm nút Back của trình duyệt một cách tự nhiên. Người dùng mobile kỳ vọng tận dụng tốt camera, vị trí và thao tác một tay. Người dùng desktop kỳ vọng đổi kích thước cửa sổ thoải mái mà không mất trạng thái cuộn.
+
+## Kiểm tra thực tế trên máy và giới hạn phạm vi dự án
+
+Sau khi đã cài Flutter SDK ở bài tiếp theo, bạn có thể kiểm chứng ngay trên máy mình hai câu hỏi: "Hiện tại máy nhận ra thiết bị nào?" và "Host này hỗ trợ những lệnh build nào?". Ngoài ra, khi tạo dự án mới, bạn có thể giới hạn đúng các thư mục nền tảng cần trước rồi thêm dần về sau.
+
+Phiên lệnh dưới đây là transcript ghi nhận thực tế trên máy **Ubuntu Linux (Flutter 3.50.1)** để minh họa cách đọc kết quả. Nếu bạn chạy trên Windows hoặc macOS, danh sách thiết bị và các lệnh build sẽ thay đổi tương ứng theo quy tắc host OS đã nêu ở trên.
+
+```terminal-session
+title: Kiểm tra đích sẵn có trên host và thêm nền tảng theo từng bước
+description: Ghi nhận thực tế trên Ubuntu Linux (Flutter 3.50.1). Trên Windows/macOS, tên thiết bị và subcommand của flutter build sẽ phản ánh đúng host tương ứng.
+context:
+  kind: local
+  label: Ubuntu Linux
+  cwd: /tmp/target-demo
+steps:
+  - id: devices
+    title: Xem thiết bị và trình duyệt sẵn sàng chạy ngay
+    command: flutter devices
+    outputs:
+      - stream: stdout
+        text: |-
+          Found 2 connected devices:
+            Linux (desktop) • linux  • linux-x64      • Ubuntu 26.04.1 LTS 7.0.0-44-generic
+            Chrome (web)    • chrome • web-javascript • Google Chrome 158.0.8127.88
+        annotations:
+          - id: device-ids
+            title: Device ID để truyền vào flutter run -d
+            description: Cột thứ hai (linux, chrome) là ID ngắn dùng với lệnh flutter run -d <id>.
+            ranges: [[2, 3]]
+    expected: Thấy ít nhất 1 thiết bị hoặc trình duyệt khớp đích bạn chọn cho buổi học hôm nay.
+    exitCode: 0
+  - id: build-help
+    title: Kiểm tra các đích mà host này được phép build
+    command: flutter build --help
+    outputs:
+      - stream: stdout
+        collapsed: true
+        text: |-
+          Available subcommands:
+            aar         Build a repository containing an AAR and a POM file.
+            apk         Build an Android APK file from your app.
+            appbundle   Build an Android App Bundle file from your app.
+            bundle      Build the Flutter assets directory from your app.
+            linux       Build a Linux desktop application.
+            web         Build a web application bundle.
+        annotations:
+          - id: host-bound-targets
+            title: Chỉ hiện các đích hợp lệ trên host Linux
+            description: Không có ios, ipa, macos hay windows vì Linux không build trực tiếp được các đích này.
+            ranges: [[2, 7]]
+    expected: Danh sách subcommand phản ánh đúng giới hạn host OS (Android + Web + Desktop cùng OS, và thêm iOS/ipa nếu đang ở macOS).
+    exitCode: 0
+  - id: create-scoped
+    title: Tạo dự án chỉ gồm các nền tảng cần trước
+    command: flutter create --platforms=web,linux target_demo
+    outputs:
+      - stream: stdout
+        text: |-
+          Creating project target_demo...
+          Got dependencies in `target_demo`.
+          Wrote 26 files.
+    expected: Dự án chỉ sinh thư mục web/ và linux/, gọn hơn khi chưa làm mobile.
+    exitCode: 0
+  - id: add-android
+    title: Bổ sung thêm nền tảng Android về sau mà không đụng code Dart
+    context:
+      kind: local
+      label: Ubuntu Linux
+      cwd: /tmp/target-demo/target_demo
+    command: flutter create --platforms=android .
+    outputs:
+      - stream: stdout
+        collapsed: true
+        text: |-
+          Recreating project ....
+            android/app/src/main/kotlin/com/example/target_demo/MainActivity.kt (created)
+            android/app/build.gradle.kts (created)
+            ...
+          Got dependencies.
+          Wrote 23 files.
+    expected: Thư mục android/ được bổ sung vào dự án hiện có, code trong lib/ giữ nguyên.
+    exitCode: 0
+```
+
+Điểm quan trọng nhất từ bốn bước trên là bạn **không hề bị trói tay** bởi lựa chọn ngày đầu. Dù tạo dự án đầy đủ mặc định (`flutter create my_app`) hay chỉ tạo gọn vài thư mục (`--platforms=web,linux`), bạn luôn có thể bổ sung nền tảng còn thiếu bằng `flutter create --platforms=<danh-sach> .` ngay tại thư mục gốc dự án.
+
+## Lỗi dễ gặp khi chọn nền tảng đích
+
+- **Cố cài đủ mọi toolchain trước khi chạy dòng code đầu tiên:** Cài song song Android Studio, Xcode và Visual Studio dễ tốn nửa ngày và làm người mới nản trước khi thấy ứng dụng chạy. *Cách tránh:* chốt đúng 1 đích chạy cho tuần đầu, bỏ qua cảnh báo của các nền tảng chưa dùng.
+- **Thấy thư mục `ios/` trong dự án nên tưởng máy Windows/Linux build được app iOS:** `flutter create` mặc định tạo sẵn khung thư mục cho cả 6 nền tảng, nhưng thư mục nguồn không thay thế được Xcode trên macOS. Muốn build hoặc chạy Simulator iOS vẫn cần máy Mac.
+- **Cài nhầm Visual Studio Code thay vì Visual Studio trên Windows:** Hai phần mềm này hoàn toàn khác nhau. VS Code là trình soạn thảo mã nguồn; còn build ứng dụng Windows desktop bắt buộc có **Visual Studio** kèm workload *Desktop development with C++*.
+- **Gọi `dart:io` hoặc thêm plugin mobile rồi mới chạy thử trên Chrome:** Ứng dụng có thể văng `UnsupportedError` lúc chạy vì trình duyệt không có `Platform.is*` và không truy cập được file hệ thống. *Cách tránh:* dùng `kIsWeb` + `defaultTargetPlatform` và xem kỹ nhãn nền tảng trên `pub.dev` trước khi thêm dependency.
+- **Chỉ kiểm tra trên Chrome rồi mặc định app di động sẽ ổn:** Trình duyệt desktop không lộ ra lỗi che ô nhập bởi bàn phím ảo, cảm giác cuộn trên máy cấu hình thấp hay hộp thoại xin quyền của Android/iOS. Khi làm tính năng mobile, hãy kiểm chứng sớm trên máy thật.
+
+## Tự kiểm trước khi sang bước cài đặt
+
+Trước khi mở bài cài đặt, hãy rà nhanh năm điểm sau:
+
+- [ ] Bạn đã chọn **đúng 1 nền tảng chạy đầu tiên** phù hợp với máy mình đang dùng hôm nay (Chrome, Desktop cùng OS, máy Android thật/Emulator, hoặc iOS Simulator trên Mac).
+- [ ] Bạn nắm rõ sự khác nhau giữa **6 nền tảng Flutter hỗ trợ** và **những nền tảng host hiện tại build trực tiếp được**.
+- [ ] Bạn biết nơi tra cứu yêu cầu phiên bản OS mới nhất trên [Supported deployment platforms](https://docs.flutter.dev/reference/supported-platforms) thay vì dựa vào bảng cũ.
+- [ ] Bạn biết chỉ cần cài toolchain cho đích đã chọn và kiểm tra nhãn nền tảng trên `pub.dev` trước khi thêm plugin.
+- [ ] Bạn biết dự án tạo hôm nay có thể bổ sung nền tảng khác về sau bằng `flutter create --platforms=... .`.
+
+## Bước tiếp theo
+
+Khi đã chốt được nơi chạy đầu tiên, bước tiếp theo là cài Flutter SDK, chuẩn bị đúng phần toolchain tương ứng và chạy ứng dụng mẫu lên màn hình. Nếu sau này bạn muốn đi sâu vào đặc thù chuột/bàn phím/URL hoặc cách đánh giá plugin đa nền tảng, hai bài ở nhóm Tích hợp đa nền tảng cũng đã chờ sẵn.
+
+<Cards>
+  <Card
+    title="Cài Flutter SDK và chạy ứng dụng đầu tiên"
+    href="/docs/nen-tang/cai-dat-va-chay-ung-dung/"
+    description="Cài SDK, đọc đúng kết quả flutter doctor theo đích đã chọn rồi tạo và chạy ứng dụng."
+  />
+  <Card
+    title="Flutter trên web và desktop"
+    href="/docs/da-nen-tang/web-va-desktop/"
+    description="Đi sâu vào bàn phím, chuột, URL, đa cửa sổ và giới hạn khi mở rộng khỏi mobile."
+  />
+  <Card
+    title="Packages và plugins"
+    href="/docs/da-nen-tang/packages-va-plugins/"
+    description="Cách đọc nhãn hỗ trợ nền tảng trên pub.dev và chọn plugin an toàn cho nhiều đích."
+  />
+</Cards>

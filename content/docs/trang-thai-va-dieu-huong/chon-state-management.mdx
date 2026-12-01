@@ -3,8 +3,561 @@ title: "Chọn cách quản lý state"
 description: "So sánh Provider, Riverpod và Bloc theo phạm vi, vòng đời và khả năng kiểm thử."
 ---
 
-So sánh Provider, Riverpod và Bloc theo phạm vi, vòng đời và khả năng kiểm thử.
+Mới tạo dự án Flutter xong, câu hỏi xuất hiện gần như ngay lập tức là: *nên cài Provider, Riverpod hay BLoC?* Nếu chọn gói ngay từ ngày đầu trước khi hiểu trạng thái nào thực sự cần chia sẻ, bạn rất dễ gánh thêm mã khung lặp lại ở chỗ lẽ ra chỉ cần vài dòng `setState`, hoặc ngược lại, trộn dữ liệu cache từ server vào chung state giao diện.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Bài này đưa ra lộ trình nâng cấp từng nấc từ công cụ có sẵn của Flutter SDK đến khi thực sự cần package, làm rõ ranh giới giữa state UI và dữ liệu repository/cache, rồi so sánh Provider, Riverpod và BLoC ở mức đánh đổi thực tế, review code và kiểm thử.
+
+<Callout type="info" title="Phạm vi bài viết">
+  Bài giả định bạn đã quen `setState`, `InheritedWidget` và `ChangeNotifier` ở hai bài trước là [StatefulWidget và vòng đời](/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/) và [State chia sẻ](/docs/trang-thai-va-dieu-huong/state-chia-se/). Mục tiêu ở đây là giúp bạn **chọn đúng công cụ cho đúng bài toán**, không thay thế tài liệu hướng dẫn chi tiết của cả ba thư viện.
 </Callout>
+
+## Mục lục
+
+- [Nâng cấp từng nấc thay vì cài package ngay từ đầu](#nâng-cấp-từng-nấc-thay-vì-cài-package-ngay-từ-đầu)
+- [Phân biệt state UI với dữ liệu cache và repository](#phân-biệt-state-ui-với-dữ-liệu-cache-và-repository)
+- [Ví dụ có ngữ cảnh: đi xa tới đâu chỉ với SDK có sẵn](#ví-dụ-có-ngữ-cảnh-đi-xa-tới-đâu-chỉ-với-sdk-có-sẵn)
+- [So sánh Provider, Riverpod và BLoC ở mức trade-off](#so-sánh-provider-riverpod-và-bloc-ở-mức-trade-off)
+  - [Provider: nhẹ tay và sát mô hình Flutter có sẵn](#provider-nhẹ-tay-và-sát-mô-hình-flutter-có-sẵn)
+  - [Riverpod: tách khỏi BuildContext và mạnh về đồ thị bất đồng bộ](#riverpod-tách-khỏi-buildcontext-và-mạnh-về-đồ-thị-bất-đồng-bộ)
+  - [BLoC (Cubit và Bloc): kỷ luật chuyển trạng thái và dấu vết sự kiện](#bloc-cubit-và-bloc-kỷ-luật-chuyển-trạng-thái-và-dấu-vết-sự-kiện)
+  - [Đối chiếu nhanh cách thiết lập unit test](#đối-chiếu-nhanh-cách-thiết-lập-unit-test)
+  - [Khuyến nghị chọn mặc định](#khuyến-nghị-chọn-mặc-định)
+- [Những lỗi dễ gặp khi chọn và dùng state management](#những-lỗi-dễ-gặp-khi-chọn-và-dùng-state-management)
+- [Tự kiểm trước khi chọn hoặc đổi thư viện](#tự-kiểm-trước-khi-chọn-hoặc-đổi-thư-viện)
+  - [Gán nhãn từng biến trạng thái của màn hình](#gán-nhãn-từng-biến-trạng-thái-của-màn-hình)
+  - [Xác định nỗi đau cụ thể của cách làm hiện tại](#xác-định-nỗi-đau-cụ-thể-của-cách-làm-hiện-tại)
+  - [Tách ranh giới Repository trước khi chạm tới package](#tách-ranh-giới-repository-trước-khi-chạm-tới-package)
+  - [Thử viết bộ unit test và nhờ đồng đội review](#thử-viết-bộ-unit-test-và-nhờ-đồng-đội-review)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Nâng cấp từng nấc thay vì cài package ngay từ đầu
+
+Flutter không áp đặt một thư viện quản lý state duy nhất. Trong [tài liệu chính thức về phân loại state](https://docs.flutter.dev/data-and-backend/state-mgmt/ephemeral-vs-app) và [các hướng tiếp cận state management](https://docs.flutter.dev/data-and-backend/state-mgmt/options), đội ngũ Flutter luôn phân tách rõ **ephemeral state** (trạng thái ngắn hạn, chỉ một widget quan tâm) với **app state** (trạng thái cần chia sẻ qua nhiều phần của ứng dụng).
+
+Thay vì hỏi *"dự án này dùng thư viện nào cho toàn bộ state?"*, cách ít sai nhất là bắt đầu từ cơ chế nhỏ nhất và chỉ leo lên nấc tiếp theo khi thấy tín hiệu đau thật sự.
+
+```d2 title="Lộ trình nâng cấp cách quản lý state theo nhu cầu thực tế"
+direction: down
+
+local: "1. State cục bộ\nStatefulWidget + setState"
+lifting: "2. Đẩy state lên cha chung\nLifting state up (truyền dữ liệu và callback)"
+notifier: "3. Tách logic khỏi widget\nValueNotifier / ChangeNotifier + ListenableBuilder"
+package: "4. Thêm thư viện chuyên biệt\nProvider / Riverpod / BLoC"
+
+local -> lifting: "Widget anh em cần đọc\nhoặc cập nhật cùng giá trị"
+lifting -> notifier: "Có tải bất đồng bộ, xử lý lỗi,\nhoặc cần unit test không dựng UI"
+notifier -> package: "Nhiều màn hình dùng chung phụ thuộc,\ncần quản lý vòng đời tự động hoặc quy ước team"
+```
+
+Mỗi nấc giải quyết đúng một vấn đề cụ thể và cũng có điểm dừng rất rõ:
+
+- **Nấc 1 — `StatefulWidget` và `setState`:** Dùng cho mọi trạng thái chỉ sống trong một widget như tab đang chọn, mục đang mở rộng, `TextEditingController` hay hiệu ứng cục bộ. Nếu không widget nào khác cần đọc giá trị đó, giữ nó ngay tại chỗ là cách ít lỗi nhất.
+- **Nấc 2 — Lifting state up (đẩy state lên widget cha chung):** Khi hai widget anh em cần đồng bộ với nhau — ví dụ thanh chọn bộ lọc và danh sách kết quả nằm trên cùng một màn hình — bạn đẩy biến state lên cha gần nhất rồi truyền giá trị và callback xuống. Nếu đường truyền tham số chỉ đi qua một đến hai tầng widget, dừng lại ở đây là đủ.
+- **Nấc 3 — `ValueNotifier` hoặc `ChangeNotifier` kết hợp `ListenableBuilder`:** Khi màn hình bắt đầu có nhiều trạng thái liên quan nhau (đang tải, báo lỗi, danh sách đã lọc) hoặc bạn muốn tách logic ra khỏi `State<T>` để viết unit test bằng Dart thuần, hãy đưa state màn hình vào một controller kế thừa `ChangeNotifier` (hoặc `ValueNotifier` nếu chỉ có một giá trị). Widget lắng nghe qua [`ListenableBuilder`](https://api.flutter.dev/flutter/widgets/ListenableBuilder-class.html) mà chưa cần thêm gói ngoài nào.
+- **Nấc 4 — Cài package (`provider`, `flutter_riverpod`, `flutter_bloc`):** Chỉ lên nấc này khi chi phí tự nối tay đã lộ rõ. Các tín hiệu điển hình gồm: nhiều màn hình cùng cần dependency injection (cấp phát phụ thuộc thay vì tự truyền qua constructor nhiều tầng), cần tự hủy state theo vòng đời màn hình hoặc theo tham số như `orderId`, cần điều phối chuỗi sự kiện bất đồng bộ (hủy request cũ, chống bấm đúp), hoặc team nhiều người cần khuôn mẫu thống nhất để review code.
+
+Nói ngắn gọn: bạn hoàn toàn có thể xây một màn hình hoàn chỉnh — thậm chí cả ứng dụng nhỏ — bằng ba nấc đầu tiên. Package giải quyết bài toán tổ chức ở quy mô lớn hơn, không phải điều kiện tiên quyết để bắt đầu viết Flutter.
+
+## Phân biệt state UI với dữ liệu cache và repository
+
+Trước khi so sánh ba thư viện, có một ranh giới quan trọng hơn nhiều: **state UI không phải là nơi giữ dữ liệu nguồn (source of truth) của ứng dụng**.
+
+Hãy hình dung một ứng dụng bán hàng có hai màn hình: danh sách đơn hàng và chi tiết đơn hàng. Nếu bạn giữ danh sách đơn hàng lấy từ API trực tiếp bên trong state UI của màn hình danh sách rồi tự viết thêm biến `lastFetchedAt` để cache tại đó, rắc rối sẽ đến rất nhanh. Khi người dùng vào màn hình chi tiết để hủy đơn rồi quay lại, hai màn hình có thể giữ hai bản sao lệch nhau; còn khi bạn muốn thêm lưu ngoại tuyến bằng SQLite, bạn phải đục sửa thẳng vào lớp UI state.
+
+[Hướng dẫn kiến trúc ứng dụng của Flutter](https://docs.flutter.dev/app-architecture/guide) tách rạch ròi hai tầng này: **Repository** chịu trách nhiệm làm nguồn dữ liệu duy nhất (đọc từ cache cục bộ, gọi API khi cần làm mới, đồng bộ lại dữ liệu), còn **ViewModel / Controller / Cubit** chỉ biến dữ liệu đó thành trạng thái sẵn sàng cho màn hình vẽ lên.
+
+```d2 title="Phân tách state UI với dữ liệu cache và repository"
+direction: right
+
+ui_layer: "Tầng giao diện (UI)" {
+  widget: "Widget cục bộ\n(focus, scroll, mở/đóng)"
+  screen_state: "State UI màn hình\n(bộ lọc, loading, thông báo lỗi,\nChangeNotifier / Notifier / Cubit)"
+  widget -> screen_state: "Gửi hành động người dùng"
+  screen_state -> widget: "Báo rebuild phần cần thiết"
+}
+
+data_layer: "Tầng dữ liệu (Source of truth)" {
+  repo: "Repository\n(điều phối đọc/ghi,\nquyết định dùng cache hay mạng)"
+  cache: "Cache cục bộ\n(RAM / SQLite / đĩa)" {shape: cylinder}
+  api: "Remote API\n(HTTP / WebSocket)"
+  repo -> cache: "Đọc trước / ghi bản mới"
+  repo -> api: "Gọi khi cache cũ\nhoặc forceRefresh"
+}
+
+ui_layer.screen_state -> data_layer.repo: "Yêu cầu dữ liệu\nqua interface"
+data_layer.repo -> ui_layer.screen_state: "Trả model hoặc lỗi"
+```
+
+Khi phân loại một biến trong feature mới, bạn có thể đối chiếu nhanh theo bảng sau:
+
+| Loại trạng thái | Ví dụ cụ thể | Nơi nên đặt | Vòng đời mong muốn |
+| --- | --- | --- | --- |
+| **State UI cục bộ** | Tab đang chọn, ô input đang focus, hàng đang mở rộng | `StatefulWidget` hoặc widget con trực tiếp | Chết ngay khi widget rời khỏi cây |
+| **State UI màn hình** | Bộ lọc đang bật (`selectedStatus`), cờ `isLoading`, `errorMessage`, form đang submit | `ChangeNotifier` / `Notifier` / `Cubit` / `Bloc` | Sống theo màn hình hoặc luồng route hiện tại |
+| **Dữ liệu ứng dụng & cache** | Danh sách đơn hàng đã tải, hồ sơ người dùng, giỏ hàng đã đồng bộ | `Repository` (+ lớp lưu trữ cục bộ / cache) | Sống xuyên nhiều màn hình, hết hạn theo chính sách cache hoặc sự kiện đăng xuất |
+
+Một dấu hiệu rất dễ nhận ra khi bạn đã đặt nhầm chỗ: nếu việc đổi từ Provider sang Riverpod hay BLoC buộc bạn phải viết lại logic gọi HTTP, parse JSON hoặc kiểm tra cache hết hạn, nghĩa là tầng dữ liệu chưa được tách sạch khỏi lớp quản lý state UI. Bạn có thể đọc sâu hơn về cách thiết kế hai tầng này ở bài [Repository và ViewModel](/docs/du-lieu-va-kien-truc/repository-va-view-model/) và [Cache và offline-first](/docs/du-lieu-va-kien-truc/cache-va-offline/).
+
+## Ví dụ có ngữ cảnh: đi xa tới đâu chỉ với SDK có sẵn
+
+Giả sử bạn cần xây màn hình **Danh sách đơn hàng** có ba yêu cầu thực tế: tải dữ liệu khi mở màn hình, cho phép bấm nút làm mới (`forceRefresh`), và lọc nhanh theo trạng thái (`pending`, `paid`, `cancelled`) mà không gọi lại mạng.
+
+Thay vì cài ngay một thư viện, bạn có thể tách `OrderRepository` thành một `abstract interface class` để khoanh vùng dữ liệu và cache, còn `OrderListController` kế thừa [`ChangeNotifier`](https://api.flutter.dev/flutter/foundation/ChangeNotifier-class.html) chỉ nhập `package:flutter/foundation.dart` để giữ state UI.
+
+```dart title="lib/order_list_controller.dart"
+import 'package:flutter/foundation.dart';
+
+enum OrderStatus { pending, paid, cancelled }
+
+class Order {
+  const Order({
+    required this.id,
+    required this.customerName,
+    required this.status,
+  });
+
+  final String id;
+  final String customerName;
+  final OrderStatus status;
+}
+
+abstract interface class OrderRepository {
+  Future<List<Order>> fetchOrders({bool forceRefresh = false});
+}
+
+class OrderListController extends ChangeNotifier {
+  OrderListController(this._repository);
+
+  final OrderRepository _repository;
+
+  List<Order> _allOrders = const [];
+  OrderStatus? _selectedStatus;
+  bool _isLoading = false;
+  String? _errorMessage;
+  bool _disposed = false;
+
+  OrderStatus? get selectedStatus => _selectedStatus;
+  bool get isLoading => _isLoading;
+  String? get errorMessage => _errorMessage;
+
+  List<Order> get visibleOrders {
+    final status = _selectedStatus;
+    if (status == null) return List.unmodifiable(_allOrders);
+    return List.unmodifiable(
+      _allOrders.where((order) => order.status == status),
+    );
+  }
+
+  Future<void> load({bool forceRefresh = false}) async {
+    _isLoading = true;
+    _errorMessage = null;
+    _notifySafely();
+
+    try {
+      _allOrders = await _repository.fetchOrders(forceRefresh: forceRefresh);
+    } catch (_) {
+      _errorMessage = 'Không tải được danh sách đơn hàng.';
+    } finally {
+      _isLoading = false;
+      _notifySafely();
+    }
+  }
+
+  void selectStatus(OrderStatus? status) {
+    if (_selectedStatus == status) return;
+    _selectedStatus = status;
+    _notifySafely();
+  }
+
+  void _notifySafely() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}
+```
+
+Có ba chi tiết đáng chú ý trong lớp controller này:
+
+1. `OrderListController` **không biết** `OrderRepository` đang đọc từ RAM cache, SQLite hay gọi HTTP; nó chỉ chuyển cờ `forceRefresh` sang ranh giới dữ liệu.
+2. Khi người dùng đổi bộ lọc qua `selectStatus`, controller tính lại `visibleOrders` từ danh sách đã có mà không chạm tới repository.
+3. Cờ `_disposed` chặn việc gọi `notifyListeners()` nếu request mạng hoàn tất sau khi người dùng đã đóng màn hình — một lỗi vòng đời rất hay gặp khi dùng `ChangeNotifier` với tác vụ bất đồng bộ.
+
+Ở phía giao diện, `OrderListPage` sở hữu vòng đời của controller trong `initState` / `dispose` và dùng `ListenableBuilder` để chỉ vẽ lại phần thân màn hình khi controller phát thông báo:
+
+```dart title="lib/order_list_page.dart"
+import 'package:flutter/material.dart';
+import 'order_list_controller.dart';
+
+class OrderListPage extends StatefulWidget {
+  const OrderListPage({super.key, required this.repository});
+
+  final OrderRepository repository;
+
+  @override
+  State<OrderListPage> createState() => _OrderListPageState();
+}
+
+class _OrderListPageState extends State<OrderListPage> {
+  late final OrderListController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = OrderListController(widget.repository)..load();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Đơn hàng'),
+        actions: [
+          IconButton(
+            onPressed: () => _controller.load(forceRefresh: true),
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      body: ListenableBuilder(
+        listenable: _controller,
+        builder: (context, _) {
+          if (_controller.isLoading && _controller.visibleOrders.isEmpty) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (_controller.errorMessage != null) {
+            return Center(child: Text(_controller.errorMessage!));
+          }
+          return Column(
+            children: [
+              Wrap(
+                spacing: 8,
+                children: [
+                  ChoiceChip(
+                    label: const Text('Tất cả'),
+                    selected: _controller.selectedStatus == null,
+                    onSelected: (_) => _controller.selectStatus(null),
+                  ),
+                  for (final status in OrderStatus.values)
+                    ChoiceChip(
+                      label: Text(status.name),
+                      selected: _controller.selectedStatus == status,
+                      onSelected: (_) => _controller.selectStatus(status),
+                    ),
+                ],
+              ),
+              Expanded(
+                child: ListView.builder(
+                  itemCount: _controller.visibleOrders.length,
+                  itemBuilder: (context, index) {
+                    final order = _controller.visibleOrders[index];
+                    return ListTile(
+                      title: Text(order.customerName),
+                      subtitle: Text(order.status.name),
+                    );
+                  },
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+```
+
+Vì logic đã tách khỏi widget và nhận `OrderRepository` qua constructor, bạn có thể kiểm thử gần như toàn bộ hành vi quan trọng bằng unit test nhanh, rồi mới viết một widget test gọn để kiểm tra việc nối UI. Toàn bộ bốn test dưới đây đã được kiểm chứng thực tế bằng `flutter test` với chỉ riêng Flutter SDK (không cần thêm package ngoài):
+
+```dart title="test/order_list_test.dart"
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:state_mgmt_example/order_list_controller.dart';
+import 'package:state_mgmt_example/order_list_page.dart';
+
+class FakeOrderRepository implements OrderRepository {
+  FakeOrderRepository(this.orders, {this.shouldFail = false});
+
+  final List<Order> orders;
+  final bool shouldFail;
+  int fetchCalls = 0;
+
+  @override
+  Future<List<Order>> fetchOrders({bool forceRefresh = false}) async {
+    fetchCalls++;
+    if (shouldFail) throw Exception('network error');
+    return orders;
+  }
+}
+
+class DelayedOrderRepository implements OrderRepository {
+  final completer = Completer<List<Order>>();
+
+  @override
+  Future<List<Order>> fetchOrders({bool forceRefresh = false}) =>
+      completer.future;
+}
+
+void main() {
+  const sampleOrders = [
+    Order(id: '1', customerName: 'An', status: OrderStatus.pending),
+    Order(id: '2', customerName: 'Bình', status: OrderStatus.paid),
+  ];
+
+  test('lọc theo trạng thái không gọi lại repository', () async {
+    final repo = FakeOrderRepository(sampleOrders);
+    final controller = OrderListController(repo);
+    addTearDown(controller.dispose);
+
+    await controller.load();
+    controller.selectStatus(OrderStatus.paid);
+
+    expect(controller.visibleOrders.map((o) => o.id), ['2']);
+    expect(repo.fetchCalls, 1);
+  });
+
+  test('ghi nhận lỗi khi repository thất bại', () async {
+    final repo = FakeOrderRepository(const [], shouldFail: true);
+    final controller = OrderListController(repo);
+    addTearDown(controller.dispose);
+
+    await controller.load();
+
+    expect(controller.isLoading, isFalse);
+    expect(controller.errorMessage, isNotNull);
+  });
+
+  test('không báo lỗi nếu dispose trước khi request hoàn tất', () async {
+    final repo = DelayedOrderRepository();
+    final controller = OrderListController(repo);
+
+    final pending = controller.load();
+    controller.dispose();
+    repo.completer.complete(sampleOrders);
+
+    await expectLater(pending, completes);
+  });
+
+  testWidgets('hiển thị danh sách và lọc trên UI', (tester) async {
+    final repo = FakeOrderRepository(sampleOrders);
+    await tester.pumpWidget(
+      MaterialApp(home: OrderListPage(repository: repo)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('An'), findsOneWidget);
+    expect(find.text('Bình'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'paid'));
+    await tester.pump();
+
+    expect(find.text('An'), findsNothing);
+    expect(find.text('Bình'), findsOneWidget);
+  });
+}
+```
+
+Vậy khi nào cách làm thuần SDK này bắt đầu bộc lộ giới hạn? Hãy hình dung ứng dụng phình ra thành 15 màn hình cùng cần `OrderRepository`, `AuthRepository` và trạng thái người dùng hiện tại, cộng thêm màn hình chi tiết cần tải dữ liệu theo `orderId` và tự hủy khi người dùng thoát. Lúc đó, việc truyền thủ công hàng loạt repository qua constructor của từng màn hình và tự canh `_disposed`, hủy request cũ hay đồng bộ lại danh sách giữa các tab sẽ bắt đầu tốn công. Đó mới là lúc cân nhắc một trong ba thư viện phổ biến dưới đây.
+
+## So sánh Provider, Riverpod và BLoC ở mức trade-off
+
+Cả ba thư viện — [`provider`](https://pub.dev/packages/provider), [`flutter_riverpod`](https://pub.dev/packages/flutter_riverpod) và [`flutter_bloc`](https://pub.dev/packages/flutter_bloc) — đều đã được kiểm chứng trên rất nhiều ứng dụng lớn. Khác biệt đáng quan tâm nhất nằm ở **mô hình vòng đời, cách nối phụ thuộc, độ rõ khi review code và độ tiện khi viết test**, không phải ở các bảng điểm tốc độ truyền miệng.
+
+<Callout type="warn" title="Đừng chọn thư viện dựa trên benchmark giả">
+  Các nhận định kiểu "thư viện A nhanh hơn thư viện B X%" mà không kèm kịch bản đo, cấu trúc cây widget và kết quả profile từ Flutter DevTools đều không đáng tin. Trong ứng dụng thực tế, jank (rớt khung hình) hầu như luôn đến từ việc đặt điểm lắng nghe quá cao khiến cả màn hình rebuild thừa, hoặc làm việc nặng trên UI thread — không phải do overhead gọi hàm nội bộ của Provider, Riverpod hay BLoC.
+</Callout>
+
+Bảng dưới đây tóm tắt các trục đánh đổi chính trước khi đi vào phân tích từng lựa chọn:
+
+| Tiêu chí | Provider | Riverpod | BLoC (`Cubit` & `Bloc`) |
+| --- | --- | --- | --- |
+| **Gắn với cây widget** | Phụ thuộc trực tiếp `BuildContext` (bọc quanh `InheritedWidget`) | Độc lập khỏi `BuildContext` (lưu state trong `ProviderContainer` / `ProviderScope`) | Dùng `BlocProvider` trên cây widget để cấp phát, nhưng logic `Cubit`/`Bloc` thuần Dart |
+| **Vòng đời (lifecycle)** | Tạo và hủy cùng widget `Provider` đặt trên cây | Hỗ trợ `auto-dispose` tự hủy khi hết người lắng nghe, hoặc `keepAlive` để giữ cache | `BlocProvider(create: ...)` tự gọi `close()` khi rời cây; có thể scope theo route |
+| **Truyền phụ thuộc (DI)** | Gọn cho cây đơn giản; ghép nhiều phụ thuộc qua `ProxyProvider` dễ rối | Mạnh nhất trong ba gói: các provider đọc lẫn nhau trực tiếp qua `ref` | Tách biệt rõ: `RepositoryProvider` cho tầng dữ liệu, `BlocProvider` cho tầng logic |
+| **Kiểm soát rebuild** | `context.select`, `Selector`, `Consumer` | `ref.watch(provider.select(...))` | `BlocSelector`, `BlocBuilder` với `buildWhen`, so sánh state bằng `Equatable` |
+| **Độ dốc khi học & mã khung** | Thấp nhất, rất sát `ChangeNotifier` | Trung bình–cao (nhiều khái niệm mới, tùy chọn code generation) | Trung bình với `Cubit`, cao hơn với `Bloc` (tách lớp `Event` và `State`) |
+| **Code review** | Dễ đọc ở app nhỏ, nhưng khó phát hiện lỗi thiếu provider hoặc `notifyListeners` quá rộng | Dễ lần theo đồ thị phụ thuộc, nhưng cần soi kỹ `ref.read`/`ref.watch` và vòng đời cache | Dễ chuẩn hóa trong team đông: mọi luồng đi theo khuôn mẫu cố định, có `BlocObserver` |
+| **Kiểm thử** | Unit test trực tiếp `ChangeNotifier`; widget test bọc `Provider.value` | Unit test cả cụm provider bằng `ProviderContainer(overrides: [...])` không cần widget | `blocTest` kiểm tra chuỗi state đầu ra rất gọn; dễ test cạnh tranh sự kiện |
+
+### Provider: nhẹ tay và sát mô hình Flutter có sẵn
+
+`provider` thực chất là lớp bọc tiện dụng quanh `InheritedWidget` để bạn không phải tự viết boilerplate cấp phát và lắng nghe `ChangeNotifier`. Chính tài liệu [Simple app state management](https://docs.flutter.dev/data-and-backend/state-mgmt/simple) và [Case Study về Dependency Injection](https://docs.flutter.dev/app-architecture/case-study/dependency-injection) của Flutter cũng dùng `provider` để cấp phát `Repository` và `ViewModel` mà không thay đổi mô hình `ChangeNotifier` sẵn có.
+
+Điểm mạnh của `provider` là chi phí nhận thức gần như bằng không nếu bạn đã hiểu nấc 3 ở trên. Bạn giữ nguyên lớp `OrderListController` của mình và chỉ dùng `ChangeNotifierProvider` để đưa nó xuống cây widget.
+
+Đổi lại, vì `provider` bám hoàn toàn vào `BuildContext`, lỗi quên khai báo provider ở widget cha hoặc đọc sai nhánh cây (ví dụ mở `showDialog` sang một route khác không chứa provider đó) chỉ lộ ra lúc chạy dưới dạng `ProviderNotFoundException`. Ngoài ra, `provider` tra cứu theo kiểu dữ liệu (type), nên khi có hai đối tượng cùng kiểu — chẳng hạn hai `String` hoặc hai danh sách có ý nghĩa khác nhau — bạn phải tạo lớp bọc riêng. Khi nhiều controller phụ thuộc chéo vào nhau, `ChangeNotifierProxyProvider` cũng nhanh chóng trở nên khó đọc lúc review.
+
+Ở khâu kiểm thử, điểm hay là unit test hoàn toàn không phụ thuộc vào gói `provider`: bạn khởi tạo thẳng `ChangeNotifier` với repository giả như ở ví dụ phía trên. Bạn chỉ đụng đến `provider` khi viết widget test, lúc cần bọc màn hình bằng `Provider.value` hoặc `ChangeNotifierProvider.value`.
+
+### Riverpod: tách khỏi BuildContext và mạnh về đồ thị bất đồng bộ
+
+`flutter_riverpod` giải quyết trực diện các giới hạn lớn nhất của `provider`: trạng thái của mọi provider được lưu trong một `ProviderContainer` (được gắn vào gốc ứng dụng qua widget `ProviderScope`) thay vì phụ thuộc vào vị trí trên cây widget. Nhờ đó, bạn không gặp `ProviderNotFoundException`, có thể khai báo nhiều provider cùng kiểu dữ liệu, và một provider có thể `ref.watch` provider khác để tự động tính lại khi dữ liệu gốc đổi.
+
+Thế mạnh rõ nhất của Riverpod nằm ở dữ liệu bất đồng bộ và vòng đời theo tham số. `AsyncValue` buộc người viết xử lý đủ ba trạng thái dữ liệu, đang tải và lỗi ngay từ tầng kiểu dữ liệu; còn cơ chế [automatic disposal (`auto-dispose`)](https://riverpod.dev/docs/concepts2/auto_dispose) giúp tự dọn tài nguyên khi không còn widget nào lắng nghe một provider (ví dụ màn hình chi tiết `orderDetailProvider(orderId)` vừa đóng).
+
+Đổi lại, Riverpod có số lượng khái niệm nhiều hơn đáng kể: phân biệt `ref.watch`, `ref.read` và `ref.listen`, quyết định khi nào dùng `keepAlive`, khi nào gọi `ref.invalidate`, và lựa chọn giữa viết tay hay dùng bộ sinh mã (`riverpod_generator`). Trong buổi code review, rủi ro lớn nhất của Riverpod không phải cú pháp mà là **ranh giới mờ**: vì provider rất tiện để cache kết quả bất đồng bộ, nhiều đội vô tình nhét cả logic mạng, logic cache và state giao diện vào một mạng lưới provider chằng chịt. Khi một giá trị thay đổi bất ngờ, việc truy vết chuỗi `ref.watch` qua 5–6 provider tốn khá nhiều thời gian nếu không phân tầng ngay từ đầu.
+
+Về kiểm thử, Riverpod rất mạnh ở khả năng test **cụm phụ thuộc** bằng Dart thuần. Theo [hướng dẫn testing của Riverpod](https://riverpod.dev/docs/how_to/testing), bạn tạo một `ProviderContainer(overrides: [...])` riêng cho từng test case để thay `orderRepositoryProvider` bằng bản giả, kiểm tra trạng thái sinh ra rồi gọi `container.dispose()` — không phải dựng `MaterialApp` hay `WidgetTester`.
+
+### BLoC (Cubit và Bloc): kỷ luật chuyển trạng thái và dấu vết sự kiện
+
+`flutter_bloc` đi theo hướng đề cao tính dự đoán và quy ước rõ ràng. Thực tế gói này cung cấp hai mức:
+
+- **`Cubit`** là mức gọn hơn: UI gọi phương thức trực tiếp (ví dụ `cubit.load()`), còn `Cubit` phát ra các bản ghi `State` bất biến mới qua `emit(...)`.
+- **`Bloc`** thêm một lớp `Event` ở đầu vào: UI gửi sự kiện (`bloc.add(OrdersRefreshed())`), rồi `Bloc` xử lý qua luồng (stream) và phát ra `State`. Lớp `Event` này không phải mã thừa nếu bạn thực sự cần **EventTransformer** — chẳng hạn debounce ô tìm kiếm, bỏ qua các lần bấm nút lặp lại khi đang xử lý (`droppable`), hoặc hủy truy vấn cũ khi có truy vấn mới (`restartable`).
+
+Điểm ăn tiền của BLoC nằm ở **code review và vận hành trong team đông người**. Vì mọi tính năng đều tách rõ `RepositoryProvider` (tầng dữ liệu), `Bloc`/`Cubit` (chuyển trạng thái) và `BlocBuilder`/`BlocListener` (giao diện), một thành viên mới mở bất kỳ thư mục feature nào cũng đọc được ngay luồng vào–ra. Ngoài ra, `BlocObserver` cho phép ghi log tập trung mọi sự kiện, chuyển trạng thái và lỗi chưa bắt trên toàn ứng dụng — rất hữu ích khi lần lỗi trên môi trường thực tế.
+
+Chi phí của kỷ luật đó là số lượng lớp và mã khung nhiều hơn rõ rệt so với `ChangeNotifier` hay `Cubit` tối giản. Một lỗi phổ biến ở nhiều dự án là dùng `Bloc` đầy đủ (với 5–6 lớp `Event` và `State`) cho cả những màn hình đơn giản vốn chỉ cần `Cubit` hoặc thậm chí một `StatefulWidget`.
+
+Ở khâu kiểm thử, gói [`bloc_test`](https://pub.dev/packages/bloc_test) tạo ra một phong cách test rất dễ đọc trong PR: khai báo trạng thái ban đầu (`seed`), hành động (`act`), và đúng danh sách các `State` bất biến phải phát ra theo thứ tự (`expect`). Khi kết hợp với so sánh giá trị (như `Equatable` hoặc Dart records/sealed classes), reviewer nhìn vào test là thấy ngay máy trạng thái của màn hình.
+
+### Đối chiếu nhanh cách thiết lập unit test
+
+Ba đoạn dưới đây không phải hướng dẫn cài đặt đầy đủ cho từng thư viện; chúng chỉ đặt cạnh nhau **hình dáng một unit test** khi bạn thay `OrderRepository` bằng `FakeOrderRepository` để so sánh trải nghiệm viết và đọc test (đối chiếu theo tài liệu chính thức của Flutter, Riverpod và `bloc_test`, không chạy trong cùng một dự án thử nghiệm).
+
+<Tabs items={['Provider / ChangeNotifier', 'Riverpod', 'BLoC (Cubit)']}>
+  <Tab value="Provider / ChangeNotifier">
+```dart
+// Unit test không cần import package:provider.
+test('lọc đơn hàng đã thanh toán', () async {
+  final repo = FakeOrderRepository(sampleOrders);
+  final controller = OrderListController(repo);
+  addTearDown(controller.dispose);
+
+  await controller.load();
+  controller.selectStatus(OrderStatus.paid);
+
+  expect(controller.visibleOrders.length, 1);
+  expect(repo.fetchCalls, 1);
+});
+```
+  </Tab>
+  <Tab value="Riverpod">
+```dart
+// Tạo ProviderContainer riêng cho mỗi test để cô lập state.
+test('tải và lọc qua ProviderContainer', () async {
+  final repo = FakeOrderRepository(sampleOrders);
+  final container = ProviderContainer(
+    overrides: [orderRepositoryProvider.overrideWithValue(repo)],
+  );
+  addTearDown(container.dispose);
+
+  await container.read(orderListProvider.future);
+  container.read(selectedStatusProvider.notifier).set(OrderStatus.paid);
+
+  expect(container.read(visibleOrdersProvider).length, 1);
+  expect(repo.fetchCalls, 1);
+});
+```
+  </Tab>
+  <Tab value="BLoC (Cubit)">
+```dart
+// bloc_test khẳng định đúng chuỗi state bất biến phát ra theo thứ tự.
+blocTest<OrderListCubit, OrderListState>(
+  'phát trạng thái loading rồi loaded khi tải thành công',
+  build: () => OrderListCubit(FakeOrderRepository(sampleOrders)),
+  act: (cubit) => cubit.load(),
+  expect: () => [
+    const OrderListState(isLoading: true),
+    OrderListState(isLoading: false, orders: sampleOrders),
+  ],
+);
+```
+  </Tab>
+</Tabs>
+
+Nhìn vào ba tab, sự khác biệt hiện ra rất rõ: `Provider` để bạn test hoàn toàn bằng Dart/Flutter thuần; `Riverpod` cho phép kiểm thử luôn mối liên kết giữa nhiều provider qua `overrides`; còn `BLoC` nhấn mạnh việc kiểm chứng **chuỗi chuyển trạng thái theo thứ tự**, rất hợp khi bạn muốn ngăn các bước trung gian thừa (ví dụ phát `loading` hai lần liên tiếp).
+
+### Khuyến nghị chọn mặc định
+
+Nếu cần một quyết định thực dụng ngay hôm nay thay vì tranh luận kéo dài:
+
+- **Ứng dụng nhỏ, MVP hoặc bạn đang học Flutter:** Giữ nguyên `setState` + `ValueNotifier` / `ChangeNotifier` + `ListenableBuilder`. Nếu việc truyền repository qua nhiều tầng widget bắt đầu vướng, thêm `provider` chỉ để làm dependency injection.
+- **Ứng dụng có nhiều dữ liệu bất đồng bộ phụ thuộc nhau, cần cache/làm mới theo tham số (như chi tiết theo ID, lọc kết hợp phân trang):** Chọn **Riverpod**, nhưng đặt quy ước ngay từ đầu về việc tách `Repository` riêng và chỉ dùng `keepAlive` khi có lý do rõ ràng.
+- **Team đông người, nghiệp vụ có luồng trạng thái phức tạp, cần chống bấm đúp/debounce/hủy luồng sự kiện và muốn review code đồng đều:** Chọn **BLoC**, với quy tắc mặc định là dùng **`Cubit` trước**, chỉ nâng lên **`Bloc`** khi thực sự cần biến đầu vào thành stream sự kiện.
+
+Khi nào **không** nên chọn cả ba? Khi màn hình chỉ có form cục bộ, hộp thoại xác nhận hoặc một bộ đếm độc lập: bất kỳ package nào cũng đều thừa ở đó.
+
+## Những lỗi dễ gặp khi chọn và dùng state management
+
+Dù chọn thư viện nào, phần lớn lỗi khó chịu trong các dự án Flutter thường rơi vào năm nhóm quen thuộc sau:
+
+1. **Đưa mọi state lên mức toàn ứng dụng (global state):** Đặt cả trạng thái đóng/mở bộ lọc, tab đang đứng hay nội dung ô tìm kiếm vào provider/bloc sống suốt vòng đời app. Hậu quả là người dùng đóng màn hình rồi mở lại vẫn thấy dữ liệu nhập cũ, hoặc bộ nhớ giữ mãi những đối tượng không còn dùng. Cách sửa: chỉ nâng phạm vi lên đúng widget cha hoặc route cần chia sẻ.
+2. **Lắng nghe quá cao trên cây widget:** Đặt `context.watch`, `ref.watch` hoặc `BlocBuilder` ngay trên đầu `Scaffold` khiến mỗi lần một trường nhỏ đổi (như badge số lượng hay trạng thái đang gõ), cả danh sách dài bên dưới đều rebuild. Cách sửa: đẩy điểm lắng nghe xuống widget con nhỏ nhất, hoặc dùng `select` / `Selector` / `BlocSelector` để chỉ theo dõi đúng trường cần hiển thị.
+3. **Biến lớp state UI thành kho cache server:** Lưu dữ liệu danh sách dùng chung ngay trong một controller của màn hình đầu tiên rồi màn hình khác đọc ké vào đó. Khi màn hình đầu bị hủy hoặc dữ liệu bị sửa từ chỗ khác, trạng thái lệch nhau ngay. Cách sửa: đưa cache và chính sách làm mới về `Repository` (xem thêm ở [Lỗi layout và state thường gặp](/docs/xu-ly-su-co/loi-layout-va-state/)).
+4. **Bỏ qua tác vụ bất đồng bộ khi màn hình đã đóng:** Một lời gọi `await` xong sau khi widget đã `dispose()`, rồi gọi tiếp `setState`, `notifyListeners()` hoặc `emit()`. Cách sửa: kiểm tra `mounted` (trong `State`), chặn bằng cờ `_disposed` (trong `ChangeNotifier`), kiểm tra `isClosed` (trong `Cubit`/`Bloc`), hoặc kiểm tra `ref.mounted` (Riverpod 3) kết hợp dọn tác vụ qua `ref.onDispose`.
+5. **Trộn nhiều thư viện state management trong cùng một repo không có kế hoạch:** Feature A dùng `ChangeNotifier`, feature B cài thêm `Riverpod`, feature C lại viết `Bloc`. Mỗi lần sửa lỗi chéo màn hình, lập trình viên phải nắm cả ba vòng đời và ba cách inject phụ thuộc. Chỉ nên tồn tại song song hai cơ chế trong giai đoạn chuyển đổi có mốc kết thúc rõ ràng.
+
+## Tự kiểm trước khi chọn hoặc đổi thư viện
+
+Trước khi thêm một gói state management vào `pubspec.yaml` — hoặc trước khi đề xuất chuyển đổi cả dự án sang thư viện khác — hãy chạy nhanh quy trình bốn bước sau trên **một màn hình thật** của bạn:
+
+<Steps>
+<Step>
+
+### Gán nhãn từng biến trạng thái của màn hình
+
+Viết ra danh sách mọi biến trạng thái màn hình đó đang giữ và xếp vào đúng một trong ba nhóm: **UI cục bộ**, **UI màn hình**, hay **Dữ liệu / Cache dùng chung**. Nếu hơn nửa số biến nằm ở nhóm UI cục bộ, bạn chưa có lý do để cài package cho màn hình này.
+
+</Step>
+<Step>
+
+### Xác định nỗi đau cụ thể của cách làm hiện tại
+
+Kiểm tra xem `setState` + lifting hoặc `ChangeNotifier` có đang thực sự gây tắc nghẽn ở điểm nào không: phải truyền repository qua quá 3 tầng widget, nhiều màn hình cần tự hủy state theo tham số, hay cần điều phối luồng sự kiện (debounce, hủy request cũ). Nếu không nêu được một nỗi đau cụ thể, hãy giữ nguyên giải pháp đơn giản hơn.
+
+</Step>
+<Step>
+
+### Tách ranh giới Repository trước khi chạm tới package
+
+Đưa việc gọi API và cache ra sau một interface `Repository` độc lập với widget và độc lập với thư viện state. Khi tầng dữ liệu đã tách sạch, việc chọn hay đổi giữa `ChangeNotifier`, `Provider`, `Riverpod` và `BLoC` chỉ còn nằm gọn ở lớp nối UI.
+
+</Step>
+<Step>
+
+### Thử viết bộ unit test và nhờ đồng đội review
+
+Dựng thử một feature mẫu kèm ít nhất ba unit test: đường thành công, đường lỗi mạng, và tình huống hủy màn hình khi tác vụ bất đồng bộ chưa xong. Nếu đồng đội đọc PR có thể hiểu luồng dữ liệu và cách giả lập `Repository` trong vài phút mà không cần giải thích miệng, lựa chọn đó phù hợp với team của bạn.
+
+</Step>
+</Steps>
+
+## Bước tiếp theo
+
+<Cards>
+  <Card
+    title="State chia sẻ"
+    href="/docs/trang-thai-va-dieu-huong/state-chia-se/"
+    description="Ôn lại nền tảng InheritedWidget và ChangeNotifier trước khi dùng các gói mở rộng."
+  />
+  <Card
+    title="Navigator, go_router và deep link"
+    href="/docs/trang-thai-va-dieu-huong/navigator-va-go-router/"
+    description="Gắn vòng đời state đúng với cây route và luồng điều hướng khai báo."
+  />
+  <Card
+    title="Repository và ViewModel"
+    href="/docs/du-lieu-va-kien-truc/repository-va-view-model/"
+    description="Tách sạch dữ liệu nguồn khỏi state UI để đổi thư viện không làm vỡ logic."
+  />
+  <Card
+    title="Unit, widget và integration test"
+    href="/docs/kiem-thu-va-phat-hanh/unit-widget-integration-test/"
+    description="Chọn lớp kiểm thử phù hợp và thiết kế ranh giới giả lập phụ thuộc."
+  />
+</Cards>

@@ -3,8 +3,862 @@ title: "Danh sách cuộn và slivers"
 description: "Chọn ListView hoặc CustomScrollView theo cách màn hình cần cuộn."
 ---
 
-Chọn ListView hoặc CustomScrollView theo cách màn hình cần cuộn.
+Bạn cần dựng một màn hình danh sách nhiệm vụ: phía trên là khung tóm tắt tiến độ Sprint, phía dưới là vài trăm đầu việc có thể cuộn. Bạn thả một `ListView` vào trong `Column` hoặc `SingleChildScrollView` để cả trang cuộn chung, rồi ứng dụng lập tức văng lỗi `Vertical viewport was given unbounded height.` Bạn tìm cách sửa nhanh, thêm `shrinkWrap: true` cùng `NeverScrollableScrollPhysics()`, thấy hết lỗi nên tưởng đã ổn — nhưng thật ra bạn vừa vô hiệu hóa toàn bộ cơ chế dựng lười (lazy build) của `ListView`.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Bài này đi qua cùng một màn hình danh sách nhiệm vụ có header theo ba mức tăng dần: `SingleChildScrollView` + `Column`, `ListView.builder` và `CustomScrollView` với slivers. Sau khi đọc và chạy thử bộ test kiểm chứng ở cuối bài, bạn sẽ biết cách chọn API đơn giản nhất cho từng màn hình, giải thích được cơ chế lazy build theo `Viewport` và `cacheExtent`, tránh lỗi nested/unbounded và hiểu rõ cái giá thật sự của `shrinkWrap: true`.
+
+<Callout type="info" title="Phiên bản kiểm chứng và lệnh import">
+  Các ví dụ và kết quả `flutter test` trong bài được kiểm chứng trên **Flutter 3.50.1** và **Dart 3.14.0**. Từ Flutter 3.47 trở đi, dự án tạo mới bằng `flutter create` import `package:material_ui/material_ui.dart`. Nếu máy bạn đang dùng Flutter bản cũ hơn, hãy đổi dòng đầu thành `import 'package:flutter/material.dart';` — toàn bộ phần mã mẫu và test phía dưới vẫn giữ nguyên.
 </Callout>
+
+## Mục lục
+
+- [Chọn API cuộn đơn giản nhất trước](#chọn-api-cuộn-đơn-giản-nhất-trước)
+  - [So sánh nhanh ba lựa chọn theo màn hình nhiệm vụ](#so-sánh-nhanh-ba-lựa-chọn-theo-màn-hình-nhiệm-vụ)
+- [Dữ liệu và thành phần dùng chung cho bài toán](#dữ-liệu-và-thành-phần-dùng-chung-cho-bài-toán)
+- [Mức 1: SingleChildScrollView và Column cho nội dung ngắn](#mức-1-singlechildscrollview-và-column-cho-nội-dung-ngắn)
+- [Mức 2: ListView.builder và cơ chế dựng lười (lazy build)](#mức-2-listviewbuilder-và-cơ-chế-dựng-lười-lazy-build)
+  - [Header cố định so với header cuộn cùng danh sách](#header-cố-định-so-với-header-cuộn-cùng-danh-sách)
+  - [Lazy build hoạt động nhờ Viewport và cacheExtent ra sao](#lazy-build-hoạt-động-nhờ-viewport-và-cacheextent-ra-sao)
+- [Lỗi nested scrolling, unbounded height và cái bẫy shrinkWrap](#lỗi-nested-scrolling-unbounded-height-và-cái-bẫy-shrinkwrap)
+  - [Vì sao lồng ListView vào Column hoặc SingleChildScrollView lại văng lỗi](#vì-sao-lồng-listview-vào-column-hoặc-singlechildscrollview-lại-văng-lỗi)
+  - [Trade-off của shrinkWrap: chữa được crash nhưng đánh mất lazy build](#trade-off-của-shrinkwrap-chữa-được-crash-nhưng-đánh-mất-lazy-build)
+  - [Bẫy cuộn lồng nhau cùng trục khi ép chiều cao bằng SizedBox](#bẫy-cuộn-lồng-nhau-cùng-trục-khi-ép-chiều-cao-bằng-sizedbox)
+- [Mức 3: CustomScrollView và slivers khi nhiều vùng cần cuộn chung](#mức-3-customscrollview-và-slivers-khi-nhiều-vùng-cần-cuộn-chung)
+  - [Sliver là gì và khác box widget ở điểm nào](#sliver-là-gì-và-khác-box-widget-ở-điểm-nào)
+  - [Ghép header tóm tắt và danh sách 200 nhiệm vụ bằng slivers](#ghép-header-tóm-tắt-và-danh-sách-200-nhiệm-vụ-bằng-slivers)
+  - [Chuyển đổi từ shrinkWrap sang slivers](#chuyển-đổi-từ-shrinkwrap-sang-slivers)
+- [Lỗi dễ gặp khi xây màn hình cuộn](#lỗi-dễ-gặp-khi-xây-màn-hình-cuộn)
+- [Tự kiểm bằng widget test](#tự-kiểm-bằng-widget-test)
+  - [Tạo dự án tạm và chạy bộ test so sánh](#tạo-dự-án-tạm-và-chạy-bộ-test-so-sánh)
+  - [Checklist tự kiểm trước khi chuyển bài](#checklist-tự-kiểm-trước-khi-chuyển-bài)
+- [Tài liệu tham khảo và bài tiếp theo](#tài-liệu-tham-khảo-và-bài-tiếp-theo)
+
+## Chọn API cuộn đơn giản nhất trước
+
+Flutter cung cấp nhiều widget cuộn, nhưng bạn không cần nhảy ngay sang `CustomScrollView` cho mọi màn hình. Ngược lại, nguyên tắc tốt nhất là **chọn API đơn giản nhất đáp ứng đủ nhu cầu cuộn của màn hình đó**, rồi chỉ nâng bậc khi thiết kế thật sự đòi hỏi.
+
+Sơ đồ dưới đây tóm tắt luồng ra quyết định theo ba mức độ phức tạp: bắt đầu từ nội dung ngắn tĩnh, lên một danh sách dài đồng nhất, và cuối cùng mới tới nhiều vùng cuộn phối hợp trong cùng một khung nhìn (`Viewport` — vùng màn hình đang hiển thị nội dung cuộn).
+
+```d2 title="Luồng chọn API cuộn theo cấu trúc màn hình"
+direction: down
+
+start: Màn hình cần cuộn
+short_check: Ít nội dung tĩnh\n(form, cài đặt, vài mục cố định)? {
+  shape: diamond
+}
+m1: Mức 1: SingleChildScrollView + Column\nEager build toàn bộ con
+multi_check: Cần nhiều vùng cuộn phối hợp?\n(SliverAppBar, list + grid, header dính) {
+  shape: diamond
+}
+m2: Mức 2: ListView.builder\nLazy build cho 1 danh sách chính
+m3: Mức 3: CustomScrollView + Slivers\nLazy build nhiều vùng chung 1 Viewport
+
+start -> short_check
+short_check -> m1: Có
+short_check -> multi_check: Không (danh sách dài/động)
+multi_check -> m2: Không
+multi_check -> m3: Có
+```
+
+Nói gọn lại: nếu màn hình chỉ là một biểu mẫu nhập liệu hoặc một trang chi tiết ngắn, `SingleChildScrollView` + `Column` là đủ rõ ràng và ít mã thừa. Nếu bạn có một danh sách dữ liệu lớn từ API hoặc cơ sở dữ liệu, hãy dùng `ListView.builder` (hoặc `ListView.separated`). Chỉ khi màn hình cần nhiều khối cuộn phối hợp nhịp nhàng — ví dụ thanh `AppBar` thu gọn dần khi vuốt, ghép header + lưới + danh sách trong cùng một nhịp cuộn — bạn mới cần `CustomScrollView` và các sliver.
+
+### So sánh nhanh ba lựa chọn theo màn hình nhiệm vụ
+
+Bảng sau đối chiếu trực tiếp ba cách dựng cùng một màn hình gồm `TaskSummaryHeader` (cao `120 px`) và `200` `TaskTile` (mỗi mục cao `64 px`). Số liệu build ở cột cuối là kết quả quan sát thực tế từ bộ `flutter test` ở cuối bài trên khung test mặc định `800×600` của Flutter 3.50.1.
+
+| Tiêu chí | `SingleChildScrollView` + `Column` | `ListView.builder` | `CustomScrollView` + Slivers |
+| --- | --- | --- | --- |
+| **Cách dựng widget con** | Eager build (dựng sẵn toàn bộ con ngay khung hình đầu) | Lazy build (chỉ dựng các mục trong viewport + `cacheExtent`) | Lazy build cho từng sliver hỗ trợ builder (`SliverList.builder`, `SliverFixedExtentList.builder`, `SliverGrid.builder`) |
+| **Vị trí của header** | Cuộn cùng toàn bộ `Column` | Cố định trên cùng (`Column` + `Expanded`) hoặc cuộn cùng danh sách (đặt ở `index == 0`) | Cuộn chung mượt mà qua `SliverAppBar`, `SliverToBoxAdapter` hoặc `SliverPersistentHeader` |
+| **Độ đơn giản của code** | Ngắn nhất, quen thuộc nhất | Rất gọn, dễ đọc, ít boilerplate | Dài hơn, cần hiểu giao thức sliver |
+| **Số mục được build lần đầu (trên 200 nhiệm vụ)** | `200 / 200` | `11 / 200` | `10 / 200` (có thêm `SliverAppBar` mở rộng `112 px`) |
+| **Khi nào nên chọn** | Form, trang cài đặt, tổng cộng vài chục widget tĩnh trở xuống | Danh sách dài/không biết trước độ dài, cấu trúc chủ yếu một danh sách | Có `SliverAppBar` co giãn, hoặc ghép nhiều danh sách, lưới và header trong cùng một vùng cuộn |
+
+<Callout type="idea" title="Đừng dùng Sliver chỉ vì nghe có vẻ chuyên nghiệp">
+  `ListView.builder` bên dưới thực chất đã tự bọc một `CustomScrollView` với một `SliverList` sẵn cho bạn. Nếu màn hình chỉ có một danh sách và một header đơn giản, `ListView.builder` đạt đúng hiệu năng lazy build tương đương mà ít mã hơn hẳn.
+</Callout>
+
+## Dữ liệu và thành phần dùng chung cho bài toán
+
+Để so sánh công bằng ba cách cuộn, mình sẽ giữ nguyên dữ liệu `TaskItem`, khung tóm tắt `TaskSummaryHeader` và từng dòng `TaskTile` xuyên suốt cả bài. Mỗi `TaskTile` có chiều cao cố định `64 px` và nhận một callback tùy chọn `onBuilt` để ghi nhận chính xác mục nào đã bị Flutter gọi `build()`.
+
+```dart
+import 'package:material_ui/material_ui.dart';
+
+class TaskItem {
+  const TaskItem({
+    required this.id,
+    required this.title,
+    required this.category,
+    this.done = false,
+  });
+
+  final int id;
+  final String title;
+  final String category;
+  final bool done;
+}
+
+List<TaskItem> generateTasks(int count) {
+  return List.generate(
+    count,
+    (index) => TaskItem(
+      id: index + 1,
+      title: 'Nhiệm vụ #${index + 1}',
+      category: index.isEven ? 'Giao diện' : 'Kiểm thử',
+      done: index % 3 == 0,
+    ),
+  );
+}
+
+class TaskSummaryHeader extends StatelessWidget {
+  const TaskSummaryHeader({
+    super.key,
+    required this.total,
+    required this.completed,
+  });
+
+  final int total;
+  final int completed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      height: 120,
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      color: colors.primaryContainer,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(
+            'Sprint hiện tại',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          Text('Hoàn thành $completed / $total nhiệm vụ'),
+        ],
+      ),
+    );
+  }
+}
+
+class TaskTile extends StatelessWidget {
+  const TaskTile({
+    super.key,
+    required this.task,
+    this.onBuilt,
+  });
+
+  final TaskItem task;
+  final ValueChanged<int>? onBuilt;
+
+  @override
+  Widget build(BuildContext context) {
+    onBuilt?.call(task.id);
+    return SizedBox(
+      height: 64,
+      child: ListTile(
+        leading: Icon(
+          task.done ? Icons.check_circle : Icons.radio_button_unchecked,
+        ),
+        title: Text(task.title),
+        subtitle: Text(task.category),
+      ),
+    );
+  }
+}
+```
+
+Callback `onBuilt` rất hữu ích khi học cơ chế cuộn: thay vì đoán xem Flutter có đang dựng lười hay không, bạn đếm thẳng số ID thực sự được gọi `build()` trong widget test.
+
+## Mức 1: SingleChildScrollView và Column cho nội dung ngắn
+
+Khi bạn chỉ có một header và khoảng 5–15 nhiệm vụ cố định (hoặc một màn hình hồ sơ, biểu mẫu cần tránh tràn màn hình lúc bàn phím bật lên), [`SingleChildScrollView`](https://api.flutter.dev/flutter/widgets/SingleChildScrollView-class.html) bọc quanh `Column` là lựa chọn nhanh và dễ đọc nhất.
+
+```dart
+class SimpleTaskScrollScreen extends StatelessWidget {
+  const SimpleTaskScrollScreen({
+    super.key,
+    required this.tasks,
+    this.onItemBuilt,
+  });
+
+  final List<TaskItem> tasks;
+  final ValueChanged<int>? onItemBuilt;
+
+  @override
+  Widget build(BuildContext context) {
+    final completed = tasks.where((t) => t.done).length;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Nhiệm vụ (SingleChildScrollView)')),
+      body: SingleChildScrollView(
+        child: Column(
+          children: [
+            TaskSummaryHeader(total: tasks.length, completed: completed),
+            for (final task in tasks)
+              TaskTile(task: task, onBuilt: onItemBuilt),
+          ],
+        ),
+      ),
+    );
+  }
+}
+```
+
+Điểm mạnh của cách này là không phải chia index hay quản lý sliver: toàn bộ header và danh sách đều là con trực tiếp của một `Column`, cuộn chung rất tự nhiên.
+
+Tuy nhiên, `Column` dùng cơ chế **eager build** — dựng toàn bộ danh sách `children` ngay từ khung hình đầu tiên, kể cả những phần nằm tít dưới đáy màn hình mà người dùng chưa chắc đã cuộn tới. Khi bạn truyền `200` nhiệm vụ vào `SimpleTaskScrollScreen`, Flutter dựng đủ cả `200 / 200` `TaskTile` cùng một lúc, tốn CPU để chạy `build()`, tạo Element/RenderObject và giữ bộ nhớ cho ảnh hoặc trạng thái của các mục chưa từng hiện ra.
+
+**Khi nào không nên dùng `SingleChildScrollView` + `Column`:** Ngay khi số lượng phần tử phụ thuộc dữ liệu động (từ API, tìm kiếm, phân trang) hoặc vượt quá vài màn hình cuộn. Lúc đó hãy chuyển sang mức 2.
+
+## Mức 2: ListView.builder và cơ chế dựng lười (lazy build)
+
+Với danh sách dài hoặc chưa biết trước số lượng mục, mặc định mình luôn chọn [`ListView.builder`](https://api.flutter.dev/flutter/widgets/ListView-class.html) (hoặc `ListView.separated` nếu cần đường kẻ/khoảng cách giữa các dòng). Thay vì nhận sẵn một `List<Widget> children` như constructor mặc định `ListView(children: [...])`, `ListView.builder` chỉ nhận một hàm `itemBuilder(context, index)` và gọi nó **khi phần tử đó sắp tiến vào khung nhìn**.
+
+Cần phân biệt rõ điều này: constructor mặc định `ListView(children: [...])` vẫn bắt bạn khởi tạo trước toàn bộ danh sách đối tượng `Widget` ở Dart ngay trong hàm `build()` của widget cha, dù viewport chỉ layout phần nhìn thấy. Với danh sách dài, luôn dùng `ListView.builder` thay vì `ListView(children: [...])`.
+
+### Header cố định so với header cuộn cùng danh sách
+
+Với bài toán "danh sách nhiệm vụ có header", bạn vẫn có thể giải quyết gọn bằng `ListView.builder` mà chưa cần đụng tới slivers. Lựa chọn phụ thuộc vào việc bạn muốn khung `TaskSummaryHeader` **đứng yên trên đầu** hay **cuộn trôi theo danh sách**.
+
+<Tabs items={['Header cố định (Column + Expanded)', 'Header cuộn cùng (index == 0)']}>
+  <Tab value="Header cố định (Column + Expanded)">
+    Đặt `TaskSummaryHeader` ở trên, rồi bọc `ListView.builder` trong `Expanded` để `ListView` nhận chiều cao hữu hạn bằng đúng phần màn hình còn lại. Vì mọi `TaskTile` đều cao `64 px`, truyền thêm `itemExtent: 64` giúp Flutter tính thẳng vị trí cuộn mà không phải đo từng dòng một.
+
+    ```dart
+    class FixedHeaderTaskListScreen extends StatelessWidget {
+      const FixedHeaderTaskListScreen({
+        super.key,
+        required this.tasks,
+        this.onItemBuilt,
+      });
+
+      final List<TaskItem> tasks;
+      final ValueChanged<int>? onItemBuilt;
+
+      @override
+      Widget build(BuildContext context) {
+        final completed = tasks.where((t) => t.done).length;
+        return Scaffold(
+          appBar: AppBar(title: const Text('Nhiệm vụ (Header cố định)')),
+          body: Column(
+            children: [
+              TaskSummaryHeader(total: tasks.length, completed: completed),
+              Expanded(
+                child: ListView.builder(
+                  itemCount: tasks.length,
+                  itemExtent: 64,
+                  itemBuilder: (context, index) {
+                    return TaskTile(
+                      task: tasks[index],
+                      onBuilt: onItemBuilt,
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+    }
+    ```
+  </Tab>
+  <Tab value="Header cuộn cùng (index == 0)">
+    Nếu chỉ có một header đơn giản ở đầu và muốn nó trôi theo danh sách, tăng `itemCount` lên `tasks.length + 1` và trả về `TaskSummaryHeader` khi `index == 0`. Lưu ý: đừng đặt `itemExtent` cố định trong trường hợp này vì header (`120 px`) và dòng nhiệm vụ (`64 px`) có chiều cao khác nhau.
+
+    ```dart
+    class ScrollingHeaderTaskListScreen extends StatelessWidget {
+      const ScrollingHeaderTaskListScreen({
+        super.key,
+        required this.tasks,
+        this.onItemBuilt,
+      });
+
+      final List<TaskItem> tasks;
+      final ValueChanged<int>? onItemBuilt;
+
+      @override
+      Widget build(BuildContext context) {
+        final completed = tasks.where((t) => t.done).length;
+        return Scaffold(
+          appBar: AppBar(title: const Text('Nhiệm vụ (Header tại index 0)')),
+          body: ListView.builder(
+            itemCount: tasks.length + 1,
+            itemBuilder: (context, index) {
+              if (index == 0) {
+                return TaskSummaryHeader(
+                  total: tasks.length,
+                  completed: completed,
+                );
+              }
+              return TaskTile(
+                task: tasks[index - 1],
+                onBuilt: onItemBuilt,
+              );
+            },
+          ),
+        );
+      }
+    }
+    ```
+  </Tab>
+</Tabs>
+
+Cách `index == 0` chạy rất tốt khi bạn chỉ có một header duy nhất. Nhưng nếu sau đó thiết kế yêu cầu thêm một thanh `AppBar` thu gọn khi vuốt, một lưới thẻ trạng thái 2 cột phía trên danh sách, hoặc nhiều nhóm nhiệm vụ kèm tiêu đề dính (pinned header), việc nhồi nhiều nhánh `if (index == ...)` vào một `itemBuilder` duy nhất sẽ nhanh chóng rối rắm và dễ lệch chỉ số `index - 1`. Đó là thời điểm chuyển sang mức 3 (`CustomScrollView`).
+
+### Lazy build hoạt động nhờ Viewport và cacheExtent ra sao
+
+Bạn có thể hình dung `Viewport` giống như khung cửa sổ trên một đoàn tàu đang chạy, còn danh sách `200` nhiệm vụ là dãy cảnh vật bên ngoài. Flutter không vẽ cả 200 toa cảnh cùng lúc; nó chỉ dựng những phần đang lọt qua khung cửa sổ cộng thêm một khoảng đệm nhỏ ở hai đầu để khi bạn vuốt nhanh thì không bị khựng hình.
+
+Khoảng đệm dựng trước đó gọi là **`cacheExtent`**, với giá trị mặc định trong Flutter SDK là [`RenderAbstractViewport.defaultCacheExtent = 250.0`](https://api.flutter.dev/flutter/rendering/RenderAbstractViewport/defaultCacheExtent-constant.html) logical pixels ở mỗi đầu của viewport.
+
+Kiểm tra nhanh bằng phép tính trên màn hình test mặc định `800×600` của `FixedHeaderTaskListScreen`:
+
+- `Scaffold` có `AppBar` cao `56 px` và `TaskSummaryHeader` cao `120 px`, nên chiều cao `Viewport` còn lại cho `ListView.builder` là `600 - 56 - 120 = 424 px`.
+- Cộng thêm vùng đệm `cacheExtent` phía dưới `250 px`, tổng chiều cao cần dựng ở khung hình đầu là `424 + 250 = 674 px`.
+- Mỗi `TaskTile` cao `64 px`, nên số phần tử cần dựng là `ceil(674 / 64) = 11` mục.
+
+Khi chạy thực tế bài test trên Flutter 3.50.1, `FixedHeaderTaskListScreen` dựng đúng **`11 / 200` nhiệm vụ** ở khung hình đầu tiên, và khi vuốt xuống thêm `1000 px` thì tổng số mục từng được dựng tăng lên **`27 / 200`**. Các mục trôi xa khỏi `Viewport + cacheExtent` cũng được giải phóng (trừ khi bạn chủ động giữ state bằng `AutomaticKeepAliveClientMixin`), nên bộ nhớ không phình theo tổng độ dài danh sách.
+
+## Lỗi nested scrolling, unbounded height và cái bẫy shrinkWrap
+
+Đây là chỗ khiến nhiều dự án Flutter gặp lỗi runtime hoặc trượt khung hình (jank) nặng nhất. Mọi thứ đều quay về đúng quy tắc constraints ở bài [Constraints và bố cục](/docs/giao-dien/constraints-va-layout/): widget cuộn cần biết kích thước khung nhìn (`Viewport`) của chính nó là bao nhiêu để tính vùng hiển thị.
+
+### Vì sao lồng ListView vào Column hoặc SingleChildScrollView lại văng lỗi
+
+Nếu bạn đặt `ListView.builder` trực tiếp bên trong `Column` (mà quên bọc `Expanded`), hoặc đặt vào trong `SingleChildScrollView` → `Column`, widget cha sẽ gửi xuống **unbounded height** (`maxHeight = double.infinity` — tức chiều cao không có trần trên). `ListView` cố gắng chiếm hết không gian theo trục cuộn nhưng lại nhận trần vô hạn, nên Flutter dừng layout và ném lỗi:
+
+```text
+Vertical viewport was given unbounded height.
+```
+
+Đoạn mã dưới đây tái hiện đúng lỗi này (tình huống rất phổ biến khi muốn header phía trên cuộn chung với `ListView.builder` phía dưới):
+
+```dart
+// LỖI: SingleChildScrollView truyền maxHeight = Infinity cho Column,
+// và Column tiếp tục truyền maxHeight = Infinity cho ListView.builder.
+SingleChildScrollView(
+  child: Column(
+    children: [
+      TaskSummaryHeader(total: tasks.length, completed: completed),
+      ListView.builder(
+        itemCount: tasks.length,
+        itemBuilder: (context, index) => TaskTile(task: tasks[index]),
+      ),
+    ],
+  ),
+)
+```
+
+Chú ý rằng nếu bạn thử bọc `Expanded` quanh `ListView.builder` trong đoạn mã trên, lỗi vẫn xảy ra nhưng đổi thành `RenderFlex children have non-zero flex but incoming height constraints are unbounded` — vì chính `Column` đang nằm trong `SingleChildScrollView` có chiều cao vô hạn. Bọc `Expanded` chỉ hợp lệ khi `Column` có chiều cao hữu hạn (ví dụ nằm trực tiếp trong `Scaffold.body` như ở `FixedHeaderTaskListScreen`).
+
+### Trade-off của shrinkWrap: chữa được crash nhưng đánh mất lazy build
+
+Khi gặp lỗi `Vertical viewport was given unbounded height.` trong `SingleChildScrollView` → `Column` → `ListView.builder`, cách sửa hay được truyền miệng nhất là thêm hai dòng:
+
+```dart
+// CẢNH BÁO: Hết crash, nhưng mất sạch lazy build!
+ListView.builder(
+  shrinkWrap: true,
+  physics: const NeverScrollableScrollPhysics(),
+  itemCount: tasks.length,
+  itemBuilder: (context, index) => TaskTile(task: tasks[index]),
+)
+```
+
+Tại sao hai dòng này làm màn hình chạy được mà không báo lỗi nữa? Bởi vì **`shrinkWrap: true`** bảo `ListView` đừng đòi chiếm hết không gian của cha nữa, mà hãy tự cộng dồn chiều cao tất cả con để trả lại một kích thước hữu hạn cho `Column`. Và **`NeverScrollableScrollPhysics()`** tắt cuộn riêng của `ListView` để nhường toàn bộ thao tác vuốt cho `SingleChildScrollView` bên ngoài.
+
+Nhưng cái giá phải trả rất đắt: muốn biết tổng chiều cao của `200` nhiệm vụ là bao nhiêu (`12.800 px`), `ListView` **bắt buộc phải gọi `itemBuilder` và đo layout cho cả 200 mục ngay ở khung hình đầu tiên**. Dù bạn dùng `ListView.builder`, hiệu ứng thực tế quay ngược về đúng như `SingleChildScrollView` + `Column`. Trong thử nghiệm thực tế trên Flutter 3.50.1, cấu hình `shrinkWrap: true` này dựng đủ **`200 / 200` nhiệm vụ** ngay lập tức thay vì `10` hay `11` mục.
+
+Sơ đồ luồng dưới đây đặt hai kiến trúc cạnh nhau để bạn so sánh bước truyền ràng buộc từ khung `600 px` xuống danh sách `200` nhiệm vụ (chuyển qua lại giữa hai kịch bản để theo dõi từng bước; đây là trình chiếu logic layout, không phải số đo thời gian thực).
+
+```d2 mode=flow layout=dagre interval=1500 title="So sánh layout: shrinkWrap: true và CustomScrollView + Slivers"
+# @flow
+# scenarios:
+#   - id: shrinkwrap
+#     label: shrinkWrap (mất lazy build)
+#     steps:
+#       - edge: "(screen -> single_scroll)[0]"
+#         description: Màn hình truyền chiều cao hữu hạn 600 px cho SingleChildScrollView.
+#       - edge: "(single_scroll -> shrink_list)[0]"
+#         description: SingleChildScrollView mở trần chiều cao thành vô hạn (0 <= h <= ∞) xuống ListView.
+#       - edge: "(shrink_list -> all_items)[0]"
+#         description: "Vì bật shrinkWrap: true, ListView buộc phải build và đo toàn bộ 200 mục để biết tổng chiều cao."
+#       - edge: "(all_items -> shrink_list)[0]"
+#         description: Toàn bộ 200 mục trả tổng chiều cao 12.800 px lên ListView — lazy build bị phá vỡ hoàn toàn.
+#   - id: slivers
+#     label: CustomScrollView + Slivers (giữ lazy build)
+#     steps:
+#       - edge: "(screen -> custom_scroll)[0]"
+#         description: Màn hình truyền chiều cao hữu hạn 600 px trực tiếp vào Viewport duy nhất của CustomScrollView.
+#       - edge: "(custom_scroll -> sliver_header)[0]"
+#         description: Viewport cấp SliverConstraints hữu hạn cho SliverAppBar và SliverToBoxAdapter trước.
+#       - edge: "(sliver_header -> sliver_list)[0]"
+#         description: Phần khung nhìn còn lại (kèm 250 px cacheExtent) được chuyển tiếp cho SliverFixedExtentList.
+#       - edge: "(sliver_list -> lazy_items)[0]"
+#         description: SliverFixedExtentList chỉ build 10 / 200 mục ban đầu; 190 mục còn lại chưa hề được dựng.
+# @endflow
+
+direction: right
+
+screen: Khung màn hình\n(h = 600 px)
+single_scroll: SingleChildScrollView\n(mở trần h = ∞)
+shrink_list: "ListView.builder\n(shrinkWrap: true)"
+all_items: Build toàn bộ\n200 / 200 nhiệm vụ
+
+custom_scroll: CustomScrollView\n(1 Viewport h = 600 px)
+sliver_header: SliverAppBar +\nSliverToBoxAdapter
+sliver_list: SliverFixedExtentList.builder\n(cacheExtent = 250 px)
+lazy_items: Chỉ build 10 / 200\nnhiệm vụ ban đầu
+
+screen -> single_scroll: h = 600
+single_scroll -> shrink_list: 0 <= h <= ∞
+shrink_list -> all_items: Đo hết để tính chiều cao
+all_items -> shrink_list: Tổng 12.800 px
+
+screen -> custom_scroll: h = 600
+custom_scroll -> sliver_header: SliverConstraints
+sliver_header -> sliver_list: Phần Viewport còn lại
+sliver_list -> lazy_items: Chỉ dựng vùng thấy + cache
+```
+
+Chính tài liệu API của Flutter cho [`ScrollView.shrinkWrap`](https://api.flutter.dev/flutter/widgets/ScrollView/shrinkWrap.html) cũng khuyên rõ: thay vì dùng `shrinkWrap: true` để lồng danh sách trong vùng cuộn, hãy chuyển sang `CustomScrollView` với các sliver.
+
+Vậy có bao giờ nên dùng `shrinkWrap: true` không? Chỉ trong tình huống rất hẹp: bạn cần một hộp thoại (`AlertDialog`) tự co chiều cao vừa khít một danh sách cực ngắn (ví dụ 3–5 lựa chọn cố định), nơi chi phí đo toàn bộ phần tử là không đáng kể. Còn với mọi danh sách dữ liệu có thể phình to, **mặc định đừng dùng `shrinkWrap: true`**.
+
+### Bẫy cuộn lồng nhau cùng trục khi ép chiều cao bằng SizedBox
+
+Một kiểu "sửa nhanh" khác cũng hay gặp: vẫn giữ `SingleChildScrollView` bọc ngoài, rồi bọc `ListView.builder` bên trong `SizedBox(height: 320)` để cấp chiều cao hữu hạn.
+
+Cách này đúng là tránh được crash và giữ được lazy build, nhưng lại tạo ra **hai vùng cuộn dọc độc lập lồng vào nhau**. Người dùng đặt ngón tay vào vùng `320 px` ở giữa thì danh sách bên trong cuộn, đặt tay lệch lên phần header thì cả trang bên ngoài cuộn — rất dễ rơi vào tình trạng kẹt cuộn (*scroll trapping*), khó biết trang còn nội dung bên dưới hay không.
+
+Ngoại lệ hoàn toàn hợp lệ cho cuộn lồng nhau là **khác trục**: một thanh thẻ cuộn ngang (`SizedBox(height: 140, child: ListView.builder(scrollDirection: Axis.horizontal, ...))`) đặt bên trong một danh sách cuộn dọc. Vì hai cử chỉ vuốt vuông góc nhau, chúng không tranh giành sự kiện cuộn. Còn hễ hai vùng cuộn cùng trục dọc cần nối tiếp nhau trên một màn hình, hãy ghép chúng thành các sliver trong cùng một `CustomScrollView`.
+
+## Mức 3: CustomScrollView và slivers khi nhiều vùng cần cuộn chung
+
+Khi màn hình nhiệm vụ của bạn cần một thanh `SliverAppBar` thu gọn dần lúc cuộn, một khung tóm tắt `TaskSummaryHeader` cuộn trôi theo, và ngay bên dưới là danh sách `200` nhiệm vụ dựng lười (hoặc thậm chí thêm một `SliverGrid` thẻ lọc phía trên), [`CustomScrollView`](https://api.flutter.dev/flutter/widgets/CustomScrollView-class.html) là lời giải chuẩn nhất của Flutter.
+
+### Sliver là gì và khác box widget ở điểm nào
+
+Ở bài trước, mọi widget bạn dùng (`Container`, `Row`, `Column`, `ListTile`) đều là **box widget** — chúng giao tiếp bằng `BoxConstraints` và trả về một hình chữ nhật `Size(width, height)`.
+
+Ngược lại, **sliver** (nghĩa đen là "một lát cắt") là một phần nội dung nằm trực tiếp trong `Viewport` của `CustomScrollView`. Thay vì nhận `BoxConstraints`, mỗi sliver nhận `SliverConstraints` (cho biết người dùng đã cuộn qua bao nhiêu pixel, khung nhìn còn trống bao nhiêu pixel, `cacheExtent` còn bao nhiêu) và báo ngược lại `SliverGeometry` (sliver này chiếm bao nhiêu không gian cuộn và cần vẽ bao nhiêu phần hiện ra trên màn hình). Nhờ giao thức này, nhiều sliver khác loại — từ thanh tiêu đề co giãn, khối hộp đơn lẻ, danh sách cho đến lưới — cùng chia sẻ **một `Viewport` duy nhất** mà vẫn dựng lười độc lập.
+
+Một số sliver cốt lõi bạn sẽ dùng thường xuyên nhất:
+
+| Sliver | Vai trò tương ứng trong thế giới box | Ghi chú thực tế |
+| --- | --- | --- |
+| [`SliverAppBar`](https://api.flutter.dev/flutter/material/SliverAppBar-class.html) | `AppBar` có thể co giãn, ẩn/hiện (`pinned`, `floating`, `snap`) | Đặt đầu mảng `slivers` trong `CustomScrollView`. |
+| [`SliverToBoxAdapter`](https://api.flutter.dev/flutter/widgets/SliverToBoxAdapter-class.html) | Bọc một box widget đơn lẻ (như `TaskSummaryHeader`) | Chỉ dùng cho các khối đơn hoặc ngắn; đừng bọc cả `Column` dài hàng trăm mục. |
+| [`SliverList.builder`](https://api.flutter.dev/flutter/widgets/SliverList-class.html) / `SliverList.separated` | Tương đương `ListView.builder` / `ListView.separated` | Dựng lười khi các mục có chiều cao khác nhau. |
+| [`SliverFixedExtentList.builder`](https://api.flutter.dev/flutter/widgets/SliverFixedExtentList-class.html) | Tương đương `ListView.builder(itemExtent: ...)` | Nhanh hơn `SliverList.builder` khi mọi mục có cùng chiều cao cố định. |
+| `SliverGrid.builder` | Tương đương `GridView.builder` | Ghép lưới ngay phía trên hoặc dưới danh sách trong cùng nhịp cuộn. |
+| `SliverPadding` / `SliverSafeArea` | Tương đương `Padding` / `SafeArea` cho sliver | Phải dùng bản `Sliver*` vì mảng `slivers` không nhận trực tiếp box widget `Padding`. |
+
+### Ghép header tóm tắt và danh sách 200 nhiệm vụ bằng slivers
+
+Khung dưới đây đi lần lượt qua bốn mảnh ghép của `SliverTaskBoardScreen`. Toàn bộ lớp này nằm trong cùng một `CustomScrollView`, không có bất kỳ vùng cuộn lồng nào.
+
+```code-walkthrough
+title: Màn hình nhiệm vụ dùng CustomScrollView và slivers (lib/main.dart)
+language: dart
+snapshots:
+  - id: sliver-screen
+    title: SliverTaskBoardScreen
+    code: |-
+      class SliverTaskBoardScreen extends StatelessWidget {
+        const SliverTaskBoardScreen({
+          super.key,
+          required this.tasks,
+          this.onItemBuilt,
+        });
+
+        final List<TaskItem> tasks;
+        final ValueChanged<int>? onItemBuilt;
+
+        @override
+        Widget build(BuildContext context) {
+          final completed = tasks.where((t) => t.done).length;
+          return Scaffold(
+            body: CustomScrollView(
+              slivers: [
+                const SliverAppBar(
+                  pinned: true,
+                  expandedHeight: 112,
+                  flexibleSpace: FlexibleSpaceBar(
+                    title: Text('Danh sách nhiệm vụ'),
+                  ),
+                ),
+                SliverToBoxAdapter(
+                  child: TaskSummaryHeader(
+                    total: tasks.length,
+                    completed: completed,
+                  ),
+                ),
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  sliver: SliverFixedExtentList.builder(
+                    itemExtent: 64,
+                    itemCount: tasks.length,
+                    itemBuilder: (context, index) {
+                      return TaskTile(
+                        task: tasks[index],
+                        onBuilt: onItemBuilt,
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+      }
+steps:
+  - id: viewport
+    snapshot: sliver-screen
+    title: Một CustomScrollView làm Viewport duy nhất
+    description: Scaffold.body cấp chiều cao hữu hạn trực tiếp cho CustomScrollView. Mọi phần tử trong mảng slivers chia sẻ cùng một ScrollController và một trục cuộn duy nhất.
+    ranges: [[15, 16]]
+  - id: appbar
+    snapshot: sliver-screen
+    title: SliverAppBar thu gọn nhưng vẫn ghim tiêu đề
+    description: "expandedHeight mở rộng thanh tiêu đề lên 112 px lúc ở đầu trang, còn pinned: true giữ thanh tiêu đề ghim lại trên cùng khi bạn cuộn xuống sâu."
+    ranges: [[17, 23]]
+  - id: header
+    snapshot: sliver-screen
+    title: Cầu nối SliverToBoxAdapter cho box widget header
+    description: TaskSummaryHeader là box widget nên không thể đặt trần vào mảng slivers. Bọc nó trong SliverToBoxAdapter để header cuộn trôi liền mạch cùng danh sách.
+    ranges: [[24, 29]]
+  - id: lazy-list
+    snapshot: sliver-screen
+    title: SliverPadding bọc SliverFixedExtentList.builder
+    description: "Dùng SliverPadding (không dùng Padding) để đệm lề cho sliver. Vì mỗi TaskTile cao cố định 64 px, SliverFixedExtentList.builder bỏ qua bước đo từng mục mà vẫn chỉ build phần nằm trong viewport + cacheExtent."
+    ranges: [[30, 42]]
+```
+
+Khi chạy `SliverTaskBoardScreen` với `200` nhiệm vụ trên khung test `800×600`, khung hình đầu chỉ dựng **`10 / 200` mục** (ít hơn 1 mục so với `FixedHeaderTaskListScreen` vì `SliverAppBar` đang mở rộng `112 px` thay vì `AppBar` `56 px`). Khi kéo xuống `1000 px`, `SliverAppBar` tự thu gọn, `TaskSummaryHeader` cuộn khuất lên trên, và tổng số nhiệm vụ từng được dựng là **`26 / 200`** — toàn bộ trải nghiệm cuộn mượt mà trong một viewport duy nhất.
+
+### Chuyển đổi từ shrinkWrap sang slivers
+
+Nếu bạn đang có sẵn một màn hình cũ viết theo kiểu `SingleChildScrollView` + `Column` + `ListView.builder(shrinkWrap: true)`, việc tái cấu trúc sang `CustomScrollView` thực ra rất gọn. So sánh hai phiên bản dưới đây cho thấy bạn chỉ cần thay vỏ cuộn ngoài cùng, đưa header vào `SliverToBoxAdapter`, và đổi `ListView.builder` thành `SliverFixedExtentList.builder` (hoặc `SliverList.builder` nếu chiều cao từng mục khác nhau):
+
+```code-diff
+title: "Tái cấu trúc từ shrinkWrap: true sang CustomScrollView + Slivers"
+language: dart
+view: split
+before:
+  label: Trước (mất lazy build)
+  code: |-
+    SingleChildScrollView(
+      child: Column(
+        children: [
+          TaskSummaryHeader(
+            total: tasks.length,
+            completed: completed,
+          ),
+          ListView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: tasks.length,
+            itemBuilder: (context, index) {
+              return TaskTile(task: tasks[index]);
+            },
+          ),
+        ],
+      ),
+    )
+after:
+  label: Sau (giữ nguyên lazy build)
+  code: |-
+    CustomScrollView(
+      slivers: [
+        SliverToBoxAdapter(
+          child: TaskSummaryHeader(
+            total: tasks.length,
+            completed: completed,
+          ),
+        ),
+        SliverFixedExtentList.builder(
+          itemExtent: 64,
+          itemCount: tasks.length,
+          itemBuilder: (context, index) {
+            return TaskTile(task: tasks[index]);
+          },
+        ),
+      ],
+    )
+```
+
+Sau khi đổi sang bản bên phải, bạn bỏ hẳn được cả `shrinkWrap: true` lẫn `NeverScrollableScrollPhysics()`. Nếu sau này màn hình cần thêm một danh sách "Nhiệm vụ đã xong" bên dưới hoặc một lưới bộ lọc ở giữa, bạn chỉ cần chèn thêm một `SliverList.builder` hoặc `SliverGrid.builder` vào mảng `slivers` mà không phải lồng thêm vùng cuộn nào.
+
+## Lỗi dễ gặp khi xây màn hình cuộn
+
+Ngoài lỗi `unbounded height` và cái bẫy `shrinkWrap: true` ở trên, năm lỗi dưới đây rất hay xuất hiện trong dự án thực tế:
+
+- **Đặt thẳng box widget (như `Padding`, `Text`, `SizedBox`) vào `CustomScrollView.slivers`:** Mảng `slivers` chỉ nhận các `RenderSliver`. Đặt `Padding` vào sẽ báo lỗi kiểu ngay lúc biên dịch hoặc lỗi runtime `A RenderViewport expected a child of type RenderSliver but received a child of type RenderPadding`. Hãy dùng `SliverPadding`, `SliverToBoxAdapter` hoặc `SliverFillRemaining`.
+- **Dùng `ListView(children: [...])` thay vì `ListView.builder` cho dữ liệu dài:** `ListView(children: tasks.map(...).toList())` chạy hết vòng `map` và cấp phát toàn bộ object widget ngay lúc `build()`, dù trên màn hình chỉ hiện 8 dòng. Với dữ liệu động, luôn chọn `.builder` hoặc `.separated`.
+- **Quên `itemExtent` hoặc `prototypeItem` khi các dòng cao bằng nhau:** Khi không biết trước chiều cao mỗi dòng, Flutter phải đo từng mục một khi người dùng kéo thanh cuộn hoặc nhảy bằng `controller.jumpTo(...)`. Nếu các dòng cao đều nhau, truyền `itemExtent` (hoặc `prototypeItem` khi muốn chiều cao tự co theo cỡ chữ người dùng — *text scaling*).
+- **Gắn chung một `ScrollController` cho hai vùng cuộn đang cùng hiển thị (hoặc quên `dispose()`):** Một `ScrollController` gắn vào nhiều `ScrollPosition` cùng lúc sẽ khiến `controller.offset` ném assertion `ScrollController attached to multiple scroll views.` Ngoài ra, nếu bạn tự tạo `ScrollController` trong `StatefulWidget`, nhớ gọi `_controller.dispose()` trong `dispose()` để tránh rò rỉ bộ nhớ.
+- **Lạm dụng `AutomaticKeepAliveClientMixin` cho mọi item trong danh sách dài:** Giữ sống trạng thái (keep-alive) của vài ô nhập liệu trong form ngắn là hợp lý, nhưng giữ sống hàng trăm `TaskTile` nặng ảnh hoặc animation sẽ vô hiệu hóa việc giải phóng bộ nhớ khi cuộn qua. Hãy giữ trạng thái dữ liệu (như `done`, nội dung đang nhập) ở lớp state phía trên thay vì dựa vào việc widget con còn sống hay không.
+
+<Callout type="warn" title="Cẩn thận với itemExtent khi hỗ trợ phóng to chữ (Accessibility)">
+  `itemExtent: 64` ép cứng chiều cao từng dòng ở `64 px`. Nếu người dùng bật cỡ chữ lớn trên hệ thống, nội dung nhiều dòng trong `ListTile` có thể bị chật hoặc cắt chữ. Khi các dòng có cấu trúc giống nhau nhưng cần giãn theo cỡ chữ, hãy cân nhắc `prototypeItem` thay cho một con số cứng, hoặc kiểm tra lại ở mức `textScaler` lớn trong bài [Accessibility và đa ngôn ngữ](/docs/kiem-thu-va-phat-hanh/accessibility-va-i18n/).
+</Callout>
+
+## Tự kiểm bằng widget test
+
+Cách chắc chắn nhất để hiểu sự khác biệt giữa eager build, lazy build và `shrinkWrap: true` là tự chạy một bộ widget test nhỏ đếm đúng số lần `TaskTile.build()` được gọi.
+
+<Steps>
+<Step>
+
+### Tạo dự án tạm và chạy bộ test so sánh
+
+Tạo một dự án Flutter độc lập trong thư mục tạm ngoài repo chính, dán phần `lib/main.dart` gồm bốn màn hình (`SimpleTaskScrollScreen`, `FixedHeaderTaskListScreen`, `ScrollingHeaderTaskListScreen`, `SliverTaskBoardScreen`) ở trên vào dự án, rồi tạo file `test/scrolling_slivers_test.dart`:
+
+```dart
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:scroll_lab/main.dart';
+
+void main() {
+  final tasks = generateTasks(200);
+  final completedCount = tasks.where((t) => t.done).length;
+
+  test('1. defaultCacheExtent mac dinh la 250.0 logical pixels', () {
+    expect(RenderAbstractViewport.defaultCacheExtent, 250.0);
+  });
+
+  testWidgets('2. SingleChildScrollView + Column dung toan bo 200 nhiem vu', (
+    WidgetTester tester,
+  ) async {
+    final builtIds = <int>{};
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SimpleTaskScrollScreen(
+          tasks: tasks,
+          onItemBuilt: builtIds.add,
+        ),
+      ),
+    );
+
+    expect(builtIds.length, 200);
+  });
+
+  testWidgets('3. ListView.builder chi dung lazy theo viewport va cacheExtent', (
+    WidgetTester tester,
+  ) async {
+    final builtIds = <int>{};
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: FixedHeaderTaskListScreen(
+          tasks: tasks,
+          onItemBuilt: builtIds.add,
+        ),
+      ),
+    );
+
+    final initialBuilt = builtIds.length;
+    expect(initialBuilt, lessThan(20));
+
+    await tester.drag(find.byType(ListView), const Offset(0, -1000));
+    await tester.pumpAndSettle();
+
+    expect(builtIds.length, greaterThan(initialBuilt));
+    expect(builtIds.length, lessThan(200));
+  });
+
+  testWidgets('4. CustomScrollView + SliverFixedExtentList.builder giu nguyen lazy build', (
+    WidgetTester tester,
+  ) async {
+    final builtIds = <int>{};
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SliverTaskBoardScreen(
+          tasks: tasks,
+          onItemBuilt: builtIds.add,
+        ),
+      ),
+    );
+
+    final initialBuilt = builtIds.length;
+    expect(initialBuilt, lessThan(20));
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -1000));
+    await tester.pumpAndSettle();
+
+    expect(builtIds.length, greaterThan(initialBuilt));
+    expect(builtIds.length, lessThan(200));
+  });
+
+  testWidgets('5. Loi unbounded height khi dat ListView trong SingleChildScrollView -> Column', (
+    WidgetTester tester,
+  ) async {
+    final errors = <FlutterErrorDetails>[];
+    final previousOnError = FlutterError.onError;
+    FlutterError.onError = errors.add;
+    addTearDown(() => FlutterError.onError = previousOnError);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: Column(
+              children: [
+                TaskSummaryHeader(
+                  total: tasks.length,
+                  completed: completedCount,
+                ),
+                ListView.builder(
+                  itemCount: tasks.length,
+                  itemBuilder: (context, index) => TaskTile(task: tasks[index]),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(errors, isNotEmpty);
+    expect(
+      errors.first.exceptionAsString(),
+      contains('Vertical viewport was given unbounded height'),
+    );
+  });
+
+  testWidgets('6. shrinkWrap: true + NeverScrollableScrollPhysics pha vo lazy build', (
+    WidgetTester tester,
+  ) async {
+    final builtIds = <int>{};
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: Column(
+              children: [
+                TaskSummaryHeader(
+                  total: tasks.length,
+                  completed: completedCount,
+                ),
+                ListView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: tasks.length,
+                  itemBuilder: (context, index) {
+                    return TaskTile(
+                      task: tasks[index],
+                      onBuilt: builtIds.add,
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(builtIds.length, 200);
+  });
+}
+```
+
+Phiên lệnh dưới đây ghi lại kết quả kiểm tra tĩnh và chạy bộ test thực tế (có thêm lệnh `print` số mục build ở từng ca để quan sát trực tiếp) trên Flutter 3.50.1 / Dart 3.14.0 trong thư mục dự án tạm:
+
+```terminal-session
+title: Phân tích tĩnh và chạy widget test so sánh ba chiến lược cuộn
+description: Kết quả quan sát thực tế trên Flutter 3.50.1 / Dart 3.14.0 với khung test mặc định 800x600.
+context:
+  kind: local
+  label: Flutter SDK 3.50.1
+  cwd: /tmp/scroll_lab
+steps:
+  - id: analyze
+    title: Kiểm tra lỗi cú pháp và lint
+    command: flutter analyze
+    outputs:
+      - stream: stdout
+        text: |-
+          Analyzing scroll_lab...
+          No issues found!
+    expected: Không có lỗi hay cảnh báo deprecation nào.
+    exitCode: 0
+  - id: test
+    title: Chạy bộ widget test so sánh lazy build, lỗi unbounded và shrinkWrap
+    command: flutter test test/scrolling_slivers_test.dart
+    outputs:
+      - stream: stdout
+        text: |-
+          00:00 +0: loading /tmp/scroll_lab/test/scrolling_slivers_test.dart
+          00:00 +0: 1. defaultCacheExtent mac dinh la 250.0 logical pixels
+          00:00 +1: 2. SingleChildScrollView + Column dung toan bo 200 nhiem vu
+          SingleChildScrollView + Column built: 200 / 200
+          00:00 +2: 3. ListView.builder chi dung lazy theo viewport va cacheExtent
+          ListView.builder initial built: 11 / 200
+          ListView.builder after scroll -1000px built: 27 / 200
+          00:00 +3: 4. CustomScrollView + SliverFixedExtentList.builder giu nguyen lazy build
+          CustomScrollView initial built: 10 / 200
+          CustomScrollView after scroll -1000px built: 26 / 200
+          00:01 +4: 5. Loi unbounded height khi dat ListView trong SingleChildScrollView -> Column
+          Unbounded error: Vertical viewport was given unbounded height.
+          00:01 +5: 6. shrinkWrap: true + NeverScrollableScrollPhysics pha vo lazy build
+          shrinkWrap: true inside SingleChildScrollView built: 200 / 200
+          00:01 +6: All tests passed!
+    expected: SingleChildScrollView và shrinkWrap dựng đủ 200/200 mục; ListView.builder (11/200) và CustomScrollView (10/200) giữ nguyên lazy build; ca lồng ListView không bounded tái hiện đúng lỗi Vertical viewport was given unbounded height.
+    exitCode: 0
+```
+
+</Step>
+<Step>
+
+### Checklist tự kiểm trước khi chuyển bài
+
+Bạn đã nắm chắc phần cuộn và slivers nếu trả lời rõ được bốn câu hỏi sau mà không cần đoán mò:
+
+- Với một màn hình mới (form ngắn, danh sách 500 mục có 1 header cố định, hay màn hình có `SliverAppBar` + lưới + danh sách), bạn chọn ngay được mức 1, 2 hay 3 và giải thích vì sao không nhảy vượt cấp?
+- Bạn tính nhẩm được khoảng số mục mà `ListView.builder` dựng ở khung hình đầu dựa trên chiều cao `Viewport`, `cacheExtent` (`250.0 px` mặc định) và chiều cao mỗi mục?
+- Khi gặp `Vertical viewport was given unbounded height.`, bạn biết kiểm tra widget cha nào đang truyền `maxHeight = Infinity` và chọn `Expanded` (nếu cha bounded) hoặc `CustomScrollView` (nếu cần cuộn chung), thay vì phản xạ bật `shrinkWrap: true`?
+- Bạn phân biệt được khi nào cần bọc box widget trong `SliverToBoxAdapter` và khi nào bắt buộc dùng `SliverList.builder` / `SliverFixedExtentList.builder` để không đánh mất lazy build?
+
+</Step>
+</Steps>
+
+## Tài liệu tham khảo và bài tiếp theo
+
+- [Scrolling overview (Flutter Docs)](https://docs.flutter.dev/ui/layout/scrolling) — tổng quan các widget cuộn và cách chọn theo cấu trúc giao diện.
+- [Using slivers to achieve scrolling effects (Flutter Docs)](https://docs.flutter.dev/ui/layout/scrolling/slivers) — hướng dẫn chính thức về `CustomScrollView`, `SliverAppBar` và các loại sliver.
+- [Work with long lists (Flutter Cookbook)](https://docs.flutter.dev/cookbook/lists/long-lists) và [Place a floating app bar above a list](https://docs.flutter.dev/cookbook/lists/floating-app-bar) — hai bài mẫu ngắn cho `ListView.builder` và `CustomScrollView`.
+- Tài liệu API chính thức: [`SingleChildScrollView`](https://api.flutter.dev/flutter/widgets/SingleChildScrollView-class.html), [`ListView`](https://api.flutter.dev/flutter/widgets/ListView-class.html), [`ScrollView.shrinkWrap`](https://api.flutter.dev/flutter/widgets/ScrollView/shrinkWrap.html), [`CustomScrollView`](https://api.flutter.dev/flutter/widgets/CustomScrollView-class.html), [`SliverList`](https://api.flutter.dev/flutter/widgets/SliverList-class.html), [`SliverFixedExtentList`](https://api.flutter.dev/flutter/widgets/SliverFixedExtentList-class.html), [`SliverToBoxAdapter`](https://api.flutter.dev/flutter/widgets/SliverToBoxAdapter-class.html) và [`RenderAbstractViewport.defaultCacheExtent`](https://api.flutter.dev/flutter/rendering/RenderAbstractViewport/defaultCacheExtent-constant.html).
+
+<Cards>
+  <Card
+    title="Constraints và bố cục"
+    href="/docs/giao-dien/constraints-va-layout/"
+    description="Ôn lại tight, loose và unbounded constraints — gốc rễ của lỗi Vertical viewport was given unbounded height."
+  />
+  <Card
+    title="Biểu mẫu và validation"
+    href="/docs/giao-dien/forms-va-validation/"
+    description="Dựng form cuộn được với SingleChildScrollView, quản lý controller, focus và phản hồi lỗi nhập liệu."
+  />
+  <Card
+    title="Theme và giao diện thích ứng"
+    href="/docs/giao-dien/theming-va-responsive/"
+    description="Đổi số cột lưới hoặc bố cục danh sách theo chiều rộng thực tế với LayoutBuilder và breakpoint."
+  />
+  <Card
+    title="Jank và memory"
+    href="/docs/xu-ly-su-co/jank-va-memory/"
+    description="Đo thời gian dựng khung hình và phát hiện danh sách bị giật hoặc tốn RAM bằng Flutter DevTools."
+  />
+</Cards>

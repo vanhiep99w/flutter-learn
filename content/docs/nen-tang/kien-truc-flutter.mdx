@@ -3,8 +3,465 @@ title: "Kiến trúc Flutter"
 description: "Nhận diện framework, engine và lớp tích hợp hệ điều hành."
 ---
 
-Nhận diện framework, engine và lớp tích hợp hệ điều hành.
-
 <Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+  Bài này giúp bạn lần theo một cú chạm nút từ hệ điều hành đến lúc màn hình đổi, đồng thời phân biệt rõ ba tầng kiến trúc (Framework, Engine, Embedder) và ba cây đối tượng (Widget, Element, RenderObject). Bạn chưa cần viết C++ hay tự tạo `RenderObject` để đọc bài này.
 </Callout>
+
+## Mục lục
+
+- [Vì sao cần hiểu kiến trúc Flutter ngay từ đầu?](#vì-sao-cần-hiểu-kiến-trúc-flutter-ngay-từ-đầu)
+- [Ba tầng của một ứng dụng Flutter](#ba-tầng-của-một-ứng-dụng-flutter)
+  - [Khi gặp lỗi, khoanh về tầng nào?](#khi-gặp-lỗi-khoanh-về-tầng-nào)
+  - [Flutter trên web khác gì so với mobile và desktop?](#flutter-trên-web-khác-gì-so-với-mobile-và-desktop)
+- [Chuyện gì xảy ra khi bạn chạm nút rồi màn hình cập nhật?](#chuyện-gì-xảy-ra-khi-bạn-chạm-nút-rồi-màn-hình-cập-nhật)
+  - [Từ chạm tay tới setState: vì sao màn hình chưa đổi ngay?](#từ-chạm-tay-tới-setstate-vì-sao-màn-hình-chưa-đổi-ngay)
+  - [Trong một nhịp frame: Build, Layout, Paint và Composite](#trong-một-nhịp-frame-build-layout-paint-và-composite)
+  - [Engine rasterize khung hình như thế nào?](#engine-rasterize-khung-hình-như-thế-nào)
+- [Phân biệt Widget, Element và RenderObject ở mức định vị](#phân-biệt-widget-element-và-renderobject-ở-mức-định-vị)
+  - [Không phải widget nào cũng có RenderObject](#không-phải-widget-nào-cũng-có-renderobject)
+  - [Gọi build() không đồng nghĩa với repaint](#gọi-build-không-đồng-nghĩa-với-repaint)
+- [Ví dụ kiểm chứng bằng widget test](#ví-dụ-kiểm-chứng-bằng-widget-test)
+- [Những hiểu nhầm và lỗi dễ gặp](#những-hiểu-nhầm-và-lỗi-dễ-gặp)
+- [Tự kiểm tra trên máy của bạn](#tự-kiểm-tra-trên-máy-của-bạn)
+  - [Chạy bài widget test kiểm chứng](#chạy-bài-widget-test-kiểm-chứng)
+  - [Thử phá vỡ từng giả định để thấy nó thất bại đúng chỗ](#thử-phá-vỡ-từng-giả-định-để-thấy-nó-thất-bại-đúng-chỗ)
+  - [Quan sát cây thật trong Flutter DevTools](#quan-sát-cây-thật-trong-flutter-devtools)
+- [Đọc thêm và bước tiếp theo](#đọc-thêm-và-bước-tiếp-theo)
+
+## Vì sao cần hiểu kiến trúc Flutter ngay từ đầu?
+
+Khi mới học Flutter, bạn viết vài dòng widget, gắn `onPressed` gọi `setState()`, và thấy con số trên màn hình tăng lên. Mọi thứ trông đơn giản cho tới khi ứng dụng bắt đầu giật khung hình (jank — hiện tượng rớt frame khiến cuộn hay animation khựng lại), hiện dải sọc vàng-đen báo tràn bố cục, hoặc crash ngay lúc mở màn hình trên một hệ điều hành nhất định.
+
+Lúc đó, nếu bạn coi Flutter như một "hộp đen", bạn sẽ rất dễ sửa nhầm chỗ. Có người cố gắng gom mọi widget vào một hàm duy nhất vì sợ "càng nhiều widget càng nặng GPU", trong khi nút thắt thật sự lại nằm ở việc gọi `setState()` quá cao trên cây hoặc xử lý dữ liệu nặng ngay trong `build()`. Cũng có người tìm lỗi trong code Dart cả buổi, dù nguyên nhân nằm ở cấu hình runner của Android hay iOS.
+
+Hiểu bản đồ kiến trúc Flutter giúp bạn làm được hai việc cụ thể ngay trong quá trình code và gỡ lỗi: khoanh đúng tầng đang phát sinh vấn đề, và biết chính xác công việc nào xảy ra khi trạng thái thay đổi.
+
+## Ba tầng của một ứng dụng Flutter
+
+Khác với nhiều toolkit giao diện dịch nút bấm của bạn sang thành phần gốc của hệ điều hành (như `UIButton` trên iOS hay `Button` của Android), Flutter tự vẽ hầu như toàn bộ giao diện lên một vùng vẽ (rendering surface) do hệ điều hành cấp. Để làm được điều đó trên nhiều hệ điều hành khác nhau, Flutter chia thành ba tầng độc lập, mỗi tầng chỉ giao tiếp với tầng ngay dưới nó qua một ranh giới API rõ ràng.
+
+```d2 title="Ba tầng kiến trúc của ứng dụng Flutter trên mobile và desktop"
+direction: down
+
+app: "Dart App (code của bạn)\nWidget màn hình, state, logic nghiệp vụ"
+
+framework: "Flutter Framework (Dart)" {
+  ui_kits: "Material / Cupertino"
+  widgets: "Widgets layer (composition & reactive UI)"
+  rendering: "Rendering layer (RenderObject, layout, paint)"
+  core: "Animation, Painting, Gestures, Foundation"
+
+  ui_kits -> widgets
+  widgets -> rendering
+  rendering -> core
+}
+
+engine: "Flutter Engine (C++)\nImpeller / Skia, Dart Runtime, Text Layout, I/O"
+
+embedder: "Platform Embedder & Runner (Android, iOS, Windows, macOS, Linux)\nEntrypoint, rendering surface, input, event loop, lifecycle"
+
+os: "Hệ điều hành & GPU"
+
+app -> framework.ui_kits: "Gọi API widget & state"
+framework.core -> engine: "dart:ui (PlatformDispatcher, Scene, Canvas)"
+engine -> embedder: "Embedder API (C ABI ổn định)"
+embedder -> os: "Surface, Vsync, sự kiện cảm ứng/chuột/phím"
+```
+
+Đi từ trên xuống dưới, trách nhiệm của từng tầng tách biệt khá rõ:
+
+- **Flutter Framework (viết bằng Dart):** Đây là nơi bạn làm việc hằng ngày. Tầng dưới cùng của framework gồm `foundation`, `animation`, `painting` và `gestures`. Bên trên là `rendering` (tính bố cục và lệnh vẽ), rồi tới `widgets` (mô hình reactive mà bạn dùng để ghép giao diện) và trên cùng là các thư viện giao diện như Material hay Cupertino. Code ứng dụng của bạn nằm ngay trên framework.
+- **Flutter Engine (viết chủ yếu bằng C++):** Engine cung cấp phần lõi hiệu năng cao cho mọi ứng dụng Flutter: Dart runtime (chạy máy ảo JIT khi phát triển để hỗ trợ hot reload, hoặc chạy mã máy AOT khi phát hành), bố cục chữ (text layout), truy cập I/O cấp thấp và bộ dựng hình đồ họa (Impeller hoặc Skia). Framework không gọi thẳng vào C++ mà đi qua cầu nối [`dart:ui`](https://api.flutter.dev/flutter/dart-ui/dart-ui-library.html).
+- **Platform Embedder và Runner (viết bằng ngôn ngữ gốc của từng nền tảng):** Hệ điều hành nhìn ứng dụng Flutter như một ứng dụng native bình thường. Embedder — dùng Java/Kotlin và C++ trên Android, Swift và Objective-C/Objective-C++ trên iOS và macOS, C++ trên Windows và Linux — cung cấp điểm vào chương trình, xin vùng vẽ từ hệ điều hành, quản lý vòng đời ứng dụng (mở, ẩn, xoay màn hình), đẩy sự kiện chạm/phím/chuột vào Engine và điều phối vòng lặp sự kiện (event loop). Phần **Runner** nằm trong các thư mục `android/`, `ios/`, `windows/`, `macos/`, `linux/` do `flutter create` sinh ra chính là lớp vỏ đóng gói Embedder thành app hoàn chỉnh của bạn.
+
+Theo [tài liệu kiến trúc chính thức của Flutter](https://docs.flutter.dev/resources/architectural-overview), không tầng nào có quyền can thiệp ngầm vào bên trong tầng dưới; mọi thành phần ở tầng Framework đều có thể thay thế được. Nếu không muốn dùng Material hay Cupertino, bạn vẫn có thể xây hẳn một bộ giao diện riêng trên nền `widgets` layer.
+
+### Khi gặp lỗi, khoanh về tầng nào?
+
+Nhớ tên ba tầng chỉ có ích khi bạn dùng nó để thu hẹp phạm vi tìm lỗi. Khi một sự cố xảy ra, hãy đối chiếu theo bảng sau thay vì sửa ngẫu nhiên:
+
+| Dấu hiệu bạn gặp | Tầng nhiều khả năng liên quan | Việc nên kiểm tra trước |
+| --- | --- | --- |
+| Lỗi `RenderFlex overflowed`, sai kích thước, widget không cập nhật sau `setState()` | **Flutter Framework** (Widgets / Rendering) | Mở Widget Inspector xem constraints, kiểm tra cây widget và nơi gọi `setState()` |
+| Khung hình khựng ở pha **UI** trong DevTools Performance | **Dart App / Framework** | Tìm `build()` nặng, tính toán đồng bộ trên luồng chính hoặc rebuild diện rộng không cần thiết |
+| Khung hình khựng ở pha **Raster** khi dùng blur, clip phức tạp hoặc đổ bóng lớn | **Flutter Engine / GPU** | Kiểm tra `saveLayer`, hiệu ứng clip/opacity dày đặc và kiểm chứng trên thiết bị thật ở chế độ `--profile` |
+| Crash lúc khởi chạy, thiếu quyền camera/vị trí, không mở được plugin native, lỗi bàn phím hệ thống | **Platform Embedder / Runner** | Xem log native (Logcat, Xcode console), kiểm tra `AndroidManifest.xml`, `Info.plist` và cấu hình plugin |
+
+Nếu bạn cần gọi API gốc của hệ điều hành (như Bluetooth, cảm biến hay SDK bên thứ ba), code Dart sẽ đi qua **platform channels** (đóng gói thông điệp truyền sang Kotlin/Swift) hoặc **`dart:ffi`** (gọi thẳng thư viện C/C++/Rust mà không cần bước đóng gói trung gian). Khi cần nhúng một view gốc phức tạp như Google Maps vào giữa màn hình Flutter, bạn dùng platform view (`AndroidView`, `UiKitView`) — cách này có chi phí đồng bộ texture và sự kiện nên chỉ nên dùng khi không thể vẽ thuần Flutter.
+
+### Flutter trên web khác gì so với mobile và desktop?
+
+Nếu bạn chạy ứng dụng trên trình duyệt, bức tranh ở tầng Engine có một thay đổi lớn. Trình duyệt đã có sẵn môi trường chạy JavaScript và WebAssembly, nên Flutter **không** đóng gói C++ Engine kèm Dart VM như trên mobile hay desktop.
+
+Thay vào đó, code ứng dụng của bạn cùng toàn bộ Flutter Framework được biên dịch sang JavaScript (qua `dart2js` khi build release, `dartdevc` lúc dev) hoặc WebAssembly (qua `dart2wasm` khi build với cờ `--wasm`). Phần dựng hình đồ họa trên web hiện dùng bản biên dịch WebAssembly của Skia. Dù cách đóng gói bên dưới khác đi, mô hình `Widget`, `Element` và `RenderObject` ở tầng Framework vẫn giữ nguyên để bạn dùng chung code giao diện.
+
+## Chuyện gì xảy ra khi bạn chạm nút rồi màn hình cập nhật?
+
+Cách nhanh nhất để thấy ba tầng phối hợp với nhau là bám theo một tương tác quen thuộc: màn hình có một bộ đếm đang hiện `Lượt chạm: 0`, và bạn chạm vào nút **Tăng**.
+
+Sơ đồ dưới đây mô tả hai kịch bản trên cùng một cấu trúc kết nối. Bạn có thể chuyển giữa kịch bản **Chạm nút Tăng** (state thay đổi và kích hoạt toàn bộ chu kỳ vẽ frame mới) và **Chạm nút đang vô hiệu hóa** (dừng lại ở pha hit-test, không lên lịch frame nào cả).
+
+```d2 mode=flow layout=dagre title="Hành trình từ một cú chạm nút đến khung hình mới"
+# @flow
+# scenarios:
+#   - id: tap-updates-ui
+#     label: Chạm nút Tăng (state thay đổi)
+#     steps:
+#       - edge: "(embedder -> engine)[0]"
+#         description: Hệ điều hành giao sự kiện cảm ứng cho Embedder; Embedder đóng gói và chuyển vào Engine qua Embedder API.
+#       - edge: "(engine -> framework)[0]"
+#         description: Engine chuyển gói tọa độ chạm (PointerDataPacket) lên Framework qua dart:ui.
+#       - edge: "(framework -> engine)[0]"
+#         description: GestureBinding hit-test trúng nút, gọi onPressed và setState(), đánh dấu Element dirty rồi gọi scheduleFrame() xuống Engine.
+#       - edge: "(engine -> framework)[1]"
+#         description: Khi nhận tín hiệu Vsync từ hệ điều hành, Engine gọi lại onBeginFrame/onDrawFrame để Framework chạy build, layout, paint và composite.
+#       - edge: "(framework -> engine)[1]"
+#         description: RenderView.compositeFrame() gom cây Layer thành Scene và gửi xuống Engine qua FlutterView.render().
+#       - edge: "(engine -> gpu)[0]"
+#         description: Engine rasterize Scene thành pixel trên GPU bằng Impeller hoặc Skia.
+#       - edge: "(gpu -> embedder)[0]"
+#         description: Khung hình mới được đưa ra rendering surface do Embedder quản lý để hiển thị lên màn hình.
+#   - id: tap-disabled
+#     label: Chạm nút đang vô hiệu hóa (không đổi state)
+#     steps:
+#       - edge: "(embedder -> engine)[0]"
+#         description: Hệ điều hành giao sự kiện cảm ứng cho Embedder và chuyển vào Engine.
+#       - edge: "(engine -> framework)[0]"
+#         description: Engine chuyển gói tọa độ chạm lên Framework; hit-test thấy nút có onPressed là null nên không gọi setState() và không lên lịch frame mới.
+# @endflow
+
+direction: right
+
+embedder: "OS & Platform Embedder"
+engine: "Flutter Engine (C++ / dart:ui)"
+framework: "Flutter Framework (Dart)"
+gpu: "GPU (Impeller / Skia)"
+
+embedder -> engine: "1. Touch event"
+engine -> framework: "2. PointerDataPacket"
+framework -> engine: "3. scheduleFrame()"
+engine -> framework: "4. Vsync -> drawFrame()"
+framework -> engine: "5. FlutterView.render(Scene)"
+engine -> gpu: "6. Rasterize Scene"
+gpu -> embedder: "7. Xuất frame lên surface"
+```
+
+Sơ đồ là luồng logic giữa các tầng, không phải số đo độ trễ thực tế. Bây giờ hãy nhìn kỹ ba điểm dễ bị hiểu sai nhất trong hành trình này.
+
+### Từ chạm tay tới setState: vì sao màn hình chưa đổi ngay?
+
+Khi ngón tay bạn chạm xuống màn hình, hệ điều hành gửi sự kiện cảm ứng vào Embedder, rồi đi qua Engine tới `PlatformDispatcher.onPointerDataPacket` trong `dart:ui`. Ở tầng Framework, `GestureBinding` chuyển dữ liệu thô đó thành các `PointerEvent` theo đơn vị logical pixel (đơn vị độc lập với mật độ điểm ảnh của từng màn hình).
+
+Tiếp theo, Framework chạy **hit-test** (phép dò tọa độ ngược từ trên xuống trên cây `RenderObject`) để tìm những đối tượng nằm ngay dưới điểm chạm. Khi bộ nhận diện cử chỉ xác nhận đủ cặp nhấn-nhả là một cú tap hợp lệ, callback `onPressed` của nút mới chạy.
+
+Trong `onPressed`, bạn gọi `setState(() => _count++)`. Nhiều người mới nghĩ màn hình sẽ vẽ lại ngay tại dòng này, nhưng thực tế không phải vậy. Hàm `setState()` chỉ làm hai việc:
+
+1. Chạy callback để cập nhật biến `_count` lên `1`.
+2. Gọi `Element.markNeedsBuild()`, đưa `Element` đó vào danh sách **dirty** (cần build lại) và gọi `SchedulerBinding.scheduleFrame()` để báo xuống Engine qua `PlatformDispatcher.scheduleFrame()` rằng ứng dụng cần một nhịp frame mới.
+
+Thiết kế "đánh dấu trước, vẽ theo nhịp sau" này rất lợi: nếu trong cùng một sự kiện bạn gọi `setState()` hai hay ba lần liên tiếp, Framework vẫn chỉ gom lại và dựng **một** khung hình duy nhất ở nhịp Vsync kế tiếp.
+
+### Trong một nhịp frame: Build, Layout, Paint và Composite
+
+**Vsync** (Vertical Synchronization) là tín hiệu nhịp làm tươi mà hệ điều hành phát ra (ví dụ 60 lần hoặc 120 lần mỗi giây tùy màn hình) để đồng bộ việc vẽ khung hình mới với chu kỳ quét của phần cứng. Khi Vsync tới, Engine gọi ngược lên Framework (`onBeginFrame` và `onDrawFrame`), và [`WidgetsBinding.drawFrame()`](https://api.flutter.dev/flutter/widgets/WidgetsBinding/drawFrame.html) điều phối một pipeline tuyến tính gồm bốn pha chính:
+
+1. **Build (`buildOwner.buildScope`):** Framework nhảy thẳng tới danh sách các `Element` đang bị đánh dấu dirty thay vì duyệt mù quáng cả ứng dụng. Nó gọi lại `build()` của các `Element` đó, nhận cây `Widget` cấu hình mới rồi đối chiếu để cập nhật các `Element` và `RenderObject` tương ứng.
+2. **Layout (`flushLayout`):** Chỉ những `RenderObject` nào bị đánh dấu cần tính lại bố cục (`markNeedsLayout()`) mới tham gia pha này. Flutter áp dụng quy tắc **"constraints đi xuống, size đi lên"** trong một lượt duyệt cây: cha truyền ràng buộc kích thước tối thiểu/tối đa xuống con, con tự chọn kích thước hợp lệ trả ngược lên, rồi cha đặt vị trí cho con.
+3. **Paint (`flushPaint`):** Chỉ những `RenderObject` nào bị đánh dấu cần vẽ lại (`markNeedsPaint()`) mới chạy hàm `paint()`. Chú ý rằng pha Paint ở tầng Dart **chưa tạo ra pixel**; nó mới ghi lại danh sách lệnh vẽ (như vẽ chữ, vẽ hình chữ nhật, vẽ bóng) vào cây `Layer`.
+4. **Composite (`RenderView.compositeFrame`):** `RenderView` ở gốc cây dùng `SceneBuilder` ghép cây `Layer` thành một đối tượng `ui.Scene`, rồi giao xuống Engine thông qua `FlutterView.render(scene)`.
+
+Sau khi gửi `Scene` xuống Engine, Framework còn chạy thêm pha cập nhật ngữ nghĩa cho trình đọc màn hình (`flushSemantics`) và dọn dẹp các `State` đã bị gỡ khỏi cây (`finalizeTree` gọi `State.dispose()`).
+
+### Engine rasterize khung hình như thế nào?
+
+Khi nhận được `Scene` từ `dart:ui`, nhiệm vụ của tầng Framework cho khung hình đó coi như xong. **Flutter Engine** tiếp nhận rồi **rasterize** `Scene` — tức biến các lệnh vẽ hình học và văn bản trong `Scene` thành dữ liệu pixel thực sự thông qua GPU (dùng Metal trên iOS/macOS, Vulkan hoặc OpenGL trên Android/desktop).
+
+Theo [tài liệu Impeller chính thức](https://docs.flutter.dev/perf/impeller), Impeller là bộ dựng hình duy nhất được hỗ trợ trên iOS, được bật mặc định trên Android từ API 29 trở lên (máy cũ hơn hoặc không có Vulkan tự động lùi về OpenGL) và cũng bật mặc định trên macOS, Linux, Windows từ Flutter 3.47. Điểm mạnh của Impeller là biên dịch sẵn shader lúc build engine thay vì đợi tới lúc chạy mới biên dịch, nhờ đó giảm hiện tượng khựng khung hình ở lần đầu chạy animation.
+
+Một chi tiết nữa đáng biết nếu bạn đọc tài liệu cũ: từ Flutter 3.29, trên Android và iOS, luồng chạy Dart (UI thread) đã được hợp nhất với luồng nền tảng gốc (platform thread) để gọi API hệ điều hành mượt hơn, trong khi phần rasterize vẫn chạy tách biệt để đẩy lệnh ra GPU. Nói ngắn gọn: **Framework chuẩn bị "bản mô tả khung hình" (`Scene`) bằng Dart, còn Engine phụ trách biến `Scene` đó thành pixel trên GPU.**
+
+## Phân biệt Widget, Element và RenderObject ở mức định vị
+
+Ở phần trên, ba cái tên `Widget`, `Element` và `RenderObject` liên tục xuất hiện. Nếu bạn chỉ cần một cách hình dung nhanh trước khi đọc bài chuyên sâu [Widget, Element và BuildContext](/docs/giao-dien/widget-tree/), hãy mượn hình ảnh một công trường đang sửa phòng:
+
+- **Widget** giống như **bản vẽ cấu hình**: nhẹ, bất biến (`immutable`), mô tả "chỗ này phải có dòng chữ `Lượt chạm: 1` với padding 16". Khi muốn đổi chữ, bạn không tẩy bản vẽ cũ mà in một tờ cấu hình mới.
+- **Element** giống như **người quản lý đứng cố định tại từng vị trí trên cây**: giữ liên kết cha-con, nắm giữ `State` của `StatefulWidget`, và sống xuyên suốt nhiều frame. Khi có tờ `Widget` mới đưa tới, `Element` kiểm tra xem có thể dùng lại vị trí hiện tại không thay vì phá đi làm lại.
+- **RenderObject** giống như **người thợ thi công thật sự**: biết đo kích thước (layout), ghi lệnh vẽ (paint) và kiểm tra điểm chạm (hit-test). Tạo mới một `RenderObject` tốn kém hơn nhiều so với tạo một `Widget`, nên Flutter tìm mọi cách giữ lại và chỉ cập nhật thuộc tính trên `RenderObject` cũ.
+
+Phép ví von nào cũng có giới hạn, và điểm dừng của hình ảnh này là: `Widget` không phải tài liệu giấy đứng ngoài chương trình mà là đối tượng Dart thật được cấp phát liên tục trong bộ nhớ (Dart tối ưu rất tốt cho các đối tượng sống ngắn). Ngoài ra, `BuildContext` mà bạn gặp trong mọi hàm `build(BuildContext context)` chính là giao diện đại diện cho `Element` tại vị trí đó.
+
+Hãy xem ba cây này trông như thế nào với một đoạn code ngắn mà bạn viết hằng ngày:
+
+```dart
+Padding(
+  padding: const EdgeInsets.all(16),
+  child: Text('Lượt chạm: $_count'),
+)
+```
+
+Dù code của bạn chỉ có đúng hai widget là `Padding` và `Text`, bên trong Framework chúng triển khai thành ba cây có số lượng nút **không bằng nhau**:
+
+```d2 title="Ba cây đối tượng cho Padding(child: Text(...))"
+direction: right
+
+widgets: "Widget tree (bất biến, tạo mới khi build)" {
+  w_pad: "Padding\n(SingleChildRenderObjectWidget)"
+  w_text: "Text\n(StatelessWidget)"
+  w_rich: "RichText\n(MultiChildRenderObjectWidget)"
+
+  w_pad -> w_text
+  w_text -> w_rich: "Text.build()"
+}
+
+elements: "Element tree (sống lâu dài qua các frame)" {
+  e_pad: "SingleChildRenderObjectElement"
+  e_text: "StatelessElement\n(ComponentElement)"
+  e_rich: "MultiChildRenderObjectElement"
+
+  e_pad -> e_text
+  e_text -> e_rich
+}
+
+renders: "RenderObject tree (layout, paint, hit-test)" {
+  r_pad: "RenderPadding"
+  r_para: "RenderParagraph"
+
+  r_pad -> r_para
+}
+
+widgets.w_pad -> elements.e_pad: "cấu hình cho"
+widgets.w_text -> elements.e_text: "cấu hình cho"
+widgets.w_rich -> elements.e_rich: "cấu hình cho"
+
+elements.e_pad -> renders.r_pad: "sở hữu"
+elements.e_rich -> renders.r_para: "sở hữu"
+```
+
+Hãy nhìn vào hàng giữa (`Text` và `StatelessElement`) trong sơ đồ: **không có mũi tên nào đi từ `StatelessElement` sang cây `RenderObject`**. Đó chính là hai nguyên tắc định vị quan trọng nhất bạn cần giữ chắc.
+
+### Không phải widget nào cũng có RenderObject
+
+Trong Flutter, có hai nhóm `Element` cốt lõi:
+
+- **`ComponentElement`** (như `StatelessElement` và `StatefulElement`): chỉ làm nhiệm vụ ghép các widget con lại với nhau thông qua hàm `build()`. Những widget quen thuộc như `Text`, `Container`, `Builder` hay chính widget màn hình bạn tự viết đều thuộc nhóm này và **không hề sở hữu `RenderObject` riêng**.
+- **`RenderObjectElement`**: chỉ xuất hiện ở các widget kế thừa `RenderObjectWidget` (như `Padding`, `RichText`, `ColoredBox`, `Flex`). Chính những nút này mới tạo và cập nhật `RenderObject` (`RenderPadding`, `RenderParagraph`, `RenderFlex`...).
+
+Ví dụ rõ nhất là `Container`: khi mở mã nguồn `Container` trong Flutter SDK, bạn sẽ thấy nó là một `StatelessWidget` ghép có điều kiện các widget con như `Padding`, `ColoredBox`, `DecoratedBox`, `ConstrainedBox`, `Align`. Chỉ các widget thực sự được đưa vào cây đó mới sinh ra `RenderObject`. Vì vậy, đừng bao giờ đánh đồng "1 widget = 1 `RenderObject`".
+
+### Gọi build() không đồng nghĩa với repaint
+
+Khi `_count` tăng từ `0` lên `1` hoặc khi một widget cha gọi `setState()`, hàm `build()` tạo ra một loạt đối tượng `Widget` mới. Thế nhưng việc `build()` chạy lại **không** đồng nghĩa Flutter phải đập bỏ cây cũ hay vẽ lại toàn bộ màn hình:
+
+1. **Tái sử dụng `Element` và `RenderObject`:** Trong pha Build, Framework kiểm tra `Widget.canUpdate(oldWidget, newWidget)` — tức so sánh `runtimeType` và `key`. Vì `Text('Lượt chạm: 0')` và `Text('Lượt chạm: 1')` cùng kiểu `Text` và cùng `key == null`, Flutter giữ nguyên `StatelessElement`, giữ nguyên `MultiChildRenderObjectElement` của `RichText` và giữ nguyên chính đối tượng `RenderParagraph` cũ, chỉ cập nhật thuộc tính văn bản mới vào nó.
+2. **Bỏ qua nhánh không đổi bằng tham chiếu `const`:** Với một widget con như `const Text('Tiêu đề cố định')`, đối tượng mới và cũ là cùng một instance trong bộ nhớ (`identical(oldWidget, newWidget)` trả về `true`). Khi gặp trường hợp này, `Element` dừng luôn, không cần đi sâu xuống nhánh con đó.
+3. **Chỉ đánh dấu layout/paint khi cấu hình render thật sự đổi:** Kể cả khi `build()` chạy lại và đưa xuống một `Text` mới nhưng nội dung chữ và style y hệt cũ (ví dụ bạn lỡ gọi `setState(() {})`), `RenderParagraph` so sánh `InlineSpan` mới với cũ qua `compareTo()`. Nếu kết quả là `RenderComparison.identical`, nó thoát sớm — không gọi `markNeedsLayout()`, cũng không gọi `markNeedsPaint()`. Nếu chỉ đổi màu chữ mà kích thước không đổi (`RenderComparison.paint`), nó chỉ đánh dấu paint chứ không cần chạy lại layout.
+
+Bảng dưới đây đặt ba khái niệm cạnh nhau để bạn tra nhanh khi sang các bài về giao diện và state:
+
+| Khái niệm | Vai trò chính | Vòng đời | Có tương ứng 1-1 không? | Khi state thay đổi |
+| --- | --- | --- | --- | --- |
+| **Widget** | Bản cấu hình bất biến mô tả UI | Ngắn; tạo mới mỗi lần `build()` chạy | 1-1 với `Element` ở vị trí đang mount | Tạo đối tượng mới rồi bỏ đối tượng cũ |
+| **Element** | Quản lý vị trí trên cây, giữ `State`, nối `Widget` với `RenderObject` | Dài; tồn tại qua nhiều frame nếu `canUpdate` đúng | 1-1 với `Widget` đang hiển thị; chỉ `RenderObjectElement` mới có `RenderObject` | Nhận `Widget` mới, giữ lại `State` và cập nhật `RenderObject` (nếu có) |
+| **RenderObject** | Tính kích thước/vị trí (layout), ghi lệnh vẽ (paint), hit-test | Dài; được tái sử dụng cùng `RenderObjectElement` | Ít hơn nhiều so với số `Widget` trên cây | Chỉ chạy layout/paint khi thuộc tính liên quan thực sự đổi |
+
+## Ví dụ kiểm chứng bằng widget test
+
+Thay vì tin vào lý thuyết, bạn có thể tự chứng minh cả bốn điểm cốt lõi của bài ngay bằng một file widget test chạy với `flutter test`:
+
+- `Text` tạo `StatelessElement`, không phải `RenderObjectElement`, còn `RenderParagraph` nằm ở `RichText` bên dưới.
+- Chạm nút gọi `setState()` chỉ mới lên lịch frame (`hasScheduledFrame == true`), chưa đổi giao diện ngay cho tới khi nhịp frame chạy (`tester.pump()`).
+- Sau khi `count` đổi từ `0` sang `1`, chính `Element` và `RenderParagraph` cũ được tái sử dụng (`identical(...) == true`).
+- Khi gọi `setState(() {})` mà state không đổi, `build()` chạy lần thứ ba nhưng hai `RenderParagraph` không hề repaint.
+
+Trong ví dụ dưới đây, mình bọc hai `Text` trong `RepaintBoundary` riêng để cô lập vùng vẽ của từng nhãn khi đo bằng `debugOnProfilePaint`. Nếu không đặt `RepaintBoundary`, hiệu ứng gợn sóng (ink splash) của nút bấm dùng chung vùng vẽ với nhãn bên cạnh sẽ khiến cả vùng đó cùng được quét lại trong pha Paint.
+
+```dart
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+class CounterDemo extends StatefulWidget {
+  const CounterDemo({super.key, this.onBuild});
+
+  final VoidCallback? onBuild;
+
+  @override
+  State<CounterDemo> createState() => _CounterDemoState();
+}
+
+class _CounterDemoState extends State<CounterDemo> {
+  int _count = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    widget.onBuild?.call();
+    return MaterialApp(
+      home: Scaffold(
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const RepaintBoundary(
+                child: Text('Tiêu đề cố định'),
+              ),
+              RepaintBoundary(
+                child: Text('Lượt chạm: $_count'),
+              ),
+              ElevatedButton(
+                onPressed: () => setState(() => _count++),
+                child: const Text('Tăng'),
+              ),
+              TextButton(
+                onPressed: () => setState(() {}),
+                child: const Text('Gọi setState rỗng'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+void main() {
+  testWidgets(
+    'tap lên lịch frame, tái sử dụng RenderObject và build không đồng nghĩa repaint',
+    (tester) async {
+      var buildCount = 0;
+      await tester.pumpWidget(CounterDemo(onBuild: () => buildCount++));
+      expect(buildCount, 1);
+
+      // 1. Text là StatelessWidget -> Element là StatelessElement, không phải RenderObjectElement.
+      final counterElement = tester.element(find.text('Lượt chạm: 0'));
+      final counterRenderBefore =
+          tester.renderObject<RenderParagraph>(find.text('Lượt chạm: 0'));
+      final titleRender =
+          tester.renderObject<RenderParagraph>(find.text('Tiêu đề cố định'));
+      expect(counterElement, isA<StatelessElement>());
+      expect(counterElement, isNot(isA<RenderObjectElement>()));
+
+      // 2. Chạm nút chỉ đánh dấu dirty & lên lịch frame, màn hình chưa đổi trước khi pump().
+      await tester.tap(find.text('Tăng'));
+      expect(find.text('Lượt chạm: 0'), findsOneWidget);
+      expect(tester.binding.hasScheduledFrame, isTrue);
+
+      final paintedObjects = <RenderObject>[];
+      debugProfilePaintsEnabled = true;
+      debugOnProfilePaint = paintedObjects.add;
+      addTearDown(() {
+        debugProfilePaintsEnabled = false;
+        debugOnProfilePaint = null;
+      });
+
+      // 3. Khi frame chạy: Element và RenderParagraph cũ được tái sử dụng.
+      await tester.pump();
+      expect(buildCount, 2);
+      expect(find.text('Lượt chạm: 1'), findsOneWidget);
+      expect(
+        identical(counterElement, tester.element(find.text('Lượt chạm: 1'))),
+        isTrue,
+      );
+      expect(
+        identical(
+          counterRenderBefore,
+          tester.renderObject(find.text('Lượt chạm: 1')),
+        ),
+        isTrue,
+      );
+      expect(paintedObjects.contains(counterRenderBefore), isTrue);
+      expect(paintedObjects.contains(titleRender), isFalse);
+
+      // 4. Gọi setState rỗng: build() chạy lần 3 nhưng cả hai RenderParagraph không repaint.
+      paintedObjects.clear();
+      await tester.tap(find.text('Gọi setState rỗng'));
+      await tester.pump();
+      expect(buildCount, 3);
+      expect(paintedObjects.contains(counterRenderBefore), isFalse);
+      expect(paintedObjects.contains(titleRender), isFalse);
+    },
+  );
+}
+```
+
+Lưu ý nhỏ khi đọc bài test này: `WidgetTester` mô phỏng sự kiện và thời gian trong môi trường test bằng `tester.pump()`, nên nó kiểm chứng chính xác hành vi của **Flutter Framework** (Widget, Element, RenderObject, lên lịch frame và pha Paint), chứ không chạy GPU thật của Engine hay Embedder trên thiết bị.
+
+## Những hiểu nhầm và lỗi dễ gặp
+
+<Callout type="warn" title="Bốn cái bẫy phổ biến khi hiểu sai kiến trúc">
+  Đa số lỗi hiệu năng sớm ở người mới không đến từ việc thiếu thủ thuật tối ưu, mà đến từ bốn nhầm lẫn dưới đây về ranh giới giữa các tầng và ba cây đối tượng.
+</Callout>
+
+- **Nghĩ rằng gọi `setState()` là vẽ lại toàn bộ app ngay lập tức.** Thực tế `setState()` chỉ đánh dấu dirty ở đúng `Element` của `State` đó và lên lịch một nhịp frame mới. Tuy nhiên, nếu bạn đặt `setState()` ở widget quá cao trên cây (ví dụ ngay trên gốc `Scaffold` của một màn hình lớn), mọi nhánh con không phải `const` bên dưới đều phải chạy lại `build()`. Cách xử lý là đẩy `StatefulWidget` xuống sát phần giao diện thực sự thay đổi và dùng `const` cho phần tĩnh.
+- **Sợ tách nhỏ `StatelessWidget` vì tưởng mỗi widget tạo thêm một `RenderObject`.** Như đã thấy ở ví dụ `Text` và `Container`, `StatelessWidget` chỉ tạo `ComponentElement` rất nhẹ, không tự sinh `RenderObject`. Tách nhỏ widget đúng chỗ giúp code dễ đọc và giúp bạn thu hẹp phạm vi rebuild tốt hơn hẳn việc gom tất cả vào các hàm helper trả về `Widget`.
+- **Nhầm `build()` với repaint, rồi bỏ qua chi phí nằm ngay trong `build()`.** Chạy lại `build()` không tự động buộc GPU vẽ lại nếu cấu hình render không đổi. Ngược lại, nếu bạn đặt tác vụ nặng trong `build()` — như gọi HTTP, đọc file, parse JSON lớn hay khởi tạo `TextEditingController` mới mỗi lần build — bạn sẽ làm chậm ngay pha Build của Framework và gây mất state hoặc khựng khung hình dù GPU chưa kịp làm gì.
+- **Tìm sai tầng khi gỡ lỗi.** Khi màn hình báo overflow đỏ-vàng, vấn đề nằm ở ràng buộc bố cục trong Rendering layer, không phải lỗi Engine. Khi ứng dụng crash ngay lúc xin quyền camera trên iOS hay Android, hãy kiểm tra cấu hình Runner/Embedder và log native trước khi nghi ngờ code widget.
+
+## Tự kiểm tra trên máy của bạn
+
+<Steps>
+<Step>
+
+### Chạy bài widget test kiểm chứng
+
+Tạo một file mới `test/arch_probe_test.dart` trong dự án Flutter mẫu (hoặc dự án bạn tạo bằng `flutter create`), dán đoạn test ở trên rồi chạy:
+
+```bash
+flutter test test/arch_probe_test.dart
+```
+
+Kết quả đạt khi bài test báo `All tests passed!`.
+
+</Step>
+<Step>
+
+### Thử phá vỡ từng giả định để thấy nó thất bại đúng chỗ
+
+Trong file test vừa chạy, lần lượt thử hai thay đổi nhỏ rồi chạy lại `flutter test`:
+
+- Bỏ dòng `await tester.pump();` sau `await tester.tap(find.text('Tăng'));` — assertion `find.text('Lượt chạm: 1')` sẽ thất bại vì khung hình mới mới chỉ được lên lịch chứ chưa chạy.
+- Bỏ `RepaintBoundary` quanh `const Text('Tiêu đề cố định')` — bạn sẽ thấy khi chạm nút, vùng vẽ chung có thể khiến nhãn tiêu đề cũng bị paint lại theo hiệu ứng của nút bấm, giúp bạn cảm nhận trực tiếp lý do ranh giới vẽ quan trọng khi phân tích hiệu năng.
+
+</Step>
+<Step>
+
+### Quan sát cây thật trong Flutter DevTools
+
+Chạy ứng dụng mẫu ở chế độ debug (`flutter run`) rồi mở **Flutter DevTools**:
+
+- Trong tab **Flutter Inspector**, bật **Show Implementation Widgets** để tự mắt thấy bên dưới `Text` có `RichText` (và `RenderParagraph` ở khung chi tiết RenderObject).
+- Bật **Highlight Repaints** (biểu tượng viền cầu vồng) rồi bấm nút **Tăng**: bạn sẽ thấy màu viền chỉ đổi ở những vùng thực sự repaint thay vì nhấp nháy toàn màn hình.
+
+</Step>
+</Steps>
+
+## Đọc thêm và bước tiếp theo
+
+Nếu muốn đối chiếu sâu hơn với tài liệu gốc của đội ngũ Flutter:
+
+- [Flutter architectural overview — docs.flutter.dev](https://docs.flutter.dev/resources/architectural-overview): tổng quan đầy đủ ba tầng, embedder, platform channels, FFI và Flutter web.
+- [Inside Flutter — docs.flutter.dev](https://docs.flutter.dev/resources/inside-flutter): giải thích chi tiết thuật toán layout tuyến tính, sublinear build và cơ chế tái sử dụng `Element`.
+- [Impeller rendering engine — docs.flutter.dev](https://docs.flutter.dev/perf/impeller): trạng thái hỗ trợ Impeller trên iOS, Android, desktop và web.
+- [WidgetsBinding.drawFrame — api.flutter.dev](https://api.flutter.dev/flutter/widgets/WidgetsBinding/drawFrame.html) và [RenderObject — api.flutter.dev](https://api.flutter.dev/flutter/rendering/RenderObject-class.html): tài liệu API chính thức về chu kỳ dựng frame và lớp gốc của render tree.
+
+<Cards>
+  <Card
+    title="Chọn nền tảng đích"
+    href="/docs/nen-tang/nen-tang-dich/"
+    description="So sánh mobile, web và desktop dựa trên cách Embedder và Engine vận hành."
+  />
+  <Card
+    title="Widget, Element và BuildContext"
+    href="/docs/giao-dien/widget-tree/"
+    description="Đi sâu vào cách Element quản lý State, Key và phạm vi của BuildContext."
+  />
+  <Card
+    title="Constraints và bố cục"
+    href="/docs/giao-dien/constraints-va-layout/"
+    description="Nắm quy tắc constraints đi xuống, size đi lên của RenderBox trong thực tế."
+  />
+  <Card
+    title="Jank và bộ nhớ"
+    href="/docs/xu-ly-su-co/jank-va-memory/"
+    description="Đo thời gian pha UI và pha Raster để xử lý rớt khung hình."
+  />
+</Cards>

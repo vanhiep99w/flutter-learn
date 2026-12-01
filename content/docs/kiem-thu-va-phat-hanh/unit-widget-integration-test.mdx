@@ -3,8 +3,1113 @@ title: "Unit, widget và integration test"
 description: "Chọn lớp kiểm thử theo phạm vi và tách phụ thuộc để kiểm tra hành vi."
 ---
 
-Chọn lớp kiểm thử theo phạm vi và tách phụ thuộc để kiểm tra hành vi.
+Mỗi lần sửa một màn hình nhỏ — ví dụ thêm nút lọc nhiệm vụ đã xong hoặc đổi luật kiểm tra tiêu đề rỗng — bạn lại phải mở máy ảo, chờ build lại app rồi bấm thử từng nút bằng tay. Làm vậy vài lần đầu thì nhanh, nhưng chỉ cần app có thêm vài nhánh lỗi mạng hay trạng thái tải, kiểm thử thủ công sẽ bỏ sót lỗi rất dễ dàng. Ngược lại, nếu bạn cố nhồi mọi trường hợp vào integration test chạy trên thiết bị thật, bộ test sẽ vừa chậm vừa dễ gãy vặt.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Bài này dùng đúng **một tính năng nhỏ** — danh sách nhiệm vụ có thể tải dữ liệu, thêm mới, đánh dấu hoàn thành và ẩn việc đã xong — để viết trọn vẹn cả ba lớp kiểm thử trong Flutter bằng `flutter_test` và `integration_test`. Trọng tâm của bài là giúp bạn biết mỗi lớp đang trả lời câu hỏi riêng nào, nắm chắc cơ chế `Finder`, `pump` / `pumpAndSettle`, cách viết **Fake** để tách phụ thuộc, lệnh chạy chính xác theo từng nền tảng, và ranh giới mà `integration_test` không thể chạm tới.
+
+<Callout type="info" title="Phạm vi và môi trường kiểm chứng">
+  Bài này giả định bạn đã quen `ChangeNotifier`, `ListenableBuilder` và mô hình tách repository ở bài [Repository và ViewModel](/docs/du-lieu-va-kien-truc/repository-va-view-model/). Toàn bộ mã nguồn và 7 bài unit/widget test trong bài đã được kiểm chứng cục bộ bằng `flutter analyze` (0 cảnh báo) và `flutter test -r expanded` (7/7 pass) trên **Flutter 3.50.1** và **Dart 3.14.0** mà không cài thêm package ngoài SDK. File `integration_test/app_test.dart` đã được kiểm tra tĩnh bằng `flutter analyze`, nhưng chưa chạy đầu-cuối trên thiết bị thật vì môi trường kiểm chứng này chưa cài CMake cho Linux desktop và không gắn Android Emulator/ChromeDriver. Từ Flutter 3.47 trở đi, template `flutter create` dùng `import 'package:material_ui/material_ui.dart';`; nếu máy bạn dùng Flutter bản cũ hơn, chỉ cần đổi dòng đó thành `import 'package:flutter/material.dart';` và giữ nguyên phần mã còn lại.
 </Callout>
+
+## Mục lục
+
+- [Một tính năng và ba câu hỏi kiểm thử khác nhau](#một-tính-năng-và-ba-câu-hỏi-kiểm-thử-khác-nhau)
+- [Tính năng mẫu dùng chung cho cả ba lớp test](#tính-năng-mẫu-dùng-chung-cho-cả-ba-lớp-test)
+  - [Tách phụ thuộc để tiêm Fake mà không đổi app thật](#tách-phụ-thuộc-để-tiêm-fake-mà-không-đổi-app-thật)
+  - [Mã nguồn đầy đủ của tính năng mẫu](#mã-nguồn-đầy-đủ-của-tính-năng-mẫu)
+- [Lớp 1: Unit test với flutter_test và FakeTaskRepository](#lớp-1-unit-test-với-flutter_test-và-faketaskrepository)
+  - [Fake, Stub và Mock khác nhau ở đâu?](#fake-stub-và-mock-khác-nhau-ở-đâu)
+  - [Viết FakeTaskRepository và bốn bài unit test](#viết-faketaskrepository-và-bốn-bài-unit-test)
+- [Lớp 2: Widget test với Finder, pump và pumpAndSettle](#lớp-2-widget-test-với-finder-pump-và-pumpandsettle)
+  - [Chọn Finder bền vững trước khi đổi giao diện](#chọn-finder-bền-vững-trước-khi-đổi-giao-diện)
+  - [pumpWidget, pump và pumpAndSettle hoạt động ra sao?](#pumpwidget-pump-và-pumpandsettle-hoạt-động-ra-sao)
+  - [Ba bài widget test cho TaskPage](#ba-bài-widget-test-cho-taskpage)
+- [Lớp 3: Integration test và điều kiện chạy trên thiết bị](#lớp-3-integration-test-và-điều-kiện-chạy-trên-thiết-bị)
+  - [Cài đặt integration_test và viết bài test đầu-cuối](#cài-đặt-integration_test-và-viết-bài-test-đầu-cuối)
+  - [Lệnh chạy chính xác theo từng lớp và nền tảng](#lệnh-chạy-chính-xác-theo-từng-lớp-và-nền-tảng)
+  - [Giới hạn của integration_test với giao diện native](#giới-hạn-của-integration_test-với-giao-diện-native)
+- [Lỗi dễ gặp khi viết test Flutter](#lỗi-dễ-gặp-khi-viết-test-flutter)
+- [Bước tự kiểm](#bước-tự-kiểm)
+  - [Khởi tạo dự án mẫu và chạy 7 bài test đầu tiên](#khởi-tạo-dự-án-mẫu-và-chạy-7-bài-test-đầu-tiên)
+  - [Tự làm hỏng một dòng ở tầng logic để kiểm chứng unit test](#tự-làm-hỏng-một-dòng-ở-tầng-logic-để-kiểm-chứng-unit-test)
+  - [Tự thử bẫy pumpAndSettle() trong widget test](#tự-thử-bẫy-pumpandsettle-trong-widget-test)
+  - [Chạy integration test trên một nền tảng bạn có sẵn](#chạy-integration-test-trên-một-nền-tảng-bạn-có-sẵn)
+- [Tài liệu tham khảo và bài tiếp theo](#tài-liệu-tham-khảo-và-bài-tiếp-theo)
+
+## Một tính năng và ba câu hỏi kiểm thử khác nhau
+
+Sai lầm phổ biến nhất khi mới viết test Flutter không nằm ở cú pháp, mà ở việc bắt cả ba lớp trả lời chung một câu hỏi. Nếu bạn viết lại cùng một kịch bản kiểm tra chuỗi rỗng ở cả unit test, widget test lẫn integration test, bộ test sẽ phình to mà không tăng thêm độ tin cậy tương xứng.
+
+Theo [hướng dẫn kiểm thử chính thức của Flutter](https://docs.flutter.dev/testing/overview), mỗi lớp có một ranh giới thực thi riêng. Sơ đồ dưới đây đặt ba lớp lên cùng tính năng quản lý nhiệm vụ để bạn thấy rõ từng lớp chạy phần mã nào, thay thế phần nào bằng giả lập, và dừng lại trước ranh giới giao diện hệ điều hành ở đâu.
+
+```d2 title="Phạm vi thực thi của ba lớp kiểm thử trên cùng một tính năng"
+direction: right
+
+unit: "Lớp 1: Unit test (flutter_test)\nDart VM — không có cây widget" {
+  u_ctrl: "TaskController\n(Logic & state)"
+  u_fake: "FakeTaskRepository\n(Giả lập trong RAM)"
+  u_ctrl -> u_fake: "gọi fetchAll / add / toggle"
+}
+
+widget: "Lớp 2: Widget test (flutter_test)\nHeadless WidgetTester + đồng hồ giả" {
+  w_page: "TaskPage\n(Cây widget thật)"
+  w_ctrl: "TaskController"
+  w_fake: "FakeTaskRepository\n(Có Completer / cờ lỗi)"
+  w_page -> w_ctrl: "tap / enterText"
+  w_ctrl -> w_fake: "đọc / ghi dữ liệu giả"
+}
+
+integ: "Lớp 3: Integration test (integration_test)\nFlutter Engine trên thiết bị / emulator / desktop / web" {
+  i_app: "TaskApp hoàn chỉnh\n(MaterialApp + TaskPage + TaskController)"
+  i_repo: "Repository thật\nhoặc InMemory trong app"
+  i_app -> i_repo: "luồng người dùng đầu-cuối"
+}
+
+native: "Native Platform UI\n(Hộp thoại quyền, Notification,\nFile picker, WebView native)" {
+  style.stroke-dash: 4
+}
+
+integ -> native: "integration_test không chạm tới được" {
+  style.stroke-dash: 4
+}
+```
+
+Đường nét đứt ở bên phải là ranh giới bạn cần ghi nhớ ngay từ đầu: `integration_test` chạy trong Flutter Engine, nên nó nhìn thấy toàn bộ cây widget Flutter nhưng không điều khiển được giao diện hệ điều hành vẽ bên ngoài Flutter. Trước khi viết dòng test nào, hãy đối chiếu bảng dưới đây để chọn đúng lớp cho câu hỏi bạn đang muốn kiểm chứng.
+
+| Lớp kiểm thử | Gói SDK | Câu hỏi riêng cần trả lời | Môi trường chạy | Nên kiểm tra gì? |
+| --- | --- | --- | --- | --- |
+| **Unit test** | `flutter_test` (hoặc `test` cho Dart thuần) | Logic và chuyển trạng thái của lớp `TaskController` có đúng với mọi nhánh dữ liệu không? | Dart VM, không dựng widget, không cần device | Validation, lọc/đếm dữ liệu, xử lý lỗi từ repository, tránh gọi thừa xuống tầng dữ liệu |
+| **Widget test** | `flutter_test` | `TaskPage` có vẽ đúng UI theo từng trạng thái, nhận thao tác nhập/chạm và rebuild đúng frame không? | Môi trường **headless** (không mở cửa sổ thật) kèm đồng hồ giả (`FakeAsync`) | Hiện spinner lúc tải, thông báo lỗi + nút Thử lại, xóa ô nhập sau khi thêm, tương tác giữa các widget |
+| **Integration test** | `integration_test` + `flutter_test` | Toàn bộ `TaskApp` khi khởi chạy trong Flutter Engine thật trên thiết bị có nối thông mọi màn hình và hoàn tất luồng đầu-cuối không? | Android Emulator / iOS Simulator / máy thật / Desktop / Web (qua ChromeDriver) | Hành trình cốt lõi của người dùng từ lúc mở app đến lúc hoàn tất thao tác chính |
+
+Mặc định, mình khuyên bạn đặt phần lớn test ở **unit test** và **widget test**, rồi giữ **integration test** thật gọn cho vài luồng sống còn nhất (như đăng nhập, tạo dữ liệu chính, thanh toán). Hai lớp đầu chạy trong chưa đầy một giây ngay trên máy lập trình hoặc CI không có máy ảo, còn integration test tốn công build ứng dụng thật cho nền tảng đích.
+
+## Tính năng mẫu dùng chung cho cả ba lớp test
+
+Để cả ba lớp test có đất diễn rõ ràng, mình dựng một tính năng nhỏ trong dự án `task_testing_demo` gồm ba file dưới `lib/tasks/` và điểm vào `lib/main.dart`. Danh sách thư mục cần tạo sẽ gọn như sau:
+
+- `lib/tasks/task_repository.dart` — định nghĩa model `TaskItem`, giao diện `TaskRepository` và bản cài đặt lưu trong RAM `InMemoryTaskRepository`.
+- `lib/tasks/task_controller.dart` — lớp `TaskController` kế thừa `ChangeNotifier`, quản lý trạng thái tải, lỗi, lọc và đếm số việc chưa xong.
+- `lib/tasks/task_page.dart` — màn hình `TaskPage` nhận `TaskController` từ ngoài để hiển thị và chuyển thao tác người dùng.
+- `lib/main.dart` — widget gốc `TaskApp` khởi tạo và giải phóng `TaskController`.
+- `test/fakes/fake_task_repository.dart` — bản giả lập dùng chung cho unit test và widget test.
+- `test/task_controller_test.dart` — bộ 4 bài unit test.
+- `test/task_page_test.dart` — bộ 3 bài widget test.
+- `integration_test/app_test.dart` — bài integration test đầu-cuối.
+
+### Tách phụ thuộc để tiêm Fake mà không đổi app thật
+
+Trước khi xem toàn bộ mã nguồn, hãy nhìn vào lý do khiến nhiều màn hình Flutter rất khó viết test: widget tự khởi tạo thẳng repository hoặc gọi HTTP bên trong `State`. Khi phụ thuộc bị "đóng cứng" bên trong `initState()`, bạn không có cách nào thay bằng dữ liệu giả hoặc ép nhánh lỗi mạng xảy ra trong test.
+
+Thay đổi dưới đây giữ nguyên hành vi mặc định khi chạy app thật, nhưng mở ra một khe nhỏ qua constructor để test tiêm `TaskController` hoặc `TaskRepository` giả vào:
+
+```code-diff
+title: Cho phép tiêm phụ thuộc qua constructor thay vì đóng cứng trong State
+language: dart
+view: split
+before:
+  label: Trước — Đóng cứng phụ thuộc bên trong State
+  code: |-
+    class TaskPage extends StatefulWidget {
+      const TaskPage({super.key});
+
+      @override
+      State<TaskPage> createState() => _TaskPageState();
+    }
+
+    class _TaskPageState extends State<TaskPage> {
+      late final TaskController _controller;
+
+      @override
+      void initState() {
+        super.initState();
+        _controller = TaskController(InMemoryTaskRepository());
+        _controller.load();
+      }
+    }
+after:
+  label: Sau — TaskPage nhận controller, TaskApp giữ mặc định
+  code: |-
+    class TaskPage extends StatefulWidget {
+      const TaskPage({super.key, required this.controller});
+
+      final TaskController controller;
+
+      @override
+      State<TaskPage> createState() => _TaskPageState();
+    }
+
+    class TaskApp extends StatefulWidget {
+      const TaskApp({super.key, this.repository});
+
+      final TaskRepository? repository;
+
+      @override
+      State<TaskApp> createState() => _TaskAppState();
+    }
+```
+
+Đánh đổi của cách tách này là bạn viết thêm vài dòng truyền tham số ở widget gốc `TaskApp`. Đổi lại, widget test có thể truyền thẳng một `TaskController(FakeTaskRepository(...))` vào `TaskPage`, còn integration test chỉ cần gọi `const TaskApp()` mà không cần biết chi tiết bên dưới.
+
+### Mã nguồn đầy đủ của tính năng mẫu
+
+Đầu tiên là tầng dữ liệu trong `lib/tasks/task_repository.dart`. Giao diện `TaskRepository` dùng từ khóa `abstract interface class` để mọi lớp cài đặt (cả bản thật lẫn bản fake) bắt buộc khai báo đủ ba phương thức `fetchAll`, `add`, `toggle`.
+
+```dart
+// lib/tasks/task_repository.dart
+class TaskItem {
+  const TaskItem({
+    required this.id,
+    required this.title,
+    this.done = false,
+  });
+
+  final String id;
+  final String title;
+  final bool done;
+
+  TaskItem copyWith({String? title, bool? done}) {
+    return TaskItem(
+      id: id,
+      title: title ?? this.title,
+      done: done ?? this.done,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TaskItem &&
+          id == other.id &&
+          title == other.title &&
+          done == other.done;
+
+  @override
+  int get hashCode => Object.hash(id, title, done);
+}
+
+abstract interface class TaskRepository {
+  Future<List<TaskItem>> fetchAll();
+  Future<TaskItem> add(String title);
+  Future<TaskItem> toggle(String id);
+}
+
+class InMemoryTaskRepository implements TaskRepository {
+  InMemoryTaskRepository([List<TaskItem>? initialItems])
+      : _items = List<TaskItem>.from(
+          initialItems ??
+              const [
+                TaskItem(id: '1', title: 'Đọc lại tài liệu kiểm thử'),
+                TaskItem(id: '2', title: 'Tách fake repository', done: true),
+              ],
+        );
+
+  final List<TaskItem> _items;
+  int _nextId = 100;
+
+  @override
+  Future<List<TaskItem>> fetchAll() async {
+    return List<TaskItem>.unmodifiable(_items);
+  }
+
+  @override
+  Future<TaskItem> add(String title) async {
+    final created = TaskItem(id: '${_nextId++}', title: title);
+    _items.add(created);
+    return created;
+  }
+
+  @override
+  Future<TaskItem> toggle(String id) async {
+    final index = _items.indexWhere((item) => item.id == id);
+    if (index == -1) {
+      throw StateError('Không tìm thấy nhiệm vụ có id "$id".');
+    }
+    final updated = _items[index].copyWith(done: !_items[index].done);
+    _items[index] = updated;
+    return updated;
+  }
+}
+```
+
+Tiếp theo là `lib/tasks/task_controller.dart`. Lớp này không hề import `material_ui.dart` hay `BuildContext`, chỉ dùng `ChangeNotifier` từ `package:flutter/foundation.dart`, nên unit test có thể chạy trực tiếp mà không dựng bất kỳ widget nào.
+
+```dart
+// lib/tasks/task_controller.dart
+import 'package:flutter/foundation.dart';
+import 'task_repository.dart';
+
+class TaskController extends ChangeNotifier {
+  TaskController(this._repository);
+
+  final TaskRepository _repository;
+
+  List<TaskItem> _items = const [];
+  bool _isLoading = false;
+  bool _hideCompleted = false;
+  String? _errorMessage;
+  bool _disposed = false;
+
+  List<TaskItem> get items => List<TaskItem>.unmodifiable(_items);
+  bool get isLoading => _isLoading;
+  bool get hideCompleted => _hideCompleted;
+  String? get errorMessage => _errorMessage;
+
+  List<TaskItem> get visibleItems => _hideCompleted
+      ? _items.where((item) => !item.done).toList(growable: false)
+      : items;
+
+  int get remainingCount => _items.where((item) => !item.done).length;
+
+  Future<void> load() async {
+    _isLoading = true;
+    _errorMessage = null;
+    _notify();
+
+    try {
+      _items = await _repository.fetchAll();
+    } catch (_) {
+      _errorMessage = 'Không tải được danh sách nhiệm vụ.';
+    } finally {
+      _isLoading = false;
+      _notify();
+    }
+  }
+
+  Future<bool> addTask(String rawTitle) async {
+    final title = rawTitle.trim();
+    if (title.isEmpty) {
+      _errorMessage = 'Tiêu đề không được để trống.';
+      _notify();
+      return false;
+    }
+
+    _errorMessage = null;
+    try {
+      final created = await _repository.add(title);
+      _items = [..._items, created];
+      _notify();
+      return true;
+    } catch (_) {
+      _errorMessage = 'Không thêm được nhiệm vụ mới.';
+      _notify();
+      return false;
+    }
+  }
+
+  Future<void> toggleTask(String id) async {
+    _errorMessage = null;
+    try {
+      final updated = await _repository.toggle(id);
+      _items = [
+        for (final item in _items) item.id == id ? updated : item,
+      ];
+      _notify();
+    } catch (_) {
+      _errorMessage = 'Không cập nhật được trạng thái nhiệm vụ.';
+      _notify();
+    }
+  }
+
+  void toggleHideCompleted(bool value) {
+    if (_hideCompleted == value) return;
+    _hideCompleted = value;
+    _notify();
+  }
+
+  void _notify() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}
+```
+
+Cuối cùng là tầng giao diện `lib/tasks/task_page.dart` và `lib/main.dart`. Chú ý các `ValueKey` được gắn vào những điểm tương tác chính (`task_input`, `add_task_button`, `hide_completed_switch`, `error_banner`) để widget test và integration test định vị chính xác mà không phụ thuộc vào thứ tự bố cục.
+
+```dart
+// lib/tasks/task_page.dart
+import 'package:material_ui/material_ui.dart';
+import 'task_controller.dart';
+
+class TaskPage extends StatefulWidget {
+  const TaskPage({super.key, required this.controller});
+
+  final TaskController controller;
+
+  @override
+  State<TaskPage> createState() => _TaskPageState();
+}
+
+class _TaskPageState extends State<TaskPage> {
+  final TextEditingController _inputController = TextEditingController();
+
+  @override
+  void dispose() {
+    _inputController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final ok = await widget.controller.addTask(_inputController.text);
+    if (ok && mounted) {
+      _inputController.clear();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = widget.controller;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Nhiệm vụ hôm nay')),
+      body: ListenableBuilder(
+        listenable: controller,
+        builder: (context, _) {
+          final visible = controller.visibleItems;
+
+          return Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const ValueKey('task_input'),
+                        controller: _inputController,
+                        decoration: const InputDecoration(
+                          labelText: 'Nhiệm vụ mới',
+                          border: OutlineInputBorder(),
+                        ),
+                        onSubmitted: (_) => _submit(),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      key: const ValueKey('add_task_button'),
+                      onPressed: _submit,
+                      child: const Text('Thêm'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                SwitchListTile(
+                  key: const ValueKey('hide_completed_switch'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Ẩn việc đã xong'),
+                  value: controller.hideCompleted,
+                  onChanged: controller.toggleHideCompleted,
+                ),
+                Text(
+                  'Còn ${controller.remainingCount} việc chưa xong',
+                  key: const ValueKey('remaining_summary'),
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                if (controller.errorMessage != null) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    key: const ValueKey('error_banner'),
+                    children: [
+                      Expanded(
+                        child: Text(
+                          controller.errorMessage!,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: controller.load,
+                        child: const Text('Thử lại'),
+                      ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 8),
+                Expanded(
+                  child: controller.isLoading
+                      ? const Center(child: CircularProgressIndicator())
+                      : ListView.builder(
+                          itemCount: visible.length,
+                          itemBuilder: (context, index) {
+                            final item = visible[index];
+                            return CheckboxListTile(
+                              key: ValueKey('task_tile_${item.id}'),
+                              title: Text(item.title),
+                              value: item.done,
+                              onChanged: (_) => controller.toggleTask(item.id),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+```
+
+```dart
+// lib/main.dart
+import 'package:material_ui/material_ui.dart';
+import 'tasks/task_controller.dart';
+import 'tasks/task_page.dart';
+import 'tasks/task_repository.dart';
+
+void main() {
+  runApp(const TaskApp());
+}
+
+class TaskApp extends StatefulWidget {
+  const TaskApp({super.key, this.repository});
+
+  final TaskRepository? repository;
+
+  @override
+  State<TaskApp> createState() => _TaskAppState();
+}
+
+class _TaskAppState extends State<TaskApp> {
+  late final TaskController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TaskController(widget.repository ?? InMemoryTaskRepository());
+    _controller.load();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Task Testing Demo',
+      home: TaskPage(controller: _controller),
+    );
+  }
+}
+```
+
+## Lớp 1: Unit test với flutter_test và FakeTaskRepository
+
+Câu hỏi duy nhất của lớp này là: **`TaskController` có xử lý đúng các quy tắc nghiệp vụ và chuyển trạng thái không?** Ở đây ta không quan tâm nút bấm có màu gì hay `ListView` cuộn mượt ra sao. Vì `TaskController` nằm trong dự án Flutter (dùng `ChangeNotifier` của `package:flutter/foundation.dart`), bạn import `package:flutter_test/flutter_test.dart` và chạy bằng `flutter test` — gói này re-export sẵn `test()`, `group()`, `expect()` và `addTearDown()` từ gói `test` của Dart. Nếu một file hoàn toàn là Dart thuần không đụng tới `package:flutter/...`, bạn thậm chí có thể chạy bằng `dart test`, nhưng trong ứng dụng Flutter thì thống nhất dùng `flutter test` là gọn nhất.
+
+### Fake, Stub và Mock khác nhau ở đâu?
+
+Khi nói tới tách phụ thuộc trong kiểm thử, ba thuật ngữ **Fake**, **Stub** và **Mock** thường bị gọi lẫn lộn thành "mock". Hiểu đúng ranh giới giữa chúng giúp bài test của bạn dễ đọc hơn và ít vỡ khi refactor:
+
+| Loại giả lập | Cách hoạt động | Khi nào nên chọn? |
+| --- | --- | --- |
+| **Fake** | Cài đặt một phiên bản hoạt động thật nhưng gọn nhẹ (ví dụ lưu dữ liệu trong `List` ở RAM thay vì SQLite/HTTP). | **Lựa chọn mặc định** cho repository hoặc local storage có ít phương thức: hành vi giống thật, tái sử dụng được ở cả unit lẫn widget test, không cần codegen. |
+| **Stub** | Trả về một kết quả cố định cho một phương thức mà không có logic lưu trữ phía sau. | Khi bạn chỉ cần cố định đầu vào đơn giản như một đồng hồ luôn trả về `DateTime(2026, 1, 1)`. |
+| **Mock** | Ghi lại chi tiết lời gọi hàm (tên hàm, tham số, số lần gọi) để kiểm tra chặt bằng `verify(...)`, thường tạo qua `mockito` hoặc `mocktail`. | Khi hành vi cốt lõi cần chứng minh chính là một tương tác ra ngoài (ví dụ chắc chắn hàm gửi analytics được gọi đúng 1 lần với đúng payload), hoặc interface quá lớn không tiện viết fake tay. |
+
+Nói ngắn gọn: với repository nhỏ như `TaskRepository`, hãy viết một lớp `FakeTaskRepository` bằng tay thay vì cài thêm thư viện mock. Bạn vừa tránh phụ thuộc vào chi tiết gọi hàm nội bộ, vừa kiểm soát được cả trạng thái lỗi lẫn thời điểm hoàn tất bất đồng bộ.
+
+### Viết FakeTaskRepository và bốn bài unit test
+
+Điểm đáng chú ý trong `FakeTaskRepository` bên dưới là ba công tắc điều khiển: `seed` để nạp dữ liệu ban đầu, `shouldFailOnLoad` để ép nhánh lỗi, và `loadCompleter` (một `Completer` — đối tượng cho phép bạn tự quyết định thời điểm một `Future` hoàn tất) để phục vụ widget test ở phần sau. Ngoài ra có biến `addCallCount` để chứng minh khi tiêu đề rỗng thì controller không hề gọi xuống repository.
+
+```dart
+// test/fakes/fake_task_repository.dart
+import 'dart:async';
+import 'package:task_testing_demo/tasks/task_repository.dart';
+
+class FakeTaskRepository implements TaskRepository {
+  FakeTaskRepository({
+    List<TaskItem> seed = const [],
+    this.shouldFailOnLoad = false,
+    this.loadCompleter,
+  }) : _items = List<TaskItem>.from(seed);
+
+  final List<TaskItem> _items;
+  bool shouldFailOnLoad;
+  Completer<List<TaskItem>>? loadCompleter;
+  int addCallCount = 0;
+  int _nextId = 1;
+
+  @override
+  Future<List<TaskItem>> fetchAll() async {
+    if (loadCompleter != null) {
+      return loadCompleter!.future;
+    }
+    if (shouldFailOnLoad) {
+      throw Exception('Mất kết nối máy chủ');
+    }
+    return List<TaskItem>.unmodifiable(_items);
+  }
+
+  @override
+  Future<TaskItem> add(String title) async {
+    addCallCount++;
+    final created = TaskItem(id: 'fake-${_nextId++}', title: title);
+    _items.add(created);
+    return created;
+  }
+
+  @override
+  Future<TaskItem> toggle(String id) async {
+    final index = _items.indexWhere((item) => item.id == id);
+    if (index == -1) {
+      throw StateError('Không tìm thấy nhiệm vụ "$id".');
+    }
+    final updated = _items[index].copyWith(done: !_items[index].done);
+    _items[index] = updated;
+    return updated;
+  }
+}
+```
+
+Giờ đặt `FakeTaskRepository` vào `test/task_controller_test.dart` để kiểm chứng bốn nhánh hành vi quan trọng nhất của `TaskController`. Mỗi bài test đều đăng ký `addTearDown(controller.dispose)` để chắc chắn controller được giải phóng dù bài test có fail giữa chừng.
+
+```dart
+// test/task_controller_test.dart
+import 'package:flutter_test/flutter_test.dart';
+import 'package:task_testing_demo/tasks/task_controller.dart';
+import 'package:task_testing_demo/tasks/task_repository.dart';
+import 'fakes/fake_task_repository.dart';
+
+void main() {
+  group('TaskController', () {
+    test('load() nạp danh sách thành công và đếm đúng việc chưa xong', () async {
+      final fake = FakeTaskRepository(
+        seed: const [
+          TaskItem(id: '1', title: 'Viết unit test'),
+          TaskItem(id: '2', title: 'Chạy analyzer', done: true),
+        ],
+      );
+      final controller = TaskController(fake);
+      addTearDown(controller.dispose);
+
+      await controller.load();
+
+      expect(controller.isLoading, isFalse);
+      expect(controller.errorMessage, isNull);
+      expect(controller.items, hasLength(2));
+      expect(controller.remainingCount, 1);
+    });
+
+    test('load() gặp lỗi thì đặt errorMessage và tắt cờ isLoading', () async {
+      final fake = FakeTaskRepository(shouldFailOnLoad: true);
+      final controller = TaskController(fake);
+      addTearDown(controller.dispose);
+
+      await controller.load();
+
+      expect(controller.isLoading, isFalse);
+      expect(controller.items, isEmpty);
+      expect(controller.errorMessage, 'Không tải được danh sách nhiệm vụ.');
+    });
+
+    test('addTask() chặn chuỗi toàn khoảng trắng và tự trim tiêu đề hợp lệ', () async {
+      final fake = FakeTaskRepository();
+      final controller = TaskController(fake);
+      addTearDown(controller.dispose);
+
+      final blankOk = await controller.addTask('   ');
+      expect(blankOk, isFalse);
+      expect(fake.addCallCount, 0);
+      expect(controller.errorMessage, 'Tiêu đề không được để trống.');
+
+      final validOk = await controller.addTask('  Viết widget test  ');
+      expect(validOk, isTrue);
+      expect(fake.addCallCount, 1);
+      expect(controller.items.single.title, 'Viết widget test');
+      expect(controller.errorMessage, isNull);
+    });
+
+    test('toggleTask() và toggleHideCompleted() lọc đúng visibleItems', () async {
+      final fake = FakeTaskRepository(
+        seed: const [
+          TaskItem(id: '1', title: 'Việc A'),
+          TaskItem(id: '2', title: 'Việc B'),
+        ],
+      );
+      final controller = TaskController(fake);
+      addTearDown(controller.dispose);
+
+      await controller.load();
+      await controller.toggleTask('1');
+      controller.toggleHideCompleted(true);
+
+      expect(controller.remainingCount, 1);
+      expect(controller.visibleItems.map((e) => e.id), ['2']);
+    });
+  });
+}
+```
+
+Cả bốn bài test này chạy xong trong chưa tới một giây. Nếu ai đó vô tình xóa `.trim()` trong `addTask()` hoặc quên đặt `_isLoading = false` trong khối `finally`, unit test sẽ chỉ thẳng đúng phương thức bị lỗi mà không cần đoán mò qua giao diện.
+
+## Lớp 2: Widget test với Finder, pump và pumpAndSettle
+
+Unit test xanh toàn bộ vẫn chưa đảm bảo người dùng bấm nút **Thêm** sẽ thấy nhiệm vụ mới hiện ra — biết đâu bạn quên truyền `controller` vào `ListenableBuilder`, quên nối `onPressed` của nút, hay quên gọi `_inputController.clear()`. Đó là câu hỏi mà lớp **widget test** trả lời.
+
+Trong `testWidgets()`, Flutter tạo một môi trường dựng widget **headless** (không mở cửa sổ đồ họa hay thiết bị thật) thông qua đối tượng `WidgetTester`. Môi trường này có hai khái niệm bạn bắt buộc phải nắm vững: **Finder** để tìm widget trên cây và **pump** để điều khiển thời điểm vẽ frame.
+
+### Chọn Finder bền vững trước khi đổi giao diện
+
+**Finder** là bộ lọc giúp `WidgetTester` định vị một hoặc nhiều widget đang tồn tại trên cây, đi kèm **Matcher** (như `findsOneWidget`, `findsNothing`, `findsNWidgets(2)`) để kiểm tra kết quả. Cách chọn Finder quyết định bài test của bạn có dễ vỡ khi chỉnh sửa UI hay không.
+
+| Finder | Tìm theo gì? | Ví dụ dùng tốt | Rủi ro khi lạm dụng |
+| --- | --- | --- | --- |
+| `find.text('...')` | Nội dung chữ người dùng thực sự thấy | `find.text('Thử lại')`, `find.text('Còn 2 việc chưa xong')` | Dễ trùng nếu cùng chuỗi chữ xuất hiện ở hai chỗ (tiêu đề và nút). |
+| `find.byKey(const ValueKey('...'))` | `Key` gắn cố định trên widget | `find.byKey(const ValueKey('task_input'))` | Cần đặt tên key rõ nghĩa và giữ ổn định; không nên gắn key lên mọi widget con. |
+| `find.widgetWithText(Type, '...')` | Kết hợp loại widget và chữ bên trong | `find.widgetWithText(FilledButton, 'Thêm')` | Gãy nếu bạn đổi `FilledButton` sang `ElevatedButton`. |
+| `find.bySemanticsLabel('...')` | Nhãn trợ năng (Semantics) | Nút icon có `tooltip` hoặc `Semantics(label: ...)` | Đòi hỏi app duy trì nhãn trợ năng nhất quán (xem thêm ở bài Accessibility). |
+| `find.byType(Type)` | Kiểu lớp widget | `find.byType(CircularProgressIndicator)` | Rất dễ khớp nhiều hơn một widget khi màn hình phình to (ví dụ có nhiều `TextField`). |
+
+Quy tắc chọn nhanh của mình: ưu tiên `find.text(...)` hoặc `find.bySemanticsLabel(...)` cho thứ người dùng nhìn thấy và bấm trực tiếp, dùng `find.byKey(const ValueKey(...))` cho ô nhập liệu hoặc vùng có thể trùng chữ, và hạn chế dựa vào `find.byType(...)` trừ những trạng thái đơn nhất như `CircularProgressIndicator`.
+
+### pumpWidget, pump và pumpAndSettle hoạt động ra sao?
+
+Khác với ứng dụng chạy thật vốn tự vẽ lại liên tục theo nhịp màn hình, môi trường widget test dùng **đồng hồ giả (`FakeAsync`)**: Flutter sẽ **không tự vẽ frame tiếp theo** sau khi bạn gọi `tester.tap()` hay `notifyListeners()` cho tới khi bạn chủ động yêu cầu vẽ frame.
+
+- `await tester.pumpWidget(widget)`: gắn và vẽ cây widget lần đầu tiên. Nhớ bọc `TaskPage` trong `MaterialApp` vì các widget Material (`Scaffold`, `TextField`, `SwitchListTile`) cần `Directionality`, `Theme` và `MediaQuery` từ `MaterialApp`.
+- `await tester.pump([Duration duration])`: vẽ đúng **một frame** tiếp theo; nếu truyền `Duration` (ví dụ `pump(const Duration(milliseconds: 300))`), đồng hồ giả sẽ tua nhanh thêm đúng khoảng thời gian đó mà không phải chờ thật.
+- `await tester.pumpAndSettle()`: gọi lặp lại `pump()` cho tới khi không còn frame hay animation nào được đặt lịch nữa (mặc định timeout sau 10 phút thời gian đồng hồ giả, thường fail ngay khi vượt ngưỡng).
+
+Vậy khi nào `pumpAndSettle()` gây lỗi? Ngay khi màn hình có một animation **không bao giờ dừng**, điển hình nhất là `CircularProgressIndicator` đang quay trong lúc chờ `Future` tải dữ liệu. Nếu bạn gọi `pumpAndSettle()` khi spinner còn hiển thị, Flutter sẽ tiếp tục lên lịch frame mới mãi mãi và ném `pumpAndSettle timed out`.
+
+Đoạn walkthrough dưới đây đi qua từng dòng của bài widget test kiểm tra trạng thái đang tải bằng `Completer`, cho thấy chính xác khi nào dừng ở `pumpWidget`/`pump` và khi nào mới an toàn để gọi `pumpAndSettle()`.
+
+```code-walkthrough
+title: Kiểm tra trạng thái loading bằng Completer mà không bị timeout pumpAndSettle
+language: dart
+snapshots:
+  - id: loading-test
+    title: test/task_page_test.dart
+    code: |-
+      testWidgets('hiện spinner khi đang tải rồi hiện danh sách sau khi Completer xong', (
+        tester,
+      ) async {
+        final completer = Completer<List<TaskItem>>();
+        final fake = FakeTaskRepository(loadCompleter: completer);
+        final controller = TaskController(fake);
+        addTearDown(controller.dispose);
+
+        unawaited(controller.load());
+        await tester.pumpWidget(MaterialApp(home: TaskPage(controller: controller)));
+
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+        completer.complete(const [TaskItem(id: '1', title: 'Viết widget test')]);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(find.text('Viết widget test'), findsOneWidget);
+        expect(find.text('Còn 1 việc chưa xong'), findsOneWidget);
+      });
+steps:
+  - id: freeze-future
+    snapshot: loading-test
+    title: Đóng băng Future tải dữ liệu bằng Completer
+    description: Tạo Completer và đưa vào FakeTaskRepository để fetchAll() treo ở trạng thái đang chờ cho tới khi bạn cho phép nó hoàn tất.
+    ranges: [[4, 6]]
+  - id: check-spinner
+    snapshot: loading-test
+    title: Dựng frame đầu và kiểm tra spinner
+    description: Dùng unawaited(controller.load()) để kích hoạt trạng thái loading, rồi gọi pumpWidget(). Tuyệt đối không gọi pumpAndSettle() ở đây vì CircularProgressIndicator đặt lịch frame vô hạn.
+    ranges: [[9, 12]]
+  - id: complete-and-settle
+    snapshot: loading-test
+    title: Hoàn tất dữ liệu rồi mới gọi pumpAndSettle
+    description: Khi completer.complete(...) trả về danh sách, controller tắt isLoading và spinner biến mất. Lúc này chỉ còn animation hữu hạn nên pumpAndSettle() kết thúc an toàn.
+    ranges: [[14, 15]]
+  - id: assert-loaded
+    snapshot: loading-test
+    title: Xác nhận giao diện đã chuyển sang danh sách
+    description: Kiểm tra spinner đã biến mất (findsNothing) và cả tiêu đề nhiệm vụ lẫn bộ đếm đều hiển thị đúng trên cây widget.
+    ranges: [[17, 19]]
+```
+
+Chốt lại một câu dễ nhớ: **đang có spinner hoặc animation lặp thì dùng `pump()`, chỉ dùng `pumpAndSettle()` khi mọi animation trên màn hình đều có điểm dừng**.
+
+### Ba bài widget test cho TaskPage
+
+File `test/task_page_test.dart` đầy đủ dưới đây kiểm tra ba tình huống cốt lõi của giao diện mà unit test không chạm tới được: hiển thị spinner lúc đang tải, nhập văn bản + bấm nút Thêm rồi xóa sạch `TextField`, và phục hồi khi người dùng bấm nút **Thử lại** sau lỗi.
+
+```dart
+// test/task_page_test.dart
+import 'dart:async';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:task_testing_demo/tasks/task_controller.dart';
+import 'package:task_testing_demo/tasks/task_page.dart';
+import 'package:task_testing_demo/tasks/task_repository.dart';
+import 'fakes/fake_task_repository.dart';
+
+void main() {
+  testWidgets('hiện spinner khi đang tải rồi hiện danh sách sau khi Completer xong', (
+    tester,
+  ) async {
+    final completer = Completer<List<TaskItem>>();
+    final fake = FakeTaskRepository(loadCompleter: completer);
+    final controller = TaskController(fake);
+    addTearDown(controller.dispose);
+
+    unawaited(controller.load());
+    await tester.pumpWidget(MaterialApp(home: TaskPage(controller: controller)));
+
+    // Dùng pumpWidget()/pump() — không dùng pumpAndSettle() vì spinner quay vô hạn.
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+    completer.complete(const [TaskItem(id: '1', title: 'Viết widget test')]);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('Viết widget test'), findsOneWidget);
+    expect(find.text('Còn 1 việc chưa xong'), findsOneWidget);
+  });
+
+  testWidgets('nhập tiêu đề, bấm Thêm sẽ thêm dòng mới và xóa trống ô nhập', (
+    tester,
+  ) async {
+    final fake = FakeTaskRepository(
+      seed: const [TaskItem(id: '1', title: 'Chuẩn bị fake')],
+    );
+    final controller = TaskController(fake);
+    addTearDown(controller.dispose);
+    await controller.load();
+
+    await tester.pumpWidget(MaterialApp(home: TaskPage(controller: controller)));
+
+    final inputFinder = find.byKey(const ValueKey('task_input'));
+    await tester.enterText(inputFinder, '  Kiểm tra finder  ');
+    await tester.tap(find.byKey(const ValueKey('add_task_button')));
+    await tester.pump();
+
+    expect(find.text('Kiểm tra finder'), findsOneWidget);
+    expect(find.text('Còn 2 việc chưa xong'), findsOneWidget);
+    final textField = tester.widget<TextField>(inputFinder);
+    expect(textField.controller?.text, isEmpty);
+  });
+
+  testWidgets('bấm Thử lại sau khi lỗi sẽ nạp lại danh sách', (tester) async {
+    final fake = FakeTaskRepository(
+      seed: const [TaskItem(id: '1', title: 'Khôi phục sau lỗi')],
+      shouldFailOnLoad: true,
+    );
+    final controller = TaskController(fake);
+    addTearDown(controller.dispose);
+    await controller.load();
+
+    await tester.pumpWidget(MaterialApp(home: TaskPage(controller: controller)));
+
+    expect(find.byKey(const ValueKey('error_banner')), findsOneWidget);
+    expect(find.text('Không tải được danh sách nhiệm vụ.'), findsOneWidget);
+
+    fake.shouldFailOnLoad = false;
+    await tester.tap(find.text('Thử lại'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('error_banner')), findsNothing);
+    expect(find.text('Khôi phục sau lỗi'), findsOneWidget);
+  });
+}
+```
+
+Nhìn kỹ bài test thứ hai: sau `tester.tap(...)`, mình chỉ cần `await tester.pump()` vì `FakeTaskRepository.add()` hoàn tất ngay lập tức và `TaskPage` không có animation chuyển trang. Ngoài ra, để kiểm tra `TextField` đã được xóa sạch sau khi thêm, ta dùng `tester.widget<TextField>(inputFinder)` để đọc đúng thuộc tính `controller?.text`.
+
+## Lớp 3: Integration test và điều kiện chạy trên thiết bị
+
+Đến đây, bạn đã biết `TaskController` xử lý logic đúng (unit test) và `TaskPage` phản hồi thao tác đúng (widget test). Nhưng còn một câu hỏi hai lớp trên chưa trả lời được: **khi đóng gói toàn bộ `TaskApp` vào Flutter Engine thật trên thiết bị đích, việc khởi động `initState()`, nối `MaterialApp`, và chạy chuỗi thao tác liên hoàn từ đầu đến cuối có trơn tru không?** Đó là việc của gói `integration_test` đi kèm trong Flutter SDK.
+
+### Cài đặt integration_test và viết bài test đầu-cuối
+
+Thêm `integration_test` vào `dev_dependencies` trong `pubspec.yaml` bằng lệnh chính thức của Flutter CLI:
+
+```bash
+flutter pub add "dev:integration_test:{sdk: flutter}"
+```
+
+Lệnh này thêm đoạn sau vào `pubspec.yaml` của dự án:
+
+```yaml
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+```
+
+Sau đó tạo thư mục `integration_test/` ở gốc dự án và viết `integration_test/app_test.dart`. Điểm khác biệt bắt buộc so với widget test là dòng `IntegrationTestWidgetsFlutterBinding.ensureInitialized();` ở đầu hàm `main()` — đây là **binding** (lớp cầu nối giữa framework Flutter và engine nền tảng) giúp thực thi kịch bản `testWidgets` trên thiết bị thật thay vì môi trường headless.
+
+```dart
+// integration_test/app_test.dart
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:task_testing_demo/main.dart';
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('thêm nhiệm vụ, đánh dấu xong và lọc danh sách trên app thật', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const TaskApp());
+    await tester.pumpAndSettle();
+
+    // Kiểm tra trạng thái khởi tạo từ InMemoryTaskRepository của app thật.
+    expect(find.text('Đọc lại tài liệu kiểm thử'), findsOneWidget);
+    expect(find.text('Còn 1 việc chưa xong'), findsOneWidget);
+
+    // Bước 1: Thêm một nhiệm vụ mới.
+    await tester.enterText(
+      find.byKey(const ValueKey('task_input')),
+      'Chạy integration test trên thiết bị',
+    );
+    await tester.tap(find.byKey(const ValueKey('add_task_button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Chạy integration test trên thiết bị'), findsOneWidget);
+    expect(find.text('Còn 2 việc chưa xong'), findsOneWidget);
+
+    // Bước 2: Tích hoàn thành nhiệm vụ vừa tạo.
+    await tester.tap(find.text('Chạy integration test trên thiết bị'));
+    await tester.pumpAndSettle();
+    expect(find.text('Còn 1 việc chưa xong'), findsOneWidget);
+
+    // Bước 3: Bật công tắc "Ẩn việc đã xong" và xác nhận lọc trên UI.
+    await tester.tap(find.byKey(const ValueKey('hide_completed_switch')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Chạy integration test trên thiết bị'), findsNothing);
+    expect(find.text('Đọc lại tài liệu kiểm thử'), findsOneWidget);
+  });
+}
+```
+
+### Lệnh chạy chính xác theo từng lớp và nền tảng
+
+Unit test và widget test không cần thiết bị nào cả — bạn chỉ cần `flutter test`. Phiên dòng lệnh dưới đây ghi lại kết quả thực tế khi chạy riêng từng lớp trên máy kiểm chứng (hai bước đầu là kết quả chạy thật trên Flutter 3.50.1; bước cuối chỉ minh họa lệnh cần chạy khi bạn đã kết nối thiết bị hoặc máy ảo):
+
+```terminal-session
+title: Chạy unit test, widget test (kết quả thực tế) và lệnh integration test
+context:
+  kind: local
+  label: Flutter 3.50.1 / Dart 3.14.0
+  cwd: task_testing_demo
+steps:
+  - id: unit-tests
+    title: Chạy bộ unit test cho TaskController
+    command: flutter test test/task_controller_test.dart -r expanded
+    outputs:
+      - stream: stdout
+        text: |-
+          00:00 +0: loading .../task_testing_demo/test/task_controller_test.dart
+          00:00 +0: TaskController load() nạp danh sách thành công và đếm đúng việc chưa xong
+          00:00 +1: TaskController load() gặp lỗi thì đặt errorMessage và tắt cờ isLoading
+          00:00 +2: TaskController addTask() chặn chuỗi toàn khoảng trắng và tự trim tiêu đề hợp lệ
+          00:00 +3: TaskController toggleTask() và toggleHideCompleted() lọc đúng visibleItems
+          00:00 +4: All tests passed!
+    expected: Cả 4 bài unit test pass ngay trên Dart VM, không cần mở thiết bị.
+    exitCode: 0
+  - id: widget-tests
+    title: Chạy bộ widget test cho TaskPage
+    command: flutter test test/task_page_test.dart -r expanded
+    outputs:
+      - stream: stdout
+        text: |-
+          00:00 +0: loading .../task_testing_demo/test/task_page_test.dart
+          00:00 +0: hiện spinner khi đang tải rồi hiện danh sách sau khi Completer xong
+          00:00 +1: nhập tiêu đề, bấm Thêm sẽ thêm dòng mới và xóa trống ô nhập
+          00:00 +2: bấm Thử lại sau khi lỗi sẽ nạp lại danh sách
+          00:00 +3: All tests passed!
+    expected: Cả 3 bài widget test pass trong môi trường headless WidgetTester.
+    exitCode: 0
+  - id: filter-one
+    title: Lọc chạy nhanh một test theo tên (hữu ích khi debug)
+    command: flutter test --plain-name "Completer" -r expanded
+    outputs:
+      - stream: stdout
+        text: |-
+          00:00 +0: loading .../task_testing_demo/test/task_page_test.dart
+          00:00 +0: .../task_testing_demo/test/task_page_test.dart: hiện spinner khi đang tải rồi hiện danh sách sau khi Completer xong
+          00:00 +1: All tests passed!
+    expected: Chỉ chạy đúng test có tên chứa chuỗi "Completer".
+    exitCode: 0
+```
+
+Ngoài ra, khi cần chạy toàn bộ thư mục `test/` và xuất báo cáo độ phủ mã (`coverage/lcov.info`), bạn dùng:
+
+```bash
+flutter test --coverage
+```
+
+Còn với `integration_test/`, điều kiện thiết bị và lệnh chạy khác nhau rõ rệt giữa mobile, desktop và web. Trước hết hãy gọi `flutter devices` để lấy đúng `<device_id>`, sau đó chọn tab tương ứng với nền tảng bạn muốn kiểm thử:
+
+<Tabs items={['Android / iOS', 'Desktop (Linux / macOS / Windows)', 'Web (Chrome / headless)']}>
+  <Tab value="Android / iOS">
+    Điều kiện tiên quyết: có ít nhất một thiết bị thật đã bật gỡ lỗi (USB Debugging trên Android, Developer Mode trên iOS) hoặc một Android Emulator / iOS Simulator đang mở.
+
+    ```bash
+    # Kiểm tra ID thiết bị đang kết nối
+    flutter devices
+
+    # Chạy integration test trên thiết bị/emulator đã chọn
+    flutter test integration_test/app_test.dart -d <device_id>
+    ```
+
+    Sau khi chạy xong trên điện thoại thật, kiểm tra xem app test đã được gỡ tự động chưa — theo [tài liệu integration test của Flutter](https://docs.flutter.dev/testing/integration-tests), nếu bản cài cũ còn sót lại trên máy, lần chạy tiếp theo có thể lỗi.
+  </Tab>
+  <Tab value="Desktop (Linux / macOS / Windows)">
+    Điều kiện tiên quyết: đã cài đầy đủ bộ công cụ build cho hệ điều hành đích (ví dụ CMake + Ninja + GTK trên Linux, Xcode trên macOS, Visual Studio C++ workload trên Windows) và có môi trường cửa sổ đồ họa.
+
+    ```bash
+    # Ví dụ trên Linux / macOS / Windows (thay -d bằng linux, macos hoặc windows)
+    flutter test integration_test/app_test.dart -d linux
+    ```
+
+    Nếu chạy trên **Linux CI không có màn hình** (headless runner như GitHub Actions), Flutter sẽ báo lỗi `Error waiting for a debug connection` nếu không có X server ảo. Bạn cần bọc lệnh bằng `xvfb-run`:
+
+    ```bash
+    xvfb-run -a flutter test integration_test/app_test.dart -d linux -r github
+    ```
+  </Tab>
+  <Tab value="Web (Chrome / headless)">
+    Trên Web, bạn **không** chạy trực tiếp bằng `flutter test integration_test/app_test.dart -d chrome` như desktop. Theo [hướng dẫn chính thức của Flutter](https://docs.flutter.dev/testing/integration-tests#test-in-a-web-browser), cần thêm file driver nhỏ `test_driver/integration_test.dart`:
+
+    ```dart
+    // test_driver/integration_test.dart
+    import 'package:integration_test/integration_test_driver.dart';
+
+    Future<void> main() => integrationDriver();
+    ```
+
+    Sau đó cài đúng phiên bản `chromedriver` khớp với Chrome trên máy, khởi chạy ChromeDriver ở một tiến trình riêng rồi gọi `flutter drive`:
+
+    ```bash
+    # Terminal 1: bật ChromeDriver ở cổng 4444
+    chromedriver --port=4444
+
+    # Terminal 2: chạy trên cửa sổ Chrome thật
+    flutter drive \
+      --driver=test_driver/integration_test.dart \
+      --target=integration_test/app_test.dart \
+      -d chrome
+
+    # Hoặc chạy headless trên CI bằng web-server
+    flutter drive \
+      --driver=test_driver/integration_test.dart \
+      --target=integration_test/app_test.dart \
+      -d web-server
+    ```
+  </Tab>
+</Tabs>
+
+### Giới hạn của integration_test với giao diện native
+
+Một hiểu nhầm khá tốn thời gian là nghĩ rằng cứ viết `integration_test` rồi chạy trên máy thật thì sẽ bấm được mọi thứ xuất hiện trên màn hình. Điều đó **không đúng**.
+
+<Callout type="warn" title="integration_test không kiểm thử được toàn bộ giao diện nền tảng (native platform UI)">
+  Gói `integration_test` chạy bên trong Flutter Engine nên chỉ truy cập được cây widget Flutter. Nó **không thể** tương tác với các thành phần giao diện do hệ điều hành Android hoặc iOS vẽ bên ngoài Flutter:
+
+  - Hộp thoại xin quyền hệ thống (Permission dialog cho camera, vị trí, thông báo).
+  - Khay thông báo hệ thống (System notification) và thao tác kéo thanh trạng thái.
+  - Bộ chọn ảnh/tệp mặc định của hệ điều hành (OS photo picker / file picker) hoặc màn hình đăng nhập OAuth mở qua trình duyệt hệ thống.
+  - Nội dung bên trong **PlatformView** (thành phần native nhúng vào Flutter như WebView native hoặc bản đồ native) và luồng chuyển sang ứng dụng khác.
+</Callout>
+
+Nếu ứng dụng của bạn cần tự động hóa những thao tác chạm vào lớp native kể trên, đừng cố ép `integration_test` xử lý. Hãy tách rõ hai phần: giữ `integration_test` cho luồng widget bên trong Flutter (mock/fake kết quả trả về từ plugin quyền hoặc file picker ở tầng repository), còn phần tương tác hộp thoại native thật thì dùng công cụ hỗ trợ tầng hệ điều hành như [`patrol`](https://pub.dev/packages/patrol) (được chính [tài liệu Flutter](https://docs.flutter.dev/testing/overview#integration-tests) nhắc đến) hoặc bộ kiểm thử UI native của từng nền tảng (Espresso / UI Automator trên Android, XCUITest trên iOS).
+
+## Lỗi dễ gặp khi viết test Flutter
+
+Khi tự chuyển mã mẫu sang dự án thật, bạn rất dễ vấp phải năm lỗi kinh điển sau:
+
+1. **Gọi `pumpAndSettle()` khi màn hình có animation lặp vô hạn.**
+   Nếu trên màn hình còn `CircularProgressIndicator`, hiệu ứng shimmer hoặc `AnimationController.repeat()`, `pumpAndSettle()` sẽ chờ mãi tới khi timeout. Cách sửa là dùng `pump()` hoặc `pump(const Duration(milliseconds: ...))` để kiểm tra trạng thái trung gian, hoặc kết thúc trạng thái loading qua `Completer` trước khi gọi `pumpAndSettle()`.
+2. **Dựng widget Material trực tiếp mà quên bọc `MaterialApp`.**
+   Gọi `await tester.pumpWidget(TaskPage(controller: controller))` sẽ báo ngay `No MediaQuery widget ancestor found` hoặc `No Directionality widget found`. Luôn bọc widget cần test trong `MaterialApp(home: ...)` (hoặc ít nhất `MaterialApp(home: Scaffold(body: ...))` nếu test một widget con nhỏ hơn một trang).
+3. **Bấm nút nằm ngoài vùng hiển thị hoặc bị che mà không cuộn tới.**
+   Trong môi trường widget test, khung màn hình mặc định là `800x600` điểm logic. Nếu nút cần bấm nằm dưới đáy một danh sách dài, `tester.tap()` sẽ cảnh báo `hit test` trượt hoặc không kích hoạt `onPressed`. Hãy gọi `await tester.ensureVisible(finder)` hoặc `await tester.scrollUntilVisible(...)` trước khi bấm.
+4. **Dùng `Future.delayed()` dài trong fake hoặc để lại `Timer` đang chờ khi test kết thúc.**
+   Môi trường `testWidgets` kiểm tra rất chặt các timer còn treo sau khi kết thúc bài test và sẽ fail với lỗi `A Timer is still pending even after the widget tree was disposed`. Thay vì dùng `Future.delayed()` để giả lập mạng chậm, hãy dùng `Completer` như ở bài `TaskPage` trên; nếu widget thật có debounce timer, hãy `pump()` qua hết khoảng thời gian đó hoặc hủy timer trong `dispose()`.
+5. **Chạy integration test trên CI mà quên điều kiện thiết bị hoặc build toolchain.**
+   Lệnh `flutter test` mặc định chỉ chạy các file trong thư mục `test/`, không đụng tới `integration_test/`. Khi đưa `integration_test/` vào pipeline CI (xem thêm ở bài [Flavors và CI](/docs/kiem-thu-va-phat-hanh/flavors-va-ci/)), bạn phải cấu hình rõ runner có máy ảo/X server (`xvfb-run` trên Linux, ChromeDriver trên Web, hoặc Firebase Test Lab cho thiết bị di động thật) và tách riêng thành job chậm hơn job `flutter test` ở mỗi pull request.
+
+## Bước tự kiểm
+
+Để chắc chắn bạn đã nắm trọn ba lớp kiểm thử chứ không chỉ đọc lướt qua mã mẫu, hãy tự thực hành quy trình bốn bước dưới đây trong một thư mục tạm tách biệt ngoài dự án chính:
+
+<Steps>
+<Step>
+
+### Khởi tạo dự án mẫu và chạy 7 bài test đầu tiên
+
+Tạo dự án bằng `flutter create task_testing_demo`, chạy `flutter pub add "dev:integration_test:{sdk: flutter}"`, chép các file trong `lib/tasks/`, `lib/main.dart`, `test/fakes/`, `test/task_controller_test.dart`, `test/task_page_test.dart` và `integration_test/app_test.dart`. Sau đó chạy:
+
+```bash
+flutter analyze
+flutter test -r expanded
+```
+
+Kết quả đạt yêu cầu là `No issues found!` ở `flutter analyze` và `All tests passed!` cho đủ 7 bài unit/widget test.
+
+</Step>
+<Step>
+
+### Tự làm hỏng một dòng ở tầng logic để kiểm chứng unit test
+
+Vào `lib/tasks/task_controller.dart`, tạm bỏ `.trim()` ở dòng `final title = rawTitle.trim();` rồi chạy lại `flutter test test/task_controller_test.dart`. Bạn phải thấy đúng bài test `addTask() chặn chuỗi toàn khoảng trắng và tự trim tiêu đề hợp lệ` báo đỏ. Hoàn nguyên dòng đó trước khi sang bước tiếp theo.
+
+</Step>
+<Step>
+
+### Tự thử bẫy `pumpAndSettle()` trong widget test
+
+Trong `test/task_page_test.dart`, thử thêm `await tester.pumpAndSettle();` ngay trước dòng `completer.complete(...)` ở bài test đầu tiên rồi chạy `flutter test --plain-name "Completer"`. Quan sát lỗi timeout do `CircularProgressIndicator` gây ra, rồi xóa dòng vừa thêm để test xanh trở lại.
+
+</Step>
+<Step>
+
+### Chạy integration test trên một nền tảng bạn có sẵn
+
+Chạy `flutter devices` để xem máy bạn đang sẵn Android Emulator, iOS Simulator, Desktop hay Chrome. Thực thi lệnh tương ứng ở mục [Lệnh chạy chính xác theo từng lớp và nền tảng](#lệnh-chạy-chính-xác-theo-từng-lớp-và-nền-tảng) và quan sát ứng dụng tự nhập nhiệm vụ, tích hoàn thành rồi bật công tắc lọc.
+
+</Step>
+</Steps>
+
+## Tài liệu tham khảo và bài tiếp theo
+
+Các nguồn chính thức từ Flutter và Dart được dùng để kiểm chứng lệnh và API trong bài:
+
+- [Testing Flutter apps (docs.flutter.dev)](https://docs.flutter.dev/testing/overview) — Tổng quan ba lớp kiểm thử và lưu ý giới hạn native UI của `integration_test`.
+- [An introduction to widget testing (docs.flutter.dev)](https://docs.flutter.dev/cookbook/testing/widget/introduction) và [Find widgets using finders](https://docs.flutter.dev/cookbook/testing/widget/finders).
+- [WidgetTester API (api.flutter.dev)](https://api.flutter.dev/flutter/flutter_test/WidgetTester-class.html) — Tham chiếu chi tiết `pumpWidget`, `pump`, `pumpAndSettle`.
+- [Check app functionality with an integration test (docs.flutter.dev)](https://docs.flutter.dev/testing/integration-tests) — Lệnh chạy `integration_test` trên mobile, desktop, web (`flutter drive` + `chromedriver`) và Firebase Test Lab.
+
+<Cards>
+  <Card
+    title="Repository và ViewModel"
+    href="/docs/du-lieu-va-kien-truc/repository-va-view-model/"
+    description="Ôn lại cách tách ranh giới I/O và ownership để mọi màn hình đều tiêm được fake repository."
+  />
+  <Card
+    title="Accessibility và bản địa hóa"
+    href="/docs/kiem-thu-va-phat-hanh/accessibility-va-i18n/"
+    description="Kiểm tra semantics, điều hướng bàn phím và kết hợp find.bySemanticsLabel trong widget test."
+  />
+  <Card
+    title="Flavors và CI"
+    href="/docs/kiem-thu-va-phat-hanh/flavors-va-ci/"
+    description="Tự động hóa flutter analyze, flutter test và integration test theo từng môi trường trong CI."
+  />
+</Cards>

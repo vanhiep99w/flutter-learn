@@ -3,8 +3,1069 @@ title: "Biểu mẫu và validation"
 description: "Quản lý input, controller, focus và phản hồi lỗi nhập liệu."
 ---
 
-Quản lý input, controller, focus và phản hồi lỗi nhập liệu.
-
 <Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+  Bài này hướng dẫn bạn tự xây một form **Thêm nhiệm vụ** hoàn chỉnh chỉ bằng Flutter SDK, không cài thêm package ngoài: gắn `GlobalKey<FormState>`, viết `validator` đồng bộ, biết lúc nào nên dùng `TextEditingController` kèm `dispose()`, chặn submit lặp, phân tách lỗi đồng bộ với lỗi từ server và kiểm tra `mounted` sau `await`. Cuối bài có 5 kịch bản thao tác thật và bộ widget test để bạn tự kiểm chứng trên máy.
 </Callout>
+
+## Mục lục
+
+- [Một form tưởng đơn giản nhưng rất dễ lỗi](#một-form-tưởng-đơn-giản-nhưng-rất-dễ-lỗi)
+- [Toàn cảnh màn hình thêm nhiệm vụ](#toàn-cảnh-màn-hình-thêm-nhiệm-vụ)
+- [Gắn GlobalKey cho Form và viết validator đồng bộ](#gắn-globalkey-cho-form-và-viết-validator-đồng-bộ)
+  - [Chọn AutovalidateMode để không làm người dùng khó chịu](#chọn-autovalidatemode-để-không-làm-người-dùng-khó-chịu)
+- [Khi nào cần TextEditingController và nguyên tắc dispose](#khi-nào-cần-texteditingcontroller-và-nguyên-tắc-dispose)
+  - [Điều khiển FocusNode và luồng bàn phím mượt](#điều-khiển-focusnode-và-luồng-bàn-phím-mượt)
+- [Chặn submit lặp và xử lý lỗi sau await](#chặn-submit-lặp-và-xử-lý-lỗi-sau-await)
+  - [Luồng đầy đủ của hàm submit](#luồng-đầy-đủ-của-hàm-submit)
+  - [Phân biệt lỗi đồng bộ và lỗi từ server](#phân-biệt-lỗi-đồng-bộ-và-lỗi-từ-server)
+  - [Kiểm tra mounted ngay sau await](#kiểm-tra-mounted-ngay-sau-await)
+- [Mã nguồn đầy đủ không cần package ngoài](#mã-nguồn-đầy-đủ-không-cần-package-ngoài)
+- [Những lỗi dễ gặp](#những-lỗi-dễ-gặp)
+- [Tự kiểm tra trên máy của bạn](#tự-kiểm-tra-trên-máy-của-bạn)
+  - [Năm kịch bản thao tác thật trên app](#năm-kịch-bản-thao-tác-thật-trên-app)
+  - [Chạy bộ widget test kiểm chứng](#chạy-bộ-widget-test-kiểm-chứng)
+- [Đọc thêm và bước tiếp theo](#đọc-thêm-và-bước-tiếp-theo)
+
+## Một form tưởng đơn giản nhưng rất dễ lỗi
+
+Một form thêm nhiệm vụ chỉ có ba ô nhập (tiêu đề, thời lượng, ghi chú) và một nút **Lưu nhiệm vụ**. Lúc mới dựng giao diện, mọi thứ chạy êm ru; nhưng chỉ cần dùng thật vài phút trên điện thoại, hàng loạt lỗi khó chịu bắt đầu lộ ra:
+
+- Người dùng gõ vội rồi bấm nút **Lưu** hai lần liên tiếp khi mạng chậm -> hệ thống tạo ra hai nhiệm vụ giống hệt nhau.
+- Server trả về lỗi "Tiêu đề đã tồn tại", bạn cố hiển thị lại dưới ô nhập nhưng đến lúc người dùng sửa chữ thì lỗi vẫn kẹt cứng không biến mất.
+- Mạng chập chờn làm request chờ gần một giây, người dùng sốt ruột bấm nút Back quay lại màn hình trước -> vừa lúc request xong, ứng dụng ném lỗi `This widget has been unmounted` hoặc `setState() called after dispose()`.
+- Mọi ô nhập đều tạo `TextEditingController` nhưng quên `dispose()`, hoặc tạo luôn `GlobalKey<FormState>()` bên trong `build()` khiến dữ liệu đang gõ bị xóa sạch mỗi lần giao diện vẽ lại.
+
+Tin tốt là Flutter SDK đã có sẵn đủ công cụ để giải quyết trọn vẹn từng vấn đề trên mà chưa cần cài thêm thư viện form ngoài. Trong bài này, mình sẽ đi thẳng qua một màn hình thêm nhiệm vụ hoàn chỉnh, giải thích từng quyết định thiết kế để bạn áp dụng được ngay cho các form thật trong dự án.
+
+## Toàn cảnh màn hình thêm nhiệm vụ
+
+Để có thể tự kiểm tra cả trường hợp gửi lặp lẫn bấm Back giữa chừng, ví dụ của chúng ta gồm hai màn hình nhỏ và một lớp giả lập server viết thuần Dart:
+
+- `TaskListPage`: hiển thị danh sách nhiệm vụ hiện có (khởi tạo sẵn một mục tên `"Viết tài liệu form"` để bạn thử lỗi trùng từ server), đếm số lần `createTask` thực sự được gọi, và có nút **Thêm nhiệm vụ** mở `AddTaskPage` qua `Navigator.push`.
+- `AddTaskPage`: chứa biểu mẫu ba ô nhập:
+  - **Tiêu đề nhiệm vụ** (bắt buộc, 3–80 ký tự): dùng `TextEditingController` để hiện bộ đếm ký tự trực tiếp và nút xóa nhanh, kèm `FocusNode` và `forceErrorText` cho lỗi trùng từ server.
+  - **Thời lượng dự kiến (phút)** (bắt buộc, số nguyên 5–480): dùng `initialValue` + `onSaved`, **không** cần tạo `TextEditingController`.
+  - **Ghi chú** (tùy chọn): dùng `onSaved` và gán phím `TextInputAction.done` để bấm Done trên bàn phím cũng kích hoạt lưu.
+- `FakeTaskRepository`: giả lập độ trễ 800 ms; nếu tiêu đề trùng mục đã có sẽ ném `DuplicateTitleException`, nếu tiêu đề chứa từ `"offline"` sẽ ném `NetworkSubmitException`.
+
+Mục tiêu của thiết kế này không phải nhồi thật nhiều widget, mà để mỗi ô minh họa đúng một tình huống thật: ô nào cần controller, ô nào không cần, lỗi nào kiểm tra ngay trên máy, lỗi nào phải đợi server.
+
+## Gắn GlobalKey cho Form và viết validator đồng bộ
+
+Widget `Form` đóng vai trò vùng gom nhiều `FormField` con (như `TextFormField`) để bạn kiểm tra hợp lệ (`validate()`), thu thập giá trị (`save()`) hoặc đưa về ban đầu (`reset()`) chỉ bằng một lời gọi. Để gọi được các hàm đó từ nút **Lưu nhiệm vụ**, bạn gắn một `GlobalKey<FormState>` vào thuộc tính `key` của `Form`.
+
+Quy tắc đầu tiên cần giữ chặt: **khai báo `_formKey` làm field của `State`, không bao giờ tạo mới bên trong hàm `build()`.**
+
+```dart
+class _AddTaskPageState extends State<AddTaskPage> {
+  final _formKey = GlobalKey<FormState>();
+  // ...
+}
+```
+
+Lý do gắn trực tiếp với cơ chế cây widget của Flutter: `build()` chạy lại mỗi khi `setState()` được gọi hoặc khi bàn phím trượt lên làm thay đổi `MediaQuery`. Nếu bạn viết `Form(key: GlobalKey<FormState>(), ...)` trong `build()`, mỗi lần gõ phím sẽ sinh ra một key mới -> Flutter hủy toàn bộ `FormState` cũ và reset sạch trạng thái các ô nhập.
+
+Tiếp theo là viết `validator` đồng bộ cho từng `TextFormField`. Một hàm `validator` nhận giá trị hiện tại (`String?`) và tuân theo hợp đồng đơn giản: trả về `null` nếu hợp lệ, trả về chuỗi thông báo lỗi nếu không hợp lệ.
+
+```dart
+String? _validateTitle(String? raw) {
+  final value = raw?.trim() ?? '';
+  if (value.isEmpty) {
+    return 'Nhập tiêu đề nhiệm vụ.';
+  }
+  if (value.length < 3) {
+    return 'Tiêu đề cần ít nhất 3 ký tự.';
+  }
+  if (value.length > 80) {
+    return 'Tiêu đề tối đa 80 ký tự.';
+  }
+  return null;
+}
+
+String? _validateEstimate(String? raw) {
+  final value = raw?.trim() ?? '';
+  if (value.isEmpty) {
+    return 'Nhập thời lượng dự kiến (phút).';
+  }
+  final minutes = int.tryParse(value);
+  if (minutes == null) {
+    return 'Chỉ nhập số nguyên dương.';
+  }
+  if (minutes < 5 || minutes > 480) {
+    return 'Thời lượng cần nằm trong khoảng 5 đến 480 phút.';
+  }
+  return null;
+}
+```
+
+Hai chi tiết nhỏ nhưng rất đáng giữ thành thói quen:
+
+- **Luôn `trim()` trước khi kiểm tra rỗng và độ dài.** Nếu bỏ qua `trim()`, người dùng gõ ba dấu cách `"   "` vẫn lọt qua điều kiện `length >= 3`.
+- **Dùng `int.tryParse` thay vì `int.parse` trong `validator`.** Ngay cả khi bạn đặt `keyboardType: TextInputType.number`, người dùng vẫn có thể dán chữ hoặc ký tự đặc biệt từ clipboard vào ô nhập; `int.parse` sẽ ném `FormatException` làm sập luồng kiểm tra thay vì hiện thông báo lỗi nhẹ nhàng.
+
+Khi bạn gọi `_formKey.currentState!.validate()`, Flutter duyệt qua mọi `FormField` đang đăng ký bên trong `Form`, gọi từng `validator` đồng bộ và trả về `true` chỉ khi **tất cả** đều trả về `null`. Nếu muốn biết chính xác tập các `FormFieldState` đang lỗi thay vì chỉ nhận một giá trị `bool`, `FormState` còn có hàm `validateGranularly()`.
+
+### Chọn AutovalidateMode để không làm người dùng khó chịu
+
+Một câu hỏi hay gặp ngay sau khi viết xong `validator`: khi nào nên cho chữ đỏ hiện ra? `Form` và từng `TextFormField` nhận tham số `autovalidateMode` thuộc enum `AutovalidateMode` gồm năm chế độ:
+
+| Chế độ `AutovalidateMode` | Thời điểm chạy `validator` | Nên dùng khi nào |
+| --- | --- | --- |
+| `disabled` (mặc định) | Chỉ chạy khi bạn tự gọi `validate()` | Bắt đầu sạch sẽ khi mới mở form. |
+| `always` | Chạy ngay cả khi người dùng chưa chạm vào ô nào | Ít khi nên dùng từ đầu vì vừa mở màn hình đã đỏ rực cả trang. |
+| `onUserInteraction` | Chạy sau mỗi lần người dùng gõ hoặc thay đổi giá trị | Tốt sau khi đã bấm submit lỗi, để chữ đỏ biến mất ngay khi sửa đúng. |
+| `onUnfocus` | Chạy khi ô nhập vừa mất focus (chuyển sang ô khác) | Hữu ích cho form dài nhiều trường cần báo lỗi sớm theo từng ô. |
+| `onUserInteractionIfError` | Chỉ tự kiểm tra lại lúc gõ nếu ô đó **đang có lỗi** | Hợp khi muốn giảm số lần chạy validator nhưng vẫn xóa lỗi tức thì lúc sửa. |
+
+Mặc định mình chọn cách kết hợp: khởi đầu bằng `AutovalidateMode.disabled` để người dùng gõ thoải mái không bị làm phiền, rồi chuyển sang `AutovalidateMode.onUserInteraction` ngay sau lần bấm **Lưu nhiệm vụ** bị lỗi đầu tiên. Lúc đó, mọi ô sai đều hiện rõ một lượt, và chỉ cần người dùng gõ sửa đúng là dòng lỗi tự biến mất tức thì mà không cần bấm Lưu lại để kiểm tra.
+
+## Khi nào cần TextEditingController và nguyên tắc dispose
+
+Một thói quen thừa khá phổ biến khi mới viết Flutter là cứ thấy `TextFormField` là tạo ngay một `TextEditingController`. Thực tế, nếu bạn không truyền `controller`, bản thân `TextFormField` đã tự tạo và tự giải phóng một `RestorableTextEditingController` nội bộ cho bạn rồi.
+
+Vậy khi nào nên tự tạo `TextEditingController`, và khi nào chỉ cần `initialValue` + `onSaved`?
+
+- **Chỉ dùng `initialValue` + `onSaved`** khi bạn chỉ cần lấy giá trị cuối cùng lúc form đã hợp lệ (như ô **Thời lượng dự kiến** và **Ghi chú** trong bài này) và form nằm trong `Column` hoặc `SingleChildScrollView` (các ô không bị hủy khi cuộn). Cách này giảm hẳn mã khởi tạo và không lo quên `dispose()`.
+- **Tự tạo `TextEditingController`** khi bạn cần ít nhất một trong các việc sau: đọc giá trị theo thời gian thực trong lúc người dùng đang gõ (như bộ đếm `x/80` ký tự ở ô **Tiêu đề**), sửa hoặc xóa nội dung bằng code (`_titleController.clear()`), kiểm tra chéo hai ô nhập (như mật khẩu và nhập lại mật khẩu), hoặc đặt `TextFormField` bên trong danh sách dựng lười như `ListView.builder` / `CustomScrollView` (nơi một ô bị cuộn khuất khỏi màn hình có thể bị hủy `FormFieldState` và mất dữ liệu nếu không có controller giữ giúp).
+
+Nếu bạn quyết định tự tạo `TextEditingController` (hoặc `FocusNode`), **bạn sở hữu vòng đời của nó và bắt buộc gọi `.dispose()` trong `State.dispose()`** để tránh rò rỉ bộ nhớ và listener treo:
+
+```dart
+@override
+void dispose() {
+  _titleController.dispose();
+  _titleFocusNode.dispose();
+  _estimateFocusNode.dispose();
+  _noteFocusNode.dispose();
+  super.dispose();
+}
+```
+
+Còn một quy tắc nhỏ nhưng hay làm người mới vấp lỗi runtime: **không bao giờ truyền đồng thời cả `controller` và `initialValue` cho cùng một `TextFormField`.** Trong mã nguồn Flutter (`TextFormField`), constructor có sẵn `assert(initialValue == null || controller == null)`. Khi đã dùng `controller`, hãy truyền giá trị ban đầu qua `TextEditingController(text: '...')` thay vì `initialValue`.
+
+Để cập nhật bộ đếm ký tự và nút xóa nhanh ở ô **Tiêu đề** mà không kéo cả trang rebuild sau từng phím bấm, ví dụ bọc riêng `TextFormField` đó trong `ValueListenableBuilder<TextEditingValue>` lắng nghe `_titleController` — cách làm này rất nhẹ vì `TextEditingController` vốn là một `ValueNotifier<TextEditingValue>`.
+
+### Điều khiển FocusNode và luồng bàn phím mượt
+
+Trải nghiệm form trên điện thoại khác hẳn trên máy tính ở một điểm: người dùng chạm bàn phím ảo nhiều hơn chạm từng ô nhỏ. Bạn chỉ cần nối ba mảnh sau là luồng nhập liệu mượt hơn thấy rõ:
+
+1. Gán `textInputAction: TextInputAction.next` cho các ô đầu và giữa, kèm `onFieldSubmitted: (_) => _nextFocusNode.requestFocus()` để bấm nút **Tiếp (Next)** trên bàn phím sẽ nhảy thẳng xuống ô kế tiếp.
+2. Ở ô cuối cùng (**Ghi chú**), gán `textInputAction: TextInputAction.done` và `onFieldSubmitted: (_) => _submit()` để người dùng gửi form ngay từ bàn phím.
+3. Gọi `FocusScope.of(context).unfocus()` trước khi gửi request để hạ bàn phím gọn gàng; ngược lại, khi `validate()` thất bại hoặc server báo lỗi ở ô **Tiêu đề**, gọi `_titleFocusNode.requestFocus()` để kéo con trỏ thẳng về ô cần sửa.
+
+Lưu ý nhỏ: nếu bạn dùng `maxLines: null` (ô đa dòng tự giãn), nút Enter trên bàn phím sẽ xuống dòng thay vì gọi `onFieldSubmitted`. Trong ví dụ này, ô **Ghi chú** đặt `maxLines: 2` cố định kèm `TextInputAction.done` nên người dùng vẫn bấm Done để submit được.
+
+## Chặn submit lặp và xử lý lỗi sau await
+
+Khi bấm **Lưu nhiệm vụ** không còn là phép kiểm tra cục bộ mà phải `await` một yêu cầu mạng, mọi rắc rối thực sự mới xuất hiện. Bạn cần chốt rõ luồng đi của một lần submit trước khi viết từng dòng code:
+
+```d2 title="Luồng xử lý một lần submit form thêm nhiệm vụ"
+direction: down
+
+trigger: "Bấm 'Lưu nhiệm vụ'\nhoặc phím Done"
+guard: "Đang gửi?\n(_isSubmitting == true)" {shape: diamond}
+drop: "Bỏ qua ngay\n(chặn submit lặp)"
+sync: "Chạy validate() đồng bộ" {shape: diamond}
+sync_err: "Bật AutovalidateMode.onUserInteraction\nvà kéo focus về ô lỗi đầu tiên"
+lock: "formState.save(), hạ bàn phím,\nkhóa nút (_isSubmitting = true)"
+api: "await repository.createTask(...)"
+mounted_chk: "State còn mounted?" {shape: diamond}
+abort: "Dừng im lặng\n(không gọi setState / Navigator)"
+outcome: "Kết quả từ server" {shape: diamond}
+ok: "Navigator.pop(created)\nquay về danh sách"
+field_err: "Gán _titleServerError\n(forceErrorText) & focus ô Tiêu đề"
+net_err: "Hiện _formBannerError\ngiữ nguyên dữ liệu để thử lại"
+unlock: "finally: nếu mounted thì\nmở khóa (_isSubmitting = false)"
+
+trigger -> guard
+guard -> drop: "Có"
+guard -> sync: "Không"
+sync -> sync_err: "Không hợp lệ"
+sync -> lock: "Hợp lệ"
+lock -> api
+api -> mounted_chk
+mounted_chk -> abort: "Không (đã rời màn hình)"
+mounted_chk -> outcome: "Có"
+outcome -> ok: "Thành công"
+outcome -> field_err: "Lỗi trường (trùng tiêu đề)"
+outcome -> net_err: "Lỗi mạng / server"
+field_err -> unlock
+net_err -> unlock
+```
+
+Nhìn vào sơ đồ trên, bạn sẽ thấy có tới **hai lớp chặn submit lặp** phải đi cùng nhau:
+
+- **Lớp giao diện:** gán `onPressed: _isSubmitting ? null : _submit` trên `FilledButton` (kèm đổi nhãn sang `CircularProgressIndicator`) và `enabled: !_isSubmitting` trên các `TextFormField`. Người dùng nhìn thấy rõ form đang bận và nút không bấm tiếp được.
+- **Lớp logic ở dòng đầu `_submit()`:** `if (_isSubmitting) return;`. Vì sao đã khóa nút rồi vẫn cần dòng này? Thứ nhất, người dùng vẫn có thể kích hoạt `_submit()` qua đường khác như phím **Done** trên bàn phím hoặc thao tác tap cực nhanh trước khi khung hình kế tiếp kịp vẽ trạng thái disabled. Thứ hai, đặt `if (_isSubmitting) return;` ở đúng một chỗ làm hàm `_submit()` tự bảo vệ mình bất kể được gọi từ đâu.
+
+Và đừng bao giờ đặt `_isSubmitting = false` chỉ ở cuối nhánh thành công: hãy đưa nó vào khối `finally` (có bọc `if (mounted)`) để dù server trả về lỗi trùng, lỗi mạng hay bất kỳ ngoại lệ bất ngờ nào, nút **Lưu nhiệm vụ** cũng luôn được mở khóa trở lại.
+
+### Luồng đầy đủ của hàm submit
+
+Khung dưới đây tách từng đoạn trong `_submit()` của `AddTaskPage` theo đúng thứ tự chạy để bạn đối chiếu với sơ đồ phía trên:
+
+```code-walkthrough
+title: Giải phẫu hàm _submit() trong _AddTaskPageState
+language: dart
+snapshots:
+  - id: submit
+    title: add_task_page.dart (_submit)
+    code: |-
+      Future<void> _submit() async {
+        if (_isSubmitting) return;
+
+        final formState = _formKey.currentState;
+        if (formState == null) return;
+
+        if (!formState.validate()) {
+          setState(() {
+            _autovalidateMode = AutovalidateMode.onUserInteraction;
+          });
+          if (_titleServerError != null ||
+              _validateTitle(_titleController.text) != null) {
+            _titleFocusNode.requestFocus();
+          } else {
+            _estimateFocusNode.requestFocus();
+          }
+          return;
+        }
+
+        formState.save();
+        FocusScope.of(context).unfocus();
+
+        setState(() {
+          _isSubmitting = true;
+          _formBannerError = null;
+        });
+
+        try {
+          final created = await widget.repository.createTask(
+            title: _titleController.text,
+            estimateMinutes: _estimateMinutes,
+            note: _note,
+          );
+
+          if (!mounted) return;
+          Navigator.of(context).pop(created);
+        } on DuplicateTitleException catch (error) {
+          if (!mounted) return;
+          setState(() {
+            _titleServerError = error.message;
+          });
+          _titleFocusNode.requestFocus();
+        } on NetworkSubmitException catch (error) {
+          if (!mounted) return;
+          setState(() {
+            _formBannerError = error.message;
+          });
+        } finally {
+          if (mounted) {
+            setState(() {
+              _isSubmitting = false;
+            });
+          }
+        }
+      }
+steps:
+  - id: guard
+    snapshot: submit
+    title: 1. Chặn submit lặp ngay đầu hàm
+    description: Nếu một request trước vẫn đang chạy (_isSubmitting == true), thoát ngay lập tức để chặn cả nút bấm lẫn phím Done.
+    ranges: [[1, 2]]
+  - id: sync-validate
+    snapshot: submit
+    title: 2. Kiểm tra đồng bộ và kéo focus về ô lỗi
+    description: Gọi validate() qua GlobalKey. Nếu sai, bật AutovalidateMode.onUserInteraction từ lúc này và đưa con trỏ về ô lỗi đầu tiên.
+    ranges: [[4, 18]]
+  - id: save-and-lock
+    snapshot: submit
+    title: 3. Thu thập giá trị và khóa giao diện
+    description: Chỉ gọi save() sau khi validate() trả về true, hạ bàn phím, bật _isSubmitting = true và xóa banner lỗi mạng cũ trước khi gửi.
+    ranges: [[20, 26]]
+  - id: async-and-mounted
+    snapshot: submit
+    title: 4. Gọi server và kiểm tra mounted sau await
+    description: Sau khi await createTask hoàn tất, kiểm tra if (!mounted) return trước khi gọi Navigator.of(context).pop(created).
+    ranges: [[28, 36]]
+  - id: server-errors
+    snapshot: submit
+    title: 5. Tách lỗi theo trường với lỗi cấp form
+    description: Lỗi trùng tiêu đề gán vào _titleServerError (truyền qua forceErrorText) và focus lại ô Tiêu đề; lỗi mạng gán vào _formBannerError và giữ nguyên input.
+    ranges: [[37, 47]]
+  - id: finally-unlock
+    snapshot: submit
+    title: 6. Luôn mở khóa nút trong finally
+    description: Khối finally chạy sau mọi nhánh kết quả; bọc if (mounted) trước setState để tránh gọi setState sau khi màn hình đã đóng.
+    ranges: [[48, 54]]
+```
+
+### Phân biệt lỗi đồng bộ và lỗi từ server
+
+Hàm `validator` của `TextFormField` có kiểu trả về là `String?` chứ **không** phải `Future<String?>`. Bạn không thể viết `validator: (v) async => ...` để gọi API trực tiếp bên trong `validator`. Điều này là chủ đích của Flutter: `validate()` phải chạy đồng bộ trong một khung hình để kiểm tra định dạng ngay lập tức, còn những quy tắc cần tra cứu máy chủ (như kiểm tra trùng tiêu đề, kiểm tra tồn kho, giới hạn quyền) luôn diễn ra ở bước bất đồng bộ sau khi `validate()` đã qua.
+
+Bảng dưới đây tóm tắt cách xử lý đúng cho ba loại lỗi bạn sẽ gặp trong thực tế:
+
+| Loại lỗi | Ví dụ cụ thể | Nơi hiển thị & cách lưu state | Khi nào xóa lỗi |
+| --- | --- | --- | --- |
+| Lỗi đồng bộ (client) | Bỏ trống tiêu đề, thời lượng nhỏ hơn 5 phút | Trả về từ `TextFormField.validator` | Tự xóa khi người dùng sửa đúng (với `AutovalidateMode.onUserInteraction`). |
+| Lỗi server gắn với một ô | Server báo 409: tiêu đề đã tồn tại | Lưu `_titleServerError` trong `State`, truyền vào `TextFormField(forceErrorText: _titleServerError)` | Xóa `_titleServerError = null` ngay trong `onChanged` (và nút xóa nhanh) khi người dùng sửa ô đó. |
+| Lỗi server cấp biểu mẫu / mạng | Mất kết nối, timeout, lỗi 500 | Lưu `_formBannerError` và hiện banner rõ ràng ngay đầu form; **giữ nguyên** toàn bộ chữ người dùng đã gõ | Xóa khi người dùng bấm gửi lại hoặc chỉnh sửa form. |
+
+Có một cái bẫy rất dễ dính với `forceErrorText` mà mã nguồn Flutter (`FormField`) ghi rất rõ: **khi `forceErrorText` khác `null`, Flutter coi ô đó là không hợp lệ và bỏ qua luôn hàm `validator`.** Nói cách khác, nếu bạn gán `_titleServerError` từ server nhưng quên xóa nó về `null` trong `onChanged`, người dùng có sửa sang tiêu đề hoàn toàn hợp lệ đi nữa thì lỗi cũ vẫn dính cứng và `_formKey.currentState!.validate()` sẽ tiếp tục trả về `false`.
+
+Bản so sánh dưới đây cho thấy đúng hai chỗ khác biệt để tránh lỗi bị kẹt vĩnh viễn:
+
+```code-diff
+title: Xóa forceErrorText ngay khi người dùng sửa ô nhập
+language: dart
+view: split
+before:
+  label: Quên xóa -> lỗi server kẹt vĩnh viễn
+  code: |-
+    TextFormField(
+      controller: _titleController,
+      forceErrorText: _titleServerError,
+      validator: _validateTitle,
+    )
+after:
+  label: Xóa trong onChanged -> validator chạy lại bình thường
+  code: |-
+    TextFormField(
+      controller: _titleController,
+      forceErrorText: _titleServerError,
+      validator: _validateTitle,
+      onChanged: (_) {
+        if (_titleServerError != null) {
+          setState(() => _titleServerError = null);
+        }
+      },
+    )
+```
+
+Một lưu ý thực tế đi kèm: đừng xóa `_titleServerError` bằng `setState` rồi gọi ngay `_formKey.currentState!.validate()` ở dòng tiếp theo trong cùng một hàm `_submit()`. `setState` chỉ đánh dấu để rebuild ở khung hình kế tiếp, nên tại thời điểm dòng `validate()` chạy đồng bộ, `TextFormField` vẫn đang giữ giá trị `forceErrorText` cũ. Để `onChanged` xóa `_titleServerError` trên khung hình người dùng gõ sửa là cách sạch nhất — đồng thời tự nhiên ngăn người dùng bấm gửi lại y nguyên tiêu đề trùng khi chưa hề sửa nó.
+
+<Callout type="warn" title="Đừng dùng chung InputDecoration.errorText với validator">
+  Nếu bạn gán lỗi server vào `InputDecoration(errorText: ...)` thay vì `forceErrorText`, `TextFormField` sẽ bị ghi đè khi `validator` chạy, hoặc chỉ đổi giao diện trang trí mà không cập nhật trạng thái `FormFieldState.hasError`. Trên Flutter 3.22 trở lên, hãy ưu tiên `forceErrorText` cho lỗi server theo từng ô.
+</Callout>
+
+### Kiểm tra mounted ngay sau await
+
+Mỗi khi code chạy tới một lệnh `await` (như `await widget.repository.createTask(...)`), hàm `_submit()` tạm dừng và trả quyền điều khiển lại cho event loop của Flutter. Trong khoảng 800 ms chờ đợi đó, người dùng hoàn toàn có thể bấm nút Back, vuốt đóng màn hình hoặc bị chuyển trang vì hết phiên đăng nhập.
+
+Khi màn hình `AddTaskPage` bị đóng, `Element` của nó bị gỡ khỏi cây và `dispose()` chạy — các controller lẫn `FocusNode` đều đã bị giải phóng, còn `State.mounted` chuyển thành `false`. Nếu vài trăm mili-giây sau Future hoàn tất mà bạn vẫn chạy tiếp `Navigator.of(context).pop(created)`, Flutter sẽ ném ngay lỗi assertion:
+
+```text
+This widget has been unmounted, so the State no longer has a context (and should be considered defunct).
+Consider canceling any active work during "dispose" or using the "mounted" getter to determine if the State is still active.
+```
+
+Tương tự, nếu nhánh `catch` hoặc `finally` gọi `setState(...)` mà không kiểm tra, bạn sẽ gặp lỗi `setState() called after dispose()`.
+
+Quy tắc rất ngắn và dễ nhớ: **sau mỗi dấu `await`, trước khi chạm vào `setState`, `context`, controller hay `FocusNode`, luôn đứng chặn bằng `if (!mounted) return;`** (và trong `finally` thì dùng `if (mounted) { setState(...); }`).
+
+Nếu bạn viết một hàm bất đồng bộ bên trong `StatelessWidget` hoặc một hàm helper chỉ nhận tham số `BuildContext` (không nằm trong lớp `State`), hãy kiểm tra `if (!context.mounted) return;` — thuộc tính `BuildContext.mounted` có sẵn từ Flutter 3.7 trở lên và thực hiện cùng mục đích kiểm tra xem `Element` có còn gắn trên cây hay không.
+
+## Mã nguồn đầy đủ không cần package ngoài
+
+Bạn có thể dán toàn bộ đoạn mã sau vào file `lib/main.dart` của một project tạo bằng `flutter create` và chạy trực tiếp bằng `flutter run`, không cần thêm bất kỳ dependency nào vào `pubspec.yaml`.
+
+<Callout type="info" title="Lưu ý nhỏ về dòng import Material">
+  Ví dụ dưới đây dùng `import 'package:material_ui/material_ui.dart';` theo mặc định của template `flutter create` trên Flutter 3.47+ (đã kiểm chứng trên Flutter 3.50.1). Nếu máy bạn đang dùng Flutter bản cũ hơn chưa tách gói `material_ui`, chỉ cần đổi dòng import đầu tiên thành `import 'package:flutter/material.dart';` — toàn bộ phần code còn lại giữ nguyên.
+</Callout>
+
+```dart
+import 'package:material_ui/material_ui.dart';
+
+void main() => runApp(const TaskFormApp());
+
+class TaskItem {
+  const TaskItem({
+    required this.title,
+    required this.estimateMinutes,
+    required this.note,
+  });
+
+  final String title;
+  final int estimateMinutes;
+  final String note;
+}
+
+class DuplicateTitleException implements Exception {
+  const DuplicateTitleException(this.message);
+  final String message;
+}
+
+class NetworkSubmitException implements Exception {
+  const NetworkSubmitException(this.message);
+  final String message;
+}
+
+/// Repository giả lập độ trễ mạng và lỗi từ server để tự kiểm tra không cần backend thật.
+class FakeTaskRepository {
+  FakeTaskRepository({this.delay = const Duration(milliseconds: 800)});
+
+  final Duration delay;
+  int requestCount = 0;
+
+  final List<TaskItem> _tasks = [
+    const TaskItem(
+      title: 'Viết tài liệu form',
+      estimateMinutes: 45,
+      note: 'Dùng để thử lỗi trùng tiêu đề từ server',
+    ),
+  ];
+
+  List<TaskItem> get tasks => List.unmodifiable(_tasks);
+
+  Future<TaskItem> createTask({
+    required String title,
+    required int estimateMinutes,
+    required String note,
+  }) async {
+    requestCount++;
+    await Future<void>.delayed(delay);
+
+    final normalized = title.trim().toLowerCase();
+    if (normalized.contains('offline')) {
+      throw const NetworkSubmitException(
+        'Không kết nối được máy chủ. Dữ liệu vẫn được giữ lại để bạn thử gửi lại.',
+      );
+    }
+
+    final duplicated = _tasks.any(
+      (item) => item.title.trim().toLowerCase() == normalized,
+    );
+    if (duplicated) {
+      throw const DuplicateTitleException(
+        'Tiêu đề này đã tồn tại trên server. Hãy đặt tên khác.',
+      );
+    }
+
+    final created = TaskItem(
+      title: title.trim(),
+      estimateMinutes: estimateMinutes,
+      note: note.trim(),
+    );
+    _tasks.insert(0, created);
+    return created;
+  }
+}
+
+class TaskFormApp extends StatelessWidget {
+  const TaskFormApp({super.key, this.repository});
+
+  final FakeTaskRepository? repository;
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Form thêm nhiệm vụ',
+      theme: ThemeData(useMaterial3: true, colorSchemeSeed: Colors.indigo),
+      home: TaskListPage(repository: repository ?? FakeTaskRepository()),
+    );
+  }
+}
+
+class TaskListPage extends StatefulWidget {
+  const TaskListPage({super.key, required this.repository});
+
+  final FakeTaskRepository repository;
+
+  @override
+  State<TaskListPage> createState() => _TaskListPageState();
+}
+
+class _TaskListPageState extends State<TaskListPage> {
+  Future<void> _openAddTask() async {
+    final created = await Navigator.of(context).push<TaskItem>(
+      MaterialPageRoute(
+        builder: (_) => AddTaskPage(repository: widget.repository),
+      ),
+    );
+
+    if (!mounted || created == null) return;
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Đã thêm: "${created.title}"')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tasks = widget.repository.tasks;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Danh sách nhiệm vụ')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text(
+            'Số request đã gửi lên server: ${widget.repository.requestCount}',
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
+          const SizedBox(height: 12),
+          for (final task in tasks)
+            Card(
+              child: ListTile(
+                title: Text(task.title),
+                subtitle: Text(
+                  task.note.isEmpty
+                      ? '${task.estimateMinutes} phút'
+                      : '${task.estimateMinutes} phút · ${task.note}',
+                ),
+              ),
+            ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _openAddTask,
+        icon: const Icon(Icons.add),
+        label: const Text('Thêm nhiệm vụ'),
+      ),
+    );
+  }
+}
+
+class AddTaskPage extends StatefulWidget {
+  const AddTaskPage({super.key, required this.repository});
+
+  final FakeTaskRepository repository;
+
+  @override
+  State<AddTaskPage> createState() => _AddTaskPageState();
+}
+
+class _AddTaskPageState extends State<AddTaskPage> {
+  final _formKey = GlobalKey<FormState>();
+
+  // Dùng controller cho ô Tiêu đề vì cần đếm ký tự và nút xóa nhanh.
+  final _titleController = TextEditingController();
+
+  // FocusNode dùng để chuyển focus giữa các ô và đưa con trỏ về ô bị lỗi.
+  final _titleFocusNode = FocusNode();
+  final _estimateFocusNode = FocusNode();
+  final _noteFocusNode = FocusNode();
+
+  // Hai trường không cần đọc trực tiếp trong lúc gõ -> lấy qua onSaved.
+  int _estimateMinutes = 30;
+  String _note = '';
+
+  AutovalidateMode _autovalidateMode = AutovalidateMode.disabled;
+  bool _isSubmitting = false;
+  String? _titleServerError;
+  String? _formBannerError;
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _titleFocusNode.dispose();
+    _estimateFocusNode.dispose();
+    _noteFocusNode.dispose();
+    super.dispose();
+  }
+
+  String? _validateTitle(String? raw) {
+    final value = raw?.trim() ?? '';
+    if (value.isEmpty) {
+      return 'Nhập tiêu đề nhiệm vụ.';
+    }
+    if (value.length < 3) {
+      return 'Tiêu đề cần ít nhất 3 ký tự.';
+    }
+    if (value.length > 80) {
+      return 'Tiêu đề tối đa 80 ký tự.';
+    }
+    return null;
+  }
+
+  String? _validateEstimate(String? raw) {
+    final value = raw?.trim() ?? '';
+    if (value.isEmpty) {
+      return 'Nhập thời lượng dự kiến (phút).';
+    }
+    final minutes = int.tryParse(value);
+    if (minutes == null) {
+      return 'Chỉ nhập số nguyên dương.';
+    }
+    if (minutes < 5 || minutes > 480) {
+      return 'Thời lượng cần nằm trong khoảng 5 đến 480 phút.';
+    }
+    return null;
+  }
+
+  Future<void> _submit() async {
+    if (_isSubmitting) return;
+
+    final formState = _formKey.currentState;
+    if (formState == null) return;
+
+    if (!formState.validate()) {
+      setState(() {
+        _autovalidateMode = AutovalidateMode.onUserInteraction;
+      });
+      if (_titleServerError != null ||
+          _validateTitle(_titleController.text) != null) {
+        _titleFocusNode.requestFocus();
+      } else {
+        _estimateFocusNode.requestFocus();
+      }
+      return;
+    }
+
+    formState.save();
+    FocusScope.of(context).unfocus();
+
+    setState(() {
+      _isSubmitting = true;
+      _formBannerError = null;
+    });
+
+    try {
+      final created = await widget.repository.createTask(
+        title: _titleController.text,
+        estimateMinutes: _estimateMinutes,
+        note: _note,
+      );
+
+      if (!mounted) return;
+      Navigator.of(context).pop(created);
+    } on DuplicateTitleException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _titleServerError = error.message;
+      });
+      _titleFocusNode.requestFocus();
+    } on NetworkSubmitException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _formBannerError = error.message;
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSubmitting = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Thêm nhiệm vụ')),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Form(
+          key: _formKey,
+          autovalidateMode: _autovalidateMode,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_formBannerError != null) ...[
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: colorScheme.errorContainer,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    _formBannerError!,
+                    style: TextStyle(color: colorScheme.onErrorContainer),
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _titleController,
+                builder: (context, value, _) {
+                  final trimmedLength = value.text.trim().length;
+                  return TextFormField(
+                    controller: _titleController,
+                    focusNode: _titleFocusNode,
+                    enabled: !_isSubmitting,
+                    textInputAction: TextInputAction.next,
+                    forceErrorText: _titleServerError,
+                    validator: _validateTitle,
+                    decoration: InputDecoration(
+                      labelText: 'Tiêu đề nhiệm vụ *',
+                      hintText: 'Ví dụ: Hoàn thiện form đăng ký',
+                      helperText: '$trimmedLength/80 ký tự (đã bỏ khoảng trắng đầu cuối)',
+                      suffixIcon: value.text.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: 'Xóa tiêu đề',
+                              onPressed: _isSubmitting
+                                  ? null
+                                  : () {
+                                      _titleController.clear();
+                                      if (_titleServerError != null) {
+                                        setState(() => _titleServerError = null);
+                                      }
+                                    },
+                              icon: const Icon(Icons.clear),
+                            ),
+                    ),
+                    onChanged: (_) {
+                      if (_titleServerError != null || _formBannerError != null) {
+                        setState(() {
+                          _titleServerError = null;
+                          _formBannerError = null;
+                        });
+                      }
+                    },
+                    onFieldSubmitted: (_) => _estimateFocusNode.requestFocus(),
+                  );
+                },
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                initialValue: '$_estimateMinutes',
+                focusNode: _estimateFocusNode,
+                enabled: !_isSubmitting,
+                keyboardType: TextInputType.number,
+                textInputAction: TextInputAction.next,
+                validator: _validateEstimate,
+                decoration: const InputDecoration(
+                  labelText: 'Thời lượng dự kiến (phút) *',
+                  hintText: 'Từ 5 đến 480',
+                ),
+                onFieldSubmitted: (_) => _noteFocusNode.requestFocus(),
+                onSaved: (value) {
+                  _estimateMinutes = int.parse(value!.trim());
+                },
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                focusNode: _noteFocusNode,
+                enabled: !_isSubmitting,
+                textInputAction: TextInputAction.done,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Ghi chú (tùy chọn)',
+                  hintText: 'Thêm ngữ cảnh nếu cần',
+                ),
+                onFieldSubmitted: (_) => _submit(),
+                onSaved: (value) {
+                  _note = value?.trim() ?? '';
+                },
+              ),
+              const SizedBox(height: 24),
+              FilledButton(
+                onPressed: _isSubmitting ? null : _submit,
+                child: _isSubmitting
+                    ? const SizedBox(
+                        height: 20,
+                        width: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('Lưu nhiệm vụ'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+```
+
+## Những lỗi dễ gặp
+
+Bảng dưới đây gom sáu lỗi phổ biến nhất khi viết form trong Flutter, kèm nguyên nhân và cách xử lý dứt điểm:
+
+| Dấu hiệu / Lỗi gặp phải | Nguyên nhân cốt lõi | Cách sửa |
+| --- | --- | --- |
+| Đang gõ chữ hoặc mở bàn phím thì toàn bộ ô nhập bị xóa sạch | Tạo `GlobalKey<FormState>()` hoặc `TextEditingController()` ngay bên trong hàm `build()`. | Khai báo cả hai làm field của `State` (và `dispose()` controller trong `State.dispose()`). |
+| Báo lỗi assertion `initialValue == null \|\| controller == null` lúc mở màn hình | Truyền đồng thời cả `controller` và `initialValue` cho một `TextFormField`. | Chỉ dùng một trong hai: nếu đã có `controller`, đặt giá trị đầu trong `TextEditingController(text: ...)`. |
+| Cuộn danh sách dài xuống dưới rồi cuộn ngược lên thì ô nhập mất dữ liệu | Đặt `TextFormField` không có `controller` bên trong `ListView.builder` (dựng lười nên hủy widget ngoài màn hình). | Dùng `SingleChildScrollView` + `Column` cho form ngắn, hoặc gắn `TextEditingController` cho từng ô nếu form dài bắt buộc cuộn lười. |
+| Nút Lưu bị kẹt mãi vòng xoay loading khi gặp lỗi | Chỉ đặt `_isSubmitting = false` ở cuối nhánh `try` mà không đưa vào `finally`, nên ngoại lệ bỏ qua bước mở khóa. | Luôn reset `_isSubmitting = false` trong `finally` (bọc `if (mounted)`). |
+| Hiện lỗi server qua `forceErrorText` xong, người dùng sửa đúng rồi nhưng vẫn không submit được | Quên gán lại `_titleServerError = null` trong `onChanged`, trong khi `forceErrorText != null` làm `FormField` bỏ qua `validator`. | Xóa biến lỗi server của ô đó về `null` ngay trong `onChanged` (và nút xóa nhanh nếu có). |
+| Crash `This widget has been unmounted` hoặc `setState() called after dispose()` khi mạng chậm | Người dùng bấm Back rời khỏi màn hình trong lúc đang `await`, sau đó hàm chạy tiếp vào `Navigator.of(context)` hoặc `setState`. | Chặn bằng `if (!mounted) return;` ngay sau mỗi `await` trong `State` (hoặc `if (!context.mounted) return;` ngoài `State`). |
+
+## Tự kiểm tra trên máy của bạn
+
+Phần quan trọng nhất của một form không phải code nhìn gọn lúc mới viết, mà là hành vi thật khi người dùng bấm sai, bấm nhanh và thoát đột ngột. Hãy chạy ứng dụng bằng `flutter run` (trên máy ảo, điện thoại thật hoặc desktop/web) rồi đi lần lượt qua năm thao tác dưới đây.
+
+### Năm kịch bản thao tác thật trên app
+
+<Steps>
+<Step>
+
+#### Thử lỗi đồng bộ và chế độ tự xóa lỗi khi gõ
+
+Bấm **Thêm nhiệm vụ**, để trống ô **Tiêu đề**, sửa ô **Thời lượng** thành `2` rồi bấm **Lưu nhiệm vụ**.
+
+Kết quả đúng: cả hai ô hiện chữ đỏ ngay lập tức, con trỏ nhảy về ô **Tiêu đề**, và nếu bạn quay lại danh sách sẽ thấy **Số request đã gửi lên server** vẫn là `0`. Bây giờ gõ `"Hoàn thiện form"` vào ô **Tiêu đề**: dòng lỗi ở ô này biến mất ngay lúc đang gõ mà không cần bấm Lưu lại.
+
+</Step>
+<Step>
+
+#### Thử lỗi trùng tiêu đề từ server (`forceErrorText`)
+
+Nhập đúng tiêu đề `"Viết tài liệu form"` (đã có sẵn trong danh sách ban đầu), giữ thời lượng `30` rồi bấm **Lưu nhiệm vụ**.
+
+Kết quả đúng: nút chuyển sang vòng xoay trong khoảng 800 ms, sau đó dòng lỗi đỏ từ server hiện ngay bên dưới ô **Tiêu đề** và con trỏ tự quay về ô này. Thử gõ thêm `" v2"` -> dòng lỗi server biến mất ngay lập tức; bấm **Lưu nhiệm vụ** một lần nữa để thấy nhiệm vụ mới xuất hiện trên `TaskListPage` kèm `SnackBar` xác nhận.
+
+</Step>
+<Step>
+
+#### Thử lỗi mạng cấp biểu mẫu và giữ nguyên dữ liệu
+
+Mở lại màn hình **Thêm nhiệm vụ**, nhập tiêu đề `"Kiểm tra offline"`, thêm một dòng ghi chú bất kỳ rồi bấm **Lưu nhiệm vụ**.
+
+Kết quả đúng: sau khoảng 800 ms, khung banner lỗi màu đỏ nhạt hiện ở đầu form, toàn bộ chữ bạn vừa gõ ở ba ô vẫn còn nguyên không bị xóa trắng, và nút **Lưu nhiệm vụ** đã mở khóa trở lại để bạn sửa tiêu đề rồi gửi lại.
+
+</Step>
+<Step>
+
+#### Thử chặn submit lặp bằng cách bấm liên tiếp
+
+Nhập một tiêu đề hợp lệ mới (ví dụ `"Kiểm tra bấm lặp"`), rồi bấm thật nhanh liên tục vào nút **Lưu nhiệm vụ** (hoặc chuyển focus xuống ô **Ghi chú** và nhấn phím **Done/Enter** liên tiếp nhiều lần trong lúc vòng xoay đang quay).
+
+Kết quả đúng: sau khi quay về `TaskListPage`, danh sách chỉ thêm đúng **1** nhiệm vụ và bộ đếm **Số request đã gửi lên server** chỉ tăng thêm đúng `1`, không tạo bản sao.
+
+</Step>
+<Step>
+
+#### Thử thoát màn hình giữa lúc đang `await` (`mounted`)
+
+Mở **Thêm nhiệm vụ**, nhập tiêu đề hợp lệ mới (ví dụ `"Thử bấm Back sớm"`), bấm **Lưu nhiệm vụ** rồi **bấm ngay nút Back trên `AppBar`** trong vòng nửa giây đầu (khi vòng xoay vẫn đang chạy).
+
+Kết quả đúng: ứng dụng quay về `TaskListPage` bình thường và đợi qua 1 giây sau vẫn **không** có bất kỳ exception nào hiện ra trong Debug Console. Nếu bạn muốn tận mắt thấy lỗi khi thiếu kiểm tra `mounted`, hãy thử tạm xóa hai dòng `if (!mounted) return;` sau `await` rồi lặp lại đúng thao tác này — Debug Console sẽ lập tức báo `This widget has been unmounted, so the State no longer has a context`.
+
+</Step>
+</Steps>
+
+### Chạy bộ widget test kiểm chứng
+
+Sau khi kiểm tra bằng tay, bạn có thể lưu bộ widget test sau vào `test/add_task_form_test.dart` (nhớ đổi `package:task_form_demo/main.dart` theo tên `name:` trong `pubspec.yaml` của bạn nếu khác) để khóa chặt cả năm hành vi trên bằng kiểm thử tự động:
+
+```dart
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:task_form_demo/main.dart';
+
+void main() {
+  Future<void> openAddTaskForm(
+    WidgetTester tester,
+    FakeTaskRepository repository,
+  ) async {
+    await tester.pumpWidget(TaskFormApp(repository: repository));
+    await tester.tap(find.text('Thêm nhiệm vụ'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('Validation đồng bộ chặn gửi request và xóa lỗi khi người dùng sửa', (
+    tester,
+  ) async {
+    final repository = FakeTaskRepository(
+      delay: const Duration(milliseconds: 50),
+    );
+    await openAddTaskForm(tester, repository);
+
+    await tester.enterText(find.byType(TextFormField).at(1), '2');
+    await tester.tap(find.text('Lưu nhiệm vụ'));
+    await tester.pump();
+
+    expect(find.text('Nhập tiêu đề nhiệm vụ.'), findsOneWidget);
+    expect(
+      find.text('Thời lượng cần nằm trong khoảng 5 đến 480 phút.'),
+      findsOneWidget,
+    );
+    expect(repository.requestCount, 0);
+
+    await tester.enterText(
+      find.byType(TextFormField).at(0),
+      'Hoàn thiện form',
+    );
+    await tester.pump();
+    expect(find.text('Nhập tiêu đề nhiệm vụ.'), findsNothing);
+  });
+
+  testWidgets('Chặn submit lặp khi người dùng bấm liên tiếp trong lúc đang lưu', (
+    tester,
+  ) async {
+    final repository = FakeTaskRepository(
+      delay: const Duration(milliseconds: 300),
+    );
+    await openAddTaskForm(tester, repository);
+
+    await tester.enterText(
+      find.byType(TextFormField).at(0),
+      'Tạo màn hình đăng nhập',
+    );
+    await tester.tap(find.text('Lưu nhiệm vụ'));
+    await tester.pump();
+
+    final button = tester.widget<FilledButton>(find.byType(FilledButton));
+    expect(button.onPressed, isNull);
+
+    await tester.tap(find.byType(FilledButton), warnIfMissed: false);
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(repository.requestCount, 1);
+
+    await tester.pumpAndSettle();
+    expect(find.text('Tạo màn hình đăng nhập'), findsOneWidget);
+    expect(find.text('Số request đã gửi lên server: 1'), findsOneWidget);
+  });
+
+  testWidgets('Lỗi server theo trường hiện qua forceErrorText và tự xóa khi sửa', (
+    tester,
+  ) async {
+    final repository = FakeTaskRepository(
+      delay: const Duration(milliseconds: 100),
+    );
+    await openAddTaskForm(tester, repository);
+
+    await tester.enterText(
+      find.byType(TextFormField).at(0),
+      'Viết tài liệu form',
+    );
+    await tester.tap(find.text('Lưu nhiệm vụ'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Tiêu đề này đã tồn tại trên server. Hãy đặt tên khác.'),
+      findsOneWidget,
+    );
+
+    final titleEditable = tester.widget<EditableText>(
+      find.descendant(
+        of: find.byType(TextFormField).at(0),
+        matching: find.byType(EditableText),
+      ),
+    );
+    expect(titleEditable.focusNode.hasFocus, isTrue);
+
+    await tester.enterText(
+      find.byType(TextFormField).at(0),
+      'Viết tài liệu form v2',
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Tiêu đề này đã tồn tại trên server. Hãy đặt tên khác.'),
+      findsNothing,
+    );
+
+    await tester.tap(find.text('Lưu nhiệm vụ'));
+    await tester.pumpAndSettle();
+    expect(find.text('Viết tài liệu form v2'), findsOneWidget);
+  });
+
+  testWidgets('Lỗi mạng cấp form hiện banner và giữ nguyên dữ liệu để thử lại', (
+    tester,
+  ) async {
+    final repository = FakeTaskRepository(
+      delay: const Duration(milliseconds: 100),
+    );
+    await openAddTaskForm(tester, repository);
+
+    await tester.enterText(
+      find.byType(TextFormField).at(0),
+      'Kiểm tra offline',
+    );
+    await tester.tap(find.text('Lưu nhiệm vụ'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        'Không kết nối được máy chủ. Dữ liệu vẫn được giữ lại để bạn thử gửi lại.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Kiểm tra offline'), findsOneWidget);
+    final button = tester.widget<FilledButton>(find.byType(FilledButton));
+    expect(button.onPressed, isNotNull);
+  });
+
+  testWidgets('Thoát màn hình giữa lúc đang await không gây lỗi mounted', (
+    tester,
+  ) async {
+    final repository = FakeTaskRepository(
+      delay: const Duration(milliseconds: 800),
+    );
+    await openAddTaskForm(tester, repository);
+
+    await tester.enterText(
+      find.byType(TextFormField).at(0),
+      'Thoát sớm khi đang gửi',
+    );
+    await tester.tap(find.text('Lưu nhiệm vụ'));
+    await tester.pump();
+
+    await tester.tap(find.byType(BackButton));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    expect(find.byType(AddTaskPage), findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(tester.takeException(), isNull);
+    expect(find.text('Danh sách nhiệm vụ'), findsOneWidget);
+  });
+}
+```
+
+Kết quả chạy thực tế trên Flutter 3.50.1 / Dart 3.14.0 (từ thư mục project thử nghiệm `task_form_demo`):
+
+```terminal-session
+title: Kiểm chứng phân tích tĩnh và 5 widget test cho form thêm nhiệm vụ
+context:
+  kind: local
+  cwd: task_form_demo
+steps:
+  - id: analyze
+    command: dart analyze
+    exitCode: 0
+    expected: Không có cảnh báo hay lỗi phân tích tĩnh nào.
+    outputs:
+      - stream: stdout
+        text: |-
+          Analyzing task_form_demo...
+          No issues found!
+  - id: test
+    command: flutter test test/add_task_form_test.dart
+    exitCode: 0
+    expected: Cả 5 widget test pass, xác nhận validation đồng bộ, chặn submit lặp, lỗi server và kiểm tra mounted.
+    outputs:
+      - stream: stdout
+        text: |-
+          00:00 +0: loading test/add_task_form_test.dart
+          00:00 +5: All tests passed!
+```
+
+## Đọc thêm và bước tiếp theo
+
+Tài liệu chính thức từ Flutter để tra cứu sâu hơn về `Form`, `TextFormField` và vòng đời `State`:
+
+- [Build a form with validation — Flutter Cookbook](https://docs.flutter.dev/cookbook/forms/validation)
+- [Retrieve the value of a text field — Flutter Cookbook](https://docs.flutter.dev/cookbook/forms/retrieve-input)
+- [Focus and text fields — Flutter Cookbook](https://docs.flutter.dev/cookbook/forms/focus)
+- [`Form` API](https://api.flutter.dev/flutter/widgets/Form-class.html), [`FormState` API](https://api.flutter.dev/flutter/widgets/FormState-class.html), [`FormField.forceErrorText` API](https://api.flutter.dev/flutter/widgets/FormField/forceErrorText.html) và [`AutovalidateMode` API](https://api.flutter.dev/flutter/widgets/AutovalidateMode.html)
+- [`TextEditingController` API](https://api.flutter.dev/flutter/widgets/TextEditingController-class.html) và [`State.mounted` API](https://api.flutter.dev/flutter/widgets/State/mounted.html)
+
+<Cards>
+  <Card
+    title="StatefulWidget và vòng đời"
+    href="/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/"
+    description="Hiểu rõ initState, didUpdateWidget, dispose và lý do cần kiểm tra mounted."
+  />
+  <Card
+    title="HTTP và JSON"
+    href="/docs/du-lieu-va-kien-truc/http-va-json/"
+    description="Thay FakeTaskRepository bằng lời gọi API thật và ánh xạ lỗi từ backend."
+  />
+  <Card
+    title="Danh sách cuộn và slivers"
+    href="/docs/giao-dien/scrolling-va-slivers/"
+    description="Hiểu cơ chế dựng lười của ListView để không làm mất dữ liệu input khi cuộn."
+  />
+  <Card
+    title="Unit, Widget và Integration test"
+    href="/docs/kiem-thu-va-phat-hanh/unit-widget-integration-test/"
+    description="Mở rộng kỹ thuật kiểm thử tự động cho form và toàn bộ luồng màn hình."
+  />
+</Cards>

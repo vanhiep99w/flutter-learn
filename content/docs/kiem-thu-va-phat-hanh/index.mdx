@@ -3,21 +3,190 @@ title: "Kiểm thử và phát hành"
 description: "Kiểm tra chất lượng ứng dụng và chuẩn bị bản release cho các nền tảng đích."
 ---
 
-Đây là trang khung của nhóm **Kiểm thử và phát hành**.
+Ứng dụng chạy mượt bằng `flutter run` trên máy cá nhân mới chỉ chứng minh một chuyện: mã nguồn đang chạy ổn trong chế độ debug với dữ liệu quen thuộc của chính bạn. Ngay khi đưa cho người dùng thật, loạt rủi ro khác lập tức xuất hiện: một nhánh sửa nhỏ làm gãy tính năng cũ, người dùng bật phóng chữ `200%` hoặc trình đọc màn hình không bấm được nút, bản thử nghiệm ghi đè bản chính thức trên điện thoại của đội QA, hay bản release biên dịch AOT (*Ahead-Of-Time*) thiếu quyền hoặc thiếu chữ ký số mà debug mode chưa từng báo lỗi.
+
+Nhóm **Kiểm thử và phát hành** gom toàn bộ chặng từ lúc mã nguồn chạy được trên máy bạn tới lúc tạo ra bản cài đặt tin cậy cho người dùng cuối. Thay vì thử mọi thứ bằng tay trước mỗi đợt release, năm bài trong nhóm giúp bạn chọn đúng lớp kiểm thử theo rủi ro, khóa sớm tiêu chuẩn accessibility và đa ngôn ngữ, dựng cổng CI (*Continuous Integration* — hệ thống kiểm tra tự động mỗi khi có thay đổi mã nguồn) có tách môi trường an toàn, rồi rẽ sang quy trình đóng gói cho mobile, web hoặc desktop.
+
+<Callout type="info" title="Phạm vi trang tài liệu và môi trường kiểm chứng">
+  Trang tài liệu này là tài liệu tĩnh hướng dẫn quy trình; **website không tự build, chạy test, ký hay phát hành ứng dụng Flutter thay bạn**. Mọi lệnh `flutter test`, `flutter analyze`, `flutter build` và bước ký số đều chạy trên máy phát triển hoặc CI runner có cài Flutter SDK và toolchain của nền tảng đích. Chuỗi lệnh cổng chất lượng cục bộ trong bài đã được kiểm chứng trên **Flutter 3.50.1** và **Dart 3.14.0** trong một dự án mẫu tạm riêng ngoài repo; các bước đóng gói theo từng hệ điều hành nằm ở bài chuyên sâu tương ứng.
+</Callout>
 
 ## Mục lục
 
-- [Phạm vi dự kiến](#phạm-vi-dự-kiến)
-- [Các bài trong nhóm](#các-bài-trong-nhóm)
+- [Bản đồ năm bài trong nhóm](#bản-đồ-năm-bài-trong-nhóm)
+  - [Các bài trong nhóm](#các-bài-trong-nhóm)
+  - [Nên bắt đầu từ bài nào](#nên-bắt-đầu-từ-bài-nào)
+- [Chọn lớp kiểm thử theo rủi ro](#chọn-lớp-kiểm-thử-theo-rủi-ro)
+- [Đưa accessibility và bản địa hóa vào cổng chất lượng](#đưa-accessibility-và-bản-địa-hóa-vào-cổng-chất-lượng)
+- [Tooling cục bộ và ranh giới cổng CI](#tooling-cục-bộ-và-ranh-giới-cổng-ci)
+- [Chỉ dẫn phát hành cho mobile, web và desktop](#chỉ-dẫn-phát-hành-cho-mobile-web-và-desktop)
+- [Lỗi dễ gặp khi chuyển từ debug sang phát hành](#lỗi-dễ-gặp-khi-chuyển-từ-debug-sang-phát-hành)
+- [Bước tự kiểm trước khi cắt bản phát hành](#bước-tự-kiểm-trước-khi-cắt-bản-phát-hành)
+- [Tài liệu chính thức và bước tiếp theo](#tài-liệu-chính-thức-và-bước-tiếp-theo)
 
-## Phạm vi dự kiến
+## Bản đồ năm bài trong nhóm
 
-Kiểm tra chất lượng ứng dụng và chuẩn bị bản release cho các nền tảng đích.
+Năm bài được chia thành hai chặng nối tiếp nhau: ba bài đầu xây **lưới an toàn cho mỗi Pull Request** (kiểm thử nhiều lớp, accessibility/đa ngôn ngữ và flavors/CI), còn hai bài cuối rẽ nhánh theo **nền tảng đích cần phát hành** (mobile riêng và web/desktop riêng). Sơ đồ dưới đây cho thấy luồng từ một thay đổi mã nguồn tới hiện vật phát hành (**artifact** — tệp cài đặt hoặc thư mục tĩnh đầu ra) cho từng nền tảng.
 
-## Các bài trong nhóm
+```d2 title="Từ thay đổi mã nguồn đến bản phát hành qua năm bài của nhóm"
+direction: right
 
-- [Unit, widget và integration test](/docs/kiem-thu-va-phat-hanh/unit-widget-integration-test/) — Chọn lớp kiểm thử theo phạm vi và tách phụ thuộc để kiểm tra hành vi.
-- [Accessibility và bản địa hóa](/docs/kiem-thu-va-phat-hanh/accessibility-va-i18n/) — Kiểm tra semantics, điều hướng bàn phím, phóng chữ và nội dung đa ngôn ngữ.
-- [Flavors và CI](/docs/kiem-thu-va-phat-hanh/flavors-va-ci/) — Tách cấu hình môi trường, chạy kiểm thử tự động và bảo vệ bí mật ký bản build.
-- [Phát hành Android và iOS](/docs/kiem-thu-va-phat-hanh/release-mobile/) — Chuẩn bị versioning, ký bản build và phân phối qua các kho ứng dụng.
-- [Triển khai web và đóng gói desktop](/docs/kiem-thu-va-phat-hanh/deploy-web-va-desktop/) — Chuẩn bị artifact tĩnh cho web và gói cài đặt theo hệ điều hành desktop.
+pr: "Chặng 1: Cổng chất lượng cho mỗi PR" {
+  b1: "1. Unit, widget & integration test\nChọn lớp test theo rủi ro, tiêm Fake"
+  b2: "2. Accessibility & bản địa hóa\nSemantics, focus, phóng chữ, gen_l10n"
+  b3: "3. Flavors & CI\nTách dev/staging/prod, pin toolchain,\nbảo vệ signing secrets"
+  b1 -> b2: "Bổ sung test ngữ nghĩa\nvà layout co giãn"
+  b2 -> b3: "Đưa analyze, test, l10n\nvào cổng CI tự động"
+}
+
+release: "Chặng 2: Đóng gói theo nền tảng đích" {
+  b4: "4. Phát hành Android & iOS\nVersioning, ký số, .aab / .ipa,\nInternal Testing & TestFlight"
+  b5: "5. Triển khai web & desktop\nArtifact tĩnh build/web và gói cài đặt\nWindows / macOS / Linux"
+}
+
+pr.b3 -> release.b4: "Nhánh mobile\n(Android / iOS)"
+pr.b3 -> release.b5: "Nhánh web & desktop\n(Static host / OS installer)"
+```
+
+Điểm quan trọng trên sơ đồ là **hai bài phát hành ở chặng 2 không bắt buộc phải làm cùng lúc**. Bạn chỉ cần đi trọn chặng 1 làm nền chung, sau đó rẽ vào bài 4 nếu phát hành lên Google Play / App Store, hoặc bài 5 nếu triển khai web và đóng gói ứng dụng desktop.
+
+### Các bài trong nhóm
+
+1. [Unit, widget và integration test](/docs/kiem-thu-va-phat-hanh/unit-widget-integration-test/) — Chọn lớp kiểm thử theo phạm vi và tách phụ thuộc để kiểm tra hành vi.
+2. [Accessibility và bản địa hóa](/docs/kiem-thu-va-phat-hanh/accessibility-va-i18n/) — Kiểm tra semantics, điều hướng bàn phím, phóng chữ và nội dung đa ngôn ngữ.
+3. [Flavors và CI](/docs/kiem-thu-va-phat-hanh/flavors-va-ci/) — Tách cấu hình môi trường, chạy kiểm thử tự động và bảo vệ bí mật ký bản build.
+4. [Phát hành Android và iOS](/docs/kiem-thu-va-phat-hanh/release-mobile/) — Chuẩn bị versioning, ký bản build và phân phối qua các kho ứng dụng.
+5. [Triển khai web và đóng gói desktop](/docs/kiem-thu-va-phat-hanh/deploy-web-va-desktop/) — Chuẩn bị artifact tĩnh cho web và gói cài đặt theo hệ điều hành desktop.
+
+### Nên bắt đầu từ bài nào
+
+Bạn không nhất thiết phải đọc cùng tốc độ cho cả năm bài nếu đang có mục tiêu cụ thể trước mắt:
+
+- **Chưa có bộ test tự động hoặc còn phân vân khi nào viết unit/widget/integration test:** Bắt đầu từ bài 1 để khóa cách tách phụ thuộc bằng `Fake` trước, vì bài 2 và bài 3 đều xây tiếp trên cùng nền `flutter test`.
+- **Đã có test logic nhưng sắp rà soát chất lượng giao diện hoặc mở rộng sang ngôn ngữ mới:** Mở thẳng bài 2 để chuẩn hóa cây semantics, thứ tự `Tab`, phóng chữ `200%` và pipeline `gen_l10n` hiện hành.
+- **Đội QA cần cài song song `staging` và `prod`, hoặc bạn muốn chặn PR lỗi trước khi merge:** Vào bài 3 để tách `--dart-define-from-file`, Android flavors, iOS schemes và thiết lập CI gate.
+- **Cổng kiểm thử đã ổn và cần ra bản release đầu tiên:** Rẽ thẳng sang bài 4 cho Android/iOS hoặc bài 5 cho web/desktop.
+
+## Chọn lớp kiểm thử theo rủi ro
+
+Sai lầm phổ biến nhất khi mới viết test cho Flutter là cố đưa mọi tình huống vào integration test vì thấy nó "giống người dùng thật nhất", hoặc ngược lại chỉ viết unit test thuần Dart mà bỏ qua hoàn toàn tương tác màn hình. Mỗi lớp test trong Flutter trả lời một câu hỏi khác nhau và có chi phí chạy rất khác nhau.
+
+Giả sử bạn vừa sửa luồng lọc công việc trên một màn hình quản lý nhiệm vụ: nếu lỗi nằm ở quy tắc lọc chuỗi rỗng, unit test bắt ra trong vài mili-giây mà không cần dựng UI. Nếu lỗi nằm ở việc bấm chip lọc nhưng danh sách không vẽ lại hoặc nút xóa mất nhãn semantics, widget test bắt được ngay trong môi trường giả lập nhẹ. Chỉ khi bạn cần xác minh cả chuỗi điều hướng thật, plugin native hoặc hành vi lưu đĩa trên thiết bị thật thì mới cần tới `integration_test`.
+
+| Nếu rủi ro bạn lo nằm ở… | Chọn lớp test | Công cụ chính | Tốc độ & độ ổn định |
+| --- | --- | --- | --- |
+| Quy tắc nghiệp vụ, parser JSON, định dạng dữ liệu, state chuyển đổi trong controller/repository | **Unit test** | `flutter_test` (hoặc `dart test` cho gói thuần Dart) + `Fake` | Nhanh nhất, rất ít gãy vặt |
+| Cây widget hiển thị đúng state, tương tác chạm/nhập chữ, focus bàn phím, phóng chữ `200%`, nhãn semantics | **Widget test** | `flutter_test` (`WidgetTester`, `Finder`, `pump`) | Nhanh, chạy không cần máy ảo |
+| Luồng đầu-cuối nhiều màn hình, plugin native, bộ nhớ thiết bị thật, bản build profile/release trên máy đích | **Integration test** | `integration_test` (`flutter test` trên thiết bị / `flutter drive` trên web) | Chậm nhất, phụ thuộc emulator hoặc thiết bị |
+
+Mình khuyên lấy **unit test và widget test làm xương sống cho mọi Pull Request**, còn `integration_test` chỉ giữ một tập nhỏ các luồng sống còn (ví dụ: mở app, đăng nhập hoặc tạo dữ liệu cốt lõi, lưu và đọc lại) để chạy trên lịch định kỳ hoặc trước khi cắt bản release. Ngoài ra, đừng quên giới hạn của `integration_test`: nó chỉ điều khiển được giao diện bên trong ứng dụng Flutter, không bấm được hộp thoại xin quyền hệ thống hay màn hình chia sẻ của Android/iOS. Chi tiết cách viết cả ba lớp trên cùng một tính năng nằm ở bài [Unit, widget và integration test](/docs/kiem-thu-va-phat-hanh/unit-widget-integration-test/).
+
+## Đưa accessibility và bản địa hóa vào cổng chất lượng
+
+Nhiều nhóm coi **accessibility** (khả năng tiếp cận cho người dùng dùng trình đọc màn hình, bàn phím hoặc cỡ chữ lớn) và **localization** (bản địa hóa ngôn ngữ, số nhiều, hướng chữ) là việc "để gần ngày lên store rồi làm". Cách làm đó rất tốn công sửa lại, vì lỗi bố cục khi chữ dài ra hoặc khi người dùng phóng chữ `200%` thường bắt nguồn từ việc đặt chiều cao cố định hay dùng `GestureDetector` không có nhãn ngữ nghĩa ngay từ lúc dựng widget.
+
+Cách nhẹ việc hơn là tách rõ phần **khóa được bằng tự động hóa trong widget test** với phần **cần kiểm tra trên thiết bị và công cụ nền tảng**:
+
+- **Khóa tự động trong `flutter test`:** Kiểm tra cây **Semantics** (cây ngữ nghĩa giúp TalkBack, VoiceOver và trình duyệt biết nút bấm tên gì và đang bật hay tắt), kiểm tra kích thước vùng chạm và độ tương phản cơ bản bằng bộ `AccessibilityGuideline` của `flutter_test`, thử duyệt focus bằng phím `Tab`, và dựng màn hình với `TextScaler.linear(2.0)` trên chiều rộng hẹp để bắt lỗi `RenderFlex overflowed`. Với đa ngôn ngữ, chạy `flutter gen-l10n` để kiểm tra đủ khóa dịch, biến thể số nhiều (`plural`) và dựng thử một locale đọc từ phải sang trái (**RTL** — *Right-to-Left*, như tiếng Ả Rập) để phát hiện chỗ dùng cứng `left`/`right` thay vì họ `*Directional`.
+- **Kiểm tra thực tế trước release:** Tự động hóa không thay thế được trải nghiệm người dùng thật. Trước khi phát hành, bạn vẫn cần thử điều hướng bằng TalkBack (Android), VoiceOver (iOS/macOS), bàn phím ngoài trên web/desktop, và quét nhanh bằng Accessibility Scanner (Android), Accessibility Inspector (Xcode) hoặc Lighthouse (Chrome DevTools).
+
+Bài [Accessibility và bản địa hóa](/docs/kiem-thu-va-phat-hanh/accessibility-va-i18n/) hướng dẫn đầy đủ cấu hình `l10n.yaml` hiện hành (không còn dùng `synthetic-package` cũ đã bị gỡ), cách chỉnh `Semantics` và bộ widget test đi kèm.
+
+## Tooling cục bộ và ranh giới cổng CI
+
+Trước khi mở Pull Request, bạn nên chạy trên máy đúng chuỗi lệnh mà CI sẽ kiểm tra. Cách này giúp bắt lỗi format, lệch phiên bản gói phụ thuộc và lỗi test ngay tại máy thay vì chờ runner báo đỏ rồi mới sửa lại.
+
+Chuỗi bốn lệnh dưới đây đã được kiểm chứng thực tế trên **Flutter 3.50.1** và **Dart 3.14.0** (với dự án mẫu có sẵn `pubspec.lock`):
+
+```bash
+flutter pub get --enforce-lockfile
+dart format --output=none --set-exit-if-changed .
+flutter analyze
+flutter test
+```
+
+Mỗi lệnh gác một loại lỗi khác nhau:
+
+- `flutter pub get --enforce-lockfile` buộc quá trình lấy gói phải khớp đúng `pubspec.lock` đã commit trong Git. Nếu ai đó sửa `pubspec.yaml` mà quên cập nhật **lockfile** (tệp khóa phiên bản chính xác của toàn bộ gói phụ thuộc), lệnh sẽ dừng ngay thay vì âm thầm tải bản khác trên CI.
+- `dart format --output=none --set-exit-if-changed .` kiểm tra định dạng mã mà không tự sửa tệp, giúp diff của PR không bị nhiễu bởi khác biệt dấu cách.
+- `flutter analyze` chạy bộ phân tích tĩnh để chặn lỗi kiểu dữ liệu, cảnh báo null safety và các quy tắc lint.
+- `flutter test` chạy toàn bộ unit test và widget test (bao gồm cả test semantics, phóng chữ và đa ngôn ngữ bạn đã viết). Nếu dự án có sinh mã bản địa hóa bằng `gen_l10n`, hãy chạy `flutter gen-l10n` trước `flutter analyze` khi tệp `.arb` thay đổi.
+
+Khi đưa lên CI, mình khuyên tách dứt khoát hai loại pipeline ngay từ đầu:
+
+1. **PR gate (chạy trên mọi Pull Request):** Chỉ cần quyền đọc mã nguồn (`contents: read`), khóa cứng (**pin**) phiên bản Flutter, Dart và JDK để tránh build hôm nay xanh ngày mai đỏ vì runner tự nâng cấp, chạy chuỗi kiểm tra ở trên và **tuyệt đối không nạp bất kỳ khóa ký release nào**.
+2. **Release pipeline (chạy theo nhánh phát hành hoặc tag có bảo vệ):** Nạp cấu hình môi trường công khai qua `--dart-define-from-file` (ví dụ URL API của `staging` hoặc `prod`), kết hợp Android **flavors** / iOS **schemes** khi cần định danh gói và icon riêng, rồi mới giải mã keystore hoặc chứng chỉ Apple từ kho secret được bảo vệ và dọn sạch sau khi build.
+
+Một nguyên tắc không ngoại lệ: **`--dart-define` và `--dart-define-from-file` chỉ dành cho cấu hình công khai**, không bao giờ dùng để nhúng mật khẩu, khóa ký hay API secret vào bản build client vì mọi chuỗi biên dịch vào ứng dụng đều có thể bị trích xuất ngược. Chi tiết tách flavor, mẫu workflow GitHub Actions và cách bảo vệ secret nằm ở bài [Flavors và CI](/docs/kiem-thu-va-phat-hanh/flavors-va-ci/).
+
+## Chỉ dẫn phát hành cho mobile, web và desktop
+
+Cùng một mã nguồn Dart, nhưng khi bước sang lệnh `flutter build`, mỗi nền tảng đích có yêu cầu hệ điều hành máy build, cơ chế ký số và cách ứng phó sau phát hành rất khác nhau. Bảng dưới đây giúp bạn xác định ngay bài hướng dẫn phù hợp và điều kiện tối thiểu của máy build hoặc CI runner.
+
+| Nền tảng đích | Hệ điều hành máy build | Artifact chính | Ký số & kênh phân phối | Khả năng rollback sau phát hành | Đọc tiếp |
+| --- | --- | --- | --- | --- | --- |
+| **Android** | Linux, macOS hoặc Windows (có Android SDK & JDK tương thích) | `.aab` (Android App Bundle) qua `flutter build appbundle --release` | Ký bằng **upload key** (`.jks`); Google Play App Signing giữ app signing key; phát qua Internal Testing và Staged Rollout | Không thể hạ ngược phiên bản trên máy đã cài; chỉ tạm dừng rollout và đẩy bản vá có `versionCode` cao hơn | [Phát hành Android và iOS](/docs/kiem-thu-va-phat-hanh/release-mobile/) |
+| **iOS** | **Bắt buộc macOS** có Xcode | `.xcarchive` và `.ipa` qua `flutter build ipa --release` | Distribution Certificate + Provisioning Profile; kiểm tra qua Validate App, phát thử TestFlight và Phased Release | Tương tự Android: không rollback trực tiếp; tạm dừng Phased Release và nộp bản mới có build number cao hơn | [Phát hành Android và iOS](/docs/kiem-thu-va-phat-hanh/release-mobile/) |
+| **Web** | Linux, macOS hoặc Windows | Thư mục tĩnh `build/web` qua `flutter build web --release` | Không cần ký kho ứng dụng; triển khai lên static hosting / CDN kèm cấu hình HTTPS, cache và URL fallback | Triển khai lại artifact cũ nhanh, nhưng cần xử lý cache trình duyệt / service worker cẩn thận | [Triển khai web và đóng gói desktop](/docs/kiem-thu-va-phat-hanh/deploy-web-va-desktop/) |
+| **Desktop** (Windows / macOS / Linux) | **Khớp đúng OS đích** (Flutter không hỗ trợ cross-compile giữa Windows, macOS và Linux) | Bộ thực thi theo OS (`flutter build windows` / `macos` / `linux`) rồi đóng gói cài đặt (MSIX/installer, `.app`/`.dmg`/notarization, AppImage/Snap/Flatpak/DEB) | Chứng chỉ code signing theo từng OS (Windows Authenticode, Apple Developer ID + notarization trên macOS) hoặc kho ứng dụng OS | Phụ thuộc kênh phân phối và cơ chế tự cập nhật bạn chọn; cần giữ rõ artifact theo từng phiên bản | [Triển khai web và đóng gói desktop](/docs/kiem-thu-va-phat-hanh/deploy-web-va-desktop/) |
+
+Mình khuyên chốt **hai điều trước khi viết pipeline build**: đầu tiên là số nền tảng bạn thực sự có đủ máy/runner để kiểm thử trên thiết bị thật (đừng bật cả sáu nền tảng nếu bạn chưa có máy macOS cho iOS/macOS hay máy Windows để ký và cài thử bản Windows); thứ hai là quy ước lưu trữ tệp ký hiệu gỡ lỗi (**symbols**, sinh từ `--split-debug-info` khi bật `--obfuscate`) theo đúng cặp `version + build number` để sau này còn giải mã được stack trace khi người dùng báo crash.
+
+## Lỗi dễ gặp khi chuyển từ debug sang phát hành
+
+<Callout type="warn" title="Bản debug chạy xanh không đảm bảo bản release hoạt động giống hệt">
+  Chế độ debug dùng trình biên dịch JIT, giữ nguyên `assert(...)` và tự chèn một số quyền tiện gỡ lỗi (như quyền mạng để nối DevTools trên Android). Khi sang bản release biên dịch AOT kèm thu gọn mã, các lỗi thiếu quyền manifest, phụ thuộc vào `runtimeType.toString()` sau khi obfuscate hoặc thiếu khóa dịch mới bắt đầu lộ diện. Luôn chạy thử bản release (hoặc profile) trên thiết bị thật trước khi gửi lên kho ứng dụng.
+</Callout>
+
+- **Đẩy hết kiểm thử vào `integration_test` hoặc bỏ qua widget test:** Bộ test chạy quá chậm khiến cả nhóm tắt bớt trên PR, kết quả là lỗi hồi quy vẫn lọt vào nhánh chính. Hãy giữ unit + widget test nhanh cho mọi PR và dùng integration test có chọn lọc.
+- **Nhét API secret vào `--dart-define` hoặc commit `key.properties` / `.jks` / `.p12` vào Git:** Bí mật đã nằm trong lịch sử Git hoặc trong binary gửi tới thiết bị người dùng đều phải coi là đã lộ. Tách cấu hình công khai khỏi secret ký và giữ bí mật phía backend hoặc trong kho CI secret có phân quyền.
+- **Không pin phiên bản Flutter và toolchain trên CI:** Workflow dùng bản `latest` có thể tự vỡ giữa tuần chỉ vì runner vừa đổi phiên bản Xcode, JDK hoặc Flutter minor mới, ngay cả khi bạn không sửa dòng code nào.
+- **Để accessibility và đa ngôn ngữ tới sát ngày nộp bản:** Sửa hàng loạt màn hình bị tràn chữ ở `200%` hoặc đảo hướng RTL ở phút cuối gần như chắc chắn kéo chậm lịch phát hành. Đưa kiểm tra semantics, `TextScaler` và `gen_l10n` vào widget test từ đầu rẻ hơn rất nhiều.
+- **Giả định có thể build iOS hoặc mọi bản desktop từ một máy Linux duy nhất:** Apple yêu cầu macOS + Xcode cho iOS và macOS, còn Flutter desktop yêu cầu biên dịch trên đúng hệ điều hành đích. Lập kế hoạch runner CI theo đúng ma trận hệ điều hành ngay từ bước thiết kế.
+- **Tin rằng phát hành mobile có nút rollback tức thì như web:** Khi một bản Android hoặc iOS bị crash trên diện rộng, bạn chỉ có thể chặn người dùng mới nhận bản lỗi bằng cách tạm dừng staged rollout / phased release, rồi phải build và nộp một bản sửa có build number cao hơn. Vì vậy, kênh thử nghiệm nội bộ (Internal Testing, TestFlight) và mở rộng dần theo phần trăm là bước bảo vệ bắt buộc.
+
+## Bước tự kiểm trước khi cắt bản phát hành
+
+Trước khi xem là đã sẵn sàng cho một đợt release (hoặc trước khi chuyển sang nhóm [Gỡ lỗi và hiệu năng](/docs/xu-ly-su-co/)), bạn có thể rà nhanh sáu mốc sau trên chính dự án của mình:
+
+- [ ] **Cổng cục bộ chạy xanh hoàn toàn:** Bốn lệnh `flutter pub get --enforce-lockfile`, `dart format --output=none --set-exit-if-changed .`, `flutter analyze` và `flutter test` đều thoát với exit code `0`.
+- [ ] **Đúng lớp test cho đúng rủi ro:** Logic nghiệp vụ có unit test dùng `Fake`; màn hình chính có widget test kiểm tra cả tương tác, nhãn semantics và phóng chữ `200%`; các luồng sống còn có kế hoạch kiểm tra trên thiết bị hoặc môi trường đích.
+- [ ] **Môi trường và bí mật tách sạch:** Cấu hình `dev`/`staging`/`prod` không trộn dữ liệu thật khi thử nghiệm; không có tệp keystore, chứng chỉ hay secret nào nằm trong Git hoặc trong `--dart-define`.
+- [ ] **Kế hoạch build khớp hệ điều hành:** Bạn đã xác định rõ artifact đầu ra (`.aab`, `.ipa`, `build/web` hoặc gói desktop), máy/CI runner chạy đúng hệ điều hành tương ứng và quy ước tăng `version` / `build number`.
+- [ ] **Đã kiểm tra bản release ngoài chế độ debug:** Ứng dụng được cài và thử trực tiếp ở bản release trên ít nhất một thiết bị/trình duyệt đích (cùng bước thử nhanh TalkBack/VoiceOver hoặc bàn phím nếu giao diện thay đổi).
+- [ ] **Có đường cứu hộ khi lỗi nổ ra sau phát hành:** Bạn lưu trữ tệp symbols khớp phiên bản nếu bật `--obfuscate`, phát hành qua kênh thử nghiệm trước khi mở rộng dần, và biết nơi tra cứu cách chẩn đoán khi có lỗi hiệu năng hoặc lỗi build.
+
+## Tài liệu chính thức và bước tiếp theo
+
+Các trang tài liệu chính thức từ Flutter và Dart để đối chiếu cờ lệnh, chính sách nền tảng và thay đổi mới nhất theo phiên bản SDK bạn đang dùng:
+
+- [Testing Flutter apps (`docs.flutter.dev/testing/overview`)](https://docs.flutter.dev/testing/overview) — Tổng quan unit, widget và integration test trong Flutter.
+- [Accessibility (`docs.flutter.dev/ui/accessibility`)](https://docs.flutter.dev/ui/accessibility) và [Internationalizing Flutter apps (`docs.flutter.dev/ui/internationalization`)](https://docs.flutter.dev/ui/internationalization) — Hướng dẫn chính thức về Semantics, assistive technologies và pipeline `gen_l10n`.
+- [Set up Flutter flavors (`docs.flutter.dev/deployment/flavors`)](https://docs.flutter.dev/deployment/flavors) và [Continuous delivery with Flutter (`docs.flutter.dev/deployment/cd`)](https://docs.flutter.dev/deployment/cd) — Tách cấu hình môi trường và tự động hóa build/test trên CI.
+- [Build and release Android (`docs.flutter.dev/deployment/android`)](https://docs.flutter.dev/deployment/android), [iOS (`docs.flutter.dev/deployment/ios`)](https://docs.flutter.dev/deployment/ios), [Web (`docs.flutter.dev/deployment/web`)](https://docs.flutter.dev/deployment/web) và [Desktop support (`docs.flutter.dev/platform-integration/desktop`)](https://docs.flutter.dev/platform-integration/desktop) — Hướng dẫn đóng gói và yêu cầu hệ điều hành theo từng nền tảng.
+- [Flutter CLI reference (`docs.flutter.dev/reference/flutter-cli`)](https://docs.flutter.dev/reference/flutter-cli) và [Dart tool (`dart.dev/tools/dart-tool`)](https://dart.dev/tools/dart-tool) — Tra cứu nhanh cờ lệnh `flutter` và `dart`.
+
+Nếu bạn đi theo lộ trình từ đầu nhóm, hãy mở bài đầu tiên để xây bộ test nền tảng trước khi cấu hình CI và đóng gói. Khi bản build phát sinh lỗi Gradle, Xcode, layout hay giật khung hình trong quá trình chuẩn bị release, bạn có thể nhảy sang nhóm **Gỡ lỗi và hiệu năng** để khoanh vùng trực tiếp.
+
+<Cards>
+  <Card
+    title="Unit, widget và integration test"
+    href="/docs/kiem-thu-va-phat-hanh/unit-widget-integration-test/"
+    description="Bắt đầu bài đầu tiên trong nhóm: chọn lớp test theo rủi ro, viết Fake và nắm chắc Finder, pump và integration_test."
+  />
+  <Card
+    title="Flavors và CI"
+    href="/docs/kiem-thu-va-phat-hanh/flavors-va-ci/"
+    description="Tách môi trường dev/staging/prod, pin toolchain trên CI và bảo vệ bí mật ký bản build."
+  />
+  <Card
+    title="Phát hành Android và iOS"
+    href="/docs/kiem-thu-va-phat-hanh/release-mobile/"
+    description="Đi thẳng nhánh mobile: versioning, upload keystore, Xcode archive, TestFlight và giới hạn rollback."
+  />
+  <Card
+    title="Gỡ lỗi và hiệu năng"
+    href="/docs/xu-ly-su-co/"
+    description="Chẩn đoán lỗi DevTools, jank, bộ nhớ, layout và lỗi SDK/Gradle/Xcode khi bản build gặp sự cố."
+  />
+</Cards>

@@ -3,8 +3,1287 @@ title: "Jank và bộ nhớ"
 description: "Đo thời gian dựng frame, phát hiện cấp phát bất thường và rò rỉ bộ nhớ."
 ---
 
-Đo thời gian dựng frame, phát hiện cấp phát bất thường và rò rỉ bộ nhớ.
+Hình dung bạn vừa dựng xong một màn hình danh sách giao dịch có ảnh thu nhỏ và thanh tìm kiếm. Bạn chạy thử bằng `flutter run` trên máy ảo thấy cuộn bị khựng, còn biểu đồ bộ nhớ thì đi lên sau mỗi lần mở trang chi tiết. Rất nhiều người lúc này lập tức tối ưu theo cảm giác: rải `const` khắp nơi, bọc `RepaintBoundary` cho mọi thẻ, hoặc gọi `imageCache.clear()` liên tục — mà không biết ứng dụng đang nghẽn ở CPU, ở GPU, hay thực chất chỉ là cơ chế cache đang hoạt động bình thường.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Bài này cho bạn một quy trình phân loại có bằng chứng để tách rạch ròi **jank** (khung hình dựng quá hạn và bị rớt) khỏi **memory growth** (bộ nhớ tăng theo thời gian). Bạn sẽ biết cách đo đúng trong **profile mode trên thiết bị thật**, tính **frame budget theo refresh rate của màn hình đích**, xác định nghẽn nằm ở **UI thread hay Raster thread**, phân biệt **dao động GC / cache có trần với memory leak thật**, và kiểm tra lại ngay sau khi sửa bằng chính bài đo ban đầu.
+
+<Callout type="info" title="Phạm vi, kiến thức nền và môi trường kiểm chứng">
+  Bài này nối tiếp [Debug với Flutter DevTools](/docs/xu-ly-su-co/devtools/) và [Widget, Element và BuildContext](/docs/giao-dien/widget-tree/). Các đoạn mã Dart/Flutter và 8 test tự động ở cuối bài được kiểm chứng bằng `flutter analyze` và `flutter test` trên **Flutter 3.50.1 / Dart 3.14.0**. Từ Flutter 3.47 trở đi, dự án mới tạo bằng `flutter create` dùng `import 'package:material_ui/material_ui.dart';`; nếu dự án của bạn đang dùng Flutter bản cũ hơn, hãy đổi dòng đó thành `import 'package:flutter/material.dart';`.
 </Callout>
+
+## Mục lục
+
+- [Đo sai chế độ thì mọi kết luận đều sai](#đo-sai-chế-độ-thì-mọi-kết-luận-đều-sai)
+  - [Debug, profile và release khác nhau ở điểm nào?](#debug-profile-và-release-khác-nhau-ở-điểm-nào)
+  - [Khởi chạy profile mode và bật công cụ đo](#khởi-chạy-profile-mode-và-bật-công-cụ-đo)
+- [Frame budget phụ thuộc vào refresh rate của thiết bị](#frame-budget-phụ-thuộc-vào-refresh-rate-của-thiết-bị)
+  - [Ngân sách thời gian ở 60 Hz, 90 Hz và 120 Hz](#ngân-sách-thời-gian-ở-60-hz-90-hz-và-120-hz)
+  - [Khác biệt giữa rớt frame và tăng độ trễ do pipelining](#khác-biệt-giữa-rớt-frame-và-tăng-độ-trễ-do-pipelining)
+  - [Đọc refresh rate thật và ghi nhận FrameTiming bằng code](#đọc-refresh-rate-thật-và-ghi-nhận-frametiming-bằng-code)
+- [Phân loại jank bằng bằng chứng: UI thread hay Raster thread?](#phân-loại-jank-bằng-bằng-chứng-ui-thread-hay-raster-thread)
+  - [Đọc Performance Overlay và DevTools Performance View](#đọc-performance-overlay-và-devtools-performance-view)
+  - [Nghẽn UI thread: đừng gán mọi rebuild là jank](#nghẽn-ui-thread-đừng-gán-mọi-rebuild-là-jank)
+  - [Nghẽn Raster thread: UI xanh nhưng GPU đỏ](#nghẽn-raster-thread-ui-xanh-nhưng-gpu-đỏ)
+  - [Ví dụ sửa đồng thời nghẽn UI và saveLayer trên Raster](#ví-dụ-sửa-đồng-thời-nghẽn-ui-và-savelayer-trên-raster)
+- [Phân loại memory growth: dao động GC, cache có trần hay memory leak?](#phân-loại-memory-growth-dao-động-gc-cache-có-trần-hay-memory-leak)
+  - [Ba hình thái tăng bộ nhớ bạn cần tách riêng](#ba-hình-thái-tăng-bộ-nhớ-bạn-cần-tách-riêng)
+  - [Đọc đúng các chỉ số trong DevTools Memory View](#đọc-đúng-các-chỉ-số-trong-devtools-memory-view)
+  - [Quy trình bắt leak với Diff Snapshots và Trace Instances](#quy-trình-bắt-leak-với-diff-snapshots-và-trace-instances)
+  - [Giải phẫu retaining path từ một màn hình quên dọn dẹp](#giải-phẫu-retaining-path-từ-một-màn-hình-quên-dọn-dẹp)
+- [Kiểm tra lại ngay sau khi sửa](#kiểm-tra-lại-ngay-sau-khi-sửa)
+- [Lỗi dễ gặp khi chẩn đoán jank và bộ nhớ](#lỗi-dễ-gặp-khi-chẩn-đoán-jank-và-bộ-nhớ)
+- [Tự kiểm chứng bằng ví dụ chạy thật và widget test](#tự-kiểm-chứng-bằng-ví-dụ-chạy-thật-và-widget-test)
+  - [Mã nguồn đầy đủ và bộ test kiểm chứng 8 kịch bản](#mã-nguồn-đầy-đủ-và-bộ-test-kiểm-chứng-8-kịch-bản)
+  - [Checklist đo kiểm trên thiết bị thật](#checklist-đo-kiểm-trên-thiết-bị-thật)
+- [Tài liệu tham khảo và bài tiếp theo](#tài-liệu-tham-khảo-và-bài-tiếp-theo)
+
+## Đo sai chế độ thì mọi kết luận đều sai
+
+Nếu bạn mở app bằng `flutter run` mặc định rồi thấy màn hình giật, đừng vội sửa code. Ở chế độ debug, Flutter cố ý đánh đổi tốc độ thực thi để lấy hot reload và hàng loạt kiểm tra lỗi runtime. Mọi con số đo thời gian dựng frame bạn thấy trong debug mode đều không đại diện cho bản phát hành cuối cùng.
+
+Tương tự, máy ảo (Android Emulator hoặc iOS Simulator) chạy trên CPU/GPU máy tính thay vì phần cứng di động thật. Cách hệ điều hành lập lịch luồng, giải mã ảnh và quản lý bộ nhớ trên máy ảo khác xa điện thoại thật — đặc biệt là các dòng máy tầm trung mà người dùng cuối hay sử dụng. Vì vậy, **profile mode trên thiết bị thật** là điều kiện bắt buộc trước khi kết luận bất cứ thứ gì về jank.
+
+### Debug, profile và release khác nhau ở điểm nào?
+
+Flutter hỗ trợ ba chế độ build chính cho ứng dụng di động (xem [Flutter's build modes](https://docs.flutter.dev/testing/build-modes)):
+
+| Tiêu chí | `debug` (`flutter run`) | `profile` (`flutter run --profile`) | `release` (`flutter run --release`) |
+| --- | --- | --- | --- |
+| **Cách biên dịch (mobile)** | JIT (biên dịch lúc chạy) để hỗ trợ hot reload | AOT (biên dịch trước sang mã máy), gần tương đương release | AOT tối ưu tối đa tốc độ và dung lượng |
+| **Assert & kiểm tra debug** | Bật toàn bộ (tốn CPU đáng kể) | Tắt | Tắt |
+| **DevTools & tracing** | Kết nối đầy đủ (Debugger, Inspector, DevTools) | Bật vừa đủ service extensions và tracing cho Performance / Memory / CPU Profiler | Tắt hoàn toàn |
+| **Hỗ trợ máy ảo (emulator/simulator)** | Có | Không (Flutter chủ động chặn trên mobile emulator/simulator) | Không |
+| **Mục đích sử dụng** | Phát triển tính năng, đặt breakpoint, dùng Inspector | **Đo jank, đọc timeline, phân tích phân bổ bộ nhớ gần sát bản thật** | Phát hành tới người dùng cuối |
+
+<Callout type="warn" title="Ngoại lệ trên Flutter Web">
+  Theo tài liệu [Flutter's build modes](https://docs.flutter.dev/testing/build-modes), trên **web**, `flutter run --profile` biên dịch bằng `dart2js` (có tree shaking nhưng chưa minify) và **Flutter DevTools không thể kết nối vào bản web profile**. Khi đo hiệu năng Flutter Web, bạn dùng **Chrome DevTools** (tab Performance và Memory) trên bản profile hoặc release.
+</Callout>
+
+### Khởi chạy profile mode và bật công cụ đo
+
+Khi đo hiệu năng trên điện thoại Android hoặc iOS, hãy ưu tiên **thiết bị yếu nhất nằm trong nhóm máy mục tiêu của bạn**, vì một khung hình vừa kịp trên máy cao cấp rất dễ rớt trên máy tầm trung. Phiên lệnh dưới đây liệt kê quy trình khởi chạy chuẩn từ CLI (thay `<device-id>` bằng mã thiết bị thật trên máy bạn).
+
+```terminal-session
+title: Khởi chạy ứng dụng ở profile mode trên thiết bị thật
+description: Các lệnh mẫu dùng với Flutter CLI; không phải bản ghi đầu ra từ một thiết bị cụ thể.
+context:
+  kind: local
+  label: Flutter CLI
+  cwd: ~/projects/my_flutter_app
+steps:
+  - id: list-devices
+    title: Kiểm tra danh sách thiết bị đang kết nối
+    command: flutter devices
+    expected: Xác nhận thiết bị vật lý (Android hoặc iOS) xuất hiện cùng mã device-id; bỏ qua các emulator và simulator.
+  - id: run-profile
+    title: Chạy ứng dụng ở profile mode
+    command: flutter run --profile -d <device-id>
+    warning: Không bỏ cờ --profile. Chạy flutter run mặc định sẽ vào debug mode và làm sai lệch thời gian dựng frame.
+    expected: Ứng dụng mở trên thiết bị thật ở chế độ AOT, tắt assert và in ra liên kết Flutter DevTools. Bấm phím P trong terminal (hoặc nút Performance Overlay trên DevTools) để bật lớp phủ theo dõi frame.
+  - id: trace-file
+    title: Tùy chọn ghi timeline trace ra file Perfetto
+    command: flutter run --profile -d <device-id> --trace-to-file=trace.binpb
+    expected: Lưu timeline trace dưới định dạng protobuf của Perfetto (trace.binpb) để đối chiếu hoặc mở lại sau phiên đo.
+```
+
+Ngoài CLI, bạn cũng có thể chọn chế độ profile ngay trong IDE: với VS Code, thêm `"flutterMode": "profile"` vào cấu hình trong `.vscode/launch.json` (nhớ đổi lại về `debug` sau khi đo xong); với Android Studio, dùng menu **Run > Flutter Run 'main.dart' in Profile Mode**.
+
+## Frame budget phụ thuộc vào refresh rate của thiết bị
+
+Nhiều bài viết cũ chốt cứng một câu: *"Mỗi frame trong Flutter phải xong dưới 16 ms."* Quy tắc đó chỉ đúng trên màn hình **60 Hz**. Điện thoại ngày nay phổ biến ở mức **90 Hz** và **120 Hz** (thậm chí màn hình LTPO thay đổi tần số quét linh hoạt). Nếu bạn vẫn lấy 16 ms làm chuẩn cho màn hình 120 Hz, bạn sẽ bỏ sót hàng loạt frame bị rớt.
+
+### Ngân sách thời gian ở 60 Hz, 90 Hz và 120 Hz
+
+**Refresh rate** (tần số quét, đơn vị Hz) là số lần màn hình làm mới hình ảnh mỗi giây, đồng bộ theo tín hiệu phần cứng **vsync** (vertical synchronization). **Frame budget** (ngân sách thời gian cho mỗi khung hình) được tính thẳng từ công thức:
+
+`frame budget (ms) = 1000 / refresh rate (Hz)`
+
+| Refresh rate màn hình | Frame budget mỗi nhịp vsync | Mốc cần nhắm nếu muốn cả UI + Raster xong trong cùng 1 nhịp |
+| --- | --- | --- |
+| **60 Hz** | `~16.67 ms` (`16.667 µs`) | Tổng `build + raster <= 16.67 ms` (thường nhắm dưới `~8 ms` mỗi bên) |
+| **90 Hz** | `~11.11 ms` (`11.111 µs`) | Tổng `build + raster <= 11.11 ms` |
+| **120 Hz** | `~8.33 ms` (`8.333 µs`) | Tổng `build + raster <= 8.33 ms` |
+
+Chỉ cần nhìn bảng này, bạn sẽ thấy ngay một hệ quả quan trọng: một khung hình mất `10 ms` ở UI thread sẽ **chạy êm trên máy 60 Hz**, nhưng **chắc chắn bị rớt frame trên máy 120 Hz** vì đã vượt mốc `8.33 ms`. Con số đánh giá jank vì thế không bao giờ tách rời khỏi refresh rate của màn hình đang đo.
+
+### Khác biệt giữa rớt frame và tăng độ trễ do pipelining
+
+Flutter dựng mỗi khung hình qua hai luồng chính chạy nối tiếp dạng đường ống (**pipelining**):
+
+- **UI thread** chạy mã Dart (framework + code ứng dụng) để thực hiện `build`, `layout`, `paint` và tạo ra **layer tree** (cây mô tả các lệnh vẽ không phụ thuộc phần cứng).
+- **Raster thread** (trước đây hay gọi là GPU thread, dù bản thân luồng này chạy trên CPU) nhận layer tree đó, trao đổi với thư viện đồ họa (Impeller hoặc Skia) và đẩy lệnh sang GPU để xuất pixel ra màn hình.
+
+Vì hai luồng chạy độc lập, trên màn hình 60 Hz, mỗi luồng có tối đa `~16.67 ms` để tránh **rớt frame** (missed frame). Tuy nhiên, tài liệu API [`SchedulerBinding.addTimingsCallback`](https://api.flutter.dev/flutter/scheduler/SchedulerBinding/addTimingsCallback.html) chỉ ra một trường hợp tinh tế hơn: giả sử `buildDuration = 10 ms` và `rasterDuration = 10 ms`. Cả hai luồng đều dưới `16.67 ms` nên animation không bị giật cục, nhưng tổng thời gian đi hết một khung hình (`totalSpan = 20 ms`) đã vượt `16.67 ms`. Lúc này engine phải gối khung hình sang nhịp sau — màn hình trông vẫn mượt, nhưng người dùng cảm thấy **chạm bị trễ hơn một nhịp** (input latency cao hơn).
+
+Biểu đồ thời gian minh họa dưới đây mô tả tình huống ngược lại: một frame trên màn hình 60 Hz bị **rớt thật sự** vì riêng UI thread đã vượt mốc `16.67 ms`, khiến Raster thread phải chờ nhận layer tree muộn.
+
+```span-waterfall
+title: Minh họa một khung hình vượt ngân sách 16.67 ms trên màn hình 60 Hz
+unit: ms
+provenance:
+  kind: illustrative
+  description: Dữ liệu tổng hợp để minh họa cách đọc buildDuration, rasterDuration và totalSpan so với mốc 16.67 ms ở 60 Hz; không phải trace đo từ thiết bị thật.
+spans:
+  - id: budget-60hz
+    name: Ngân sách 1 nhịp vsync (60 Hz)
+    service: display
+    start: 0
+    duration: 16.67
+    status: ok
+    attributes: '{"display.refresh_rate_hz":60,"display.budget_ms":16.67}'
+  - id: ui-total
+    name: UI thread (buildDuration)
+    service: ui-thread
+    start: 0
+    duration: 19.4
+    status: error
+    attributes: '{"frame.missed":true,"cause":"buildDuration vượt 16.67 ms"}'
+  - id: ui-build
+    parent: ui-total
+    name: Widget build + xử lý đồng bộ nặng
+    service: ui-thread
+    start: 0.4
+    duration: 13.8
+    status: error
+  - id: ui-layout
+    parent: ui-total
+    name: Layout
+    service: ui-thread
+    start: 14.2
+    duration: 2.9
+    status: ok
+  - id: ui-paint
+    parent: ui-total
+    name: Paint -> xuất Layer tree
+    service: ui-thread
+    start: 17.1
+    duration: 2.3
+    status: ok
+  - id: raster-total
+    name: Raster thread (rasterDuration)
+    service: raster-thread
+    start: 19.4
+    duration: 5.2
+    status: ok
+    attributes: '{"frame.total_span_ms":24.6,"note":"raster dưới budget nhưng bắt đầu muộn do chờ UI"}'
+```
+
+Nhìn vào biểu đồ trên, dù `rasterDuration` chỉ `5.2 ms` (dưới xa mốc `16.67 ms`), toàn bộ khung hình vẫn bị rớt vì `buildDuration` kéo dài `19.4 ms`. Nếu bạn vội đi tối ưu GPU hay bọc `RepaintBoundary` trong tình huống này, thời gian UI vẫn giữ nguyên và jank không hề biến mất.
+
+### Đọc refresh rate thật và ghi nhận FrameTiming bằng code
+
+Thay vì giả định 60 Hz, bạn có thể đọc trực tiếp tần số quét của màn hình hiện tại qua `View.of(context).display.refreshRate` và đăng ký nhận `FrameTiming` từ engine qua `SchedulerBinding.instance.addTimingsCallback`. Trong chế độ debug và profile, engine gửi batch `FrameTiming` khoảng mỗi `100 ms`; ở release mode là khoảng mỗi `1 giây` (và khi không có callback nào đăng ký ở release, cơ chế theo dõi này gần như không tốn overhead).
+
+Đoạn mã dưới đây cho thấy hàm phân loại frame động theo refresh rate và widget quan sát vòng đời gọn gàng, luôn gọi `removeTimingsCallback` trong `dispose()`:
+
+```dart
+import 'package:flutter/scheduler.dart';
+import 'package:material_ui/material_ui.dart';
+
+enum FrameClassification {
+  ok,
+  pipelinedHighLatency,
+  uiJank,
+  rasterJank,
+  bothJank,
+}
+
+Duration frameBudgetForRefreshRate(double refreshRateHz) {
+  final effectiveHz = refreshRateHz > 0 ? refreshRateHz : 60.0;
+  return Duration(microseconds: (1000000 / effectiveHz).round());
+}
+
+FrameClassification classifyFrame({
+  required Duration buildDuration,
+  required Duration rasterDuration,
+  required Duration totalSpan,
+  required double refreshRateHz,
+}) {
+  final budget = frameBudgetForRefreshRate(refreshRateHz);
+  final uiOver = buildDuration > budget;
+  final rasterOver = rasterDuration > budget;
+
+  if (uiOver && rasterOver) return FrameClassification.bothJank;
+  if (uiOver) return FrameClassification.uiJank;
+  if (rasterOver) return FrameClassification.rasterJank;
+  if (totalSpan > budget) return FrameClassification.pipelinedHighLatency;
+  return FrameClassification.ok;
+}
+
+class FrameTimingObserver extends StatefulWidget {
+  const FrameTimingObserver({
+    super.key,
+    required this.onReport,
+    required this.child,
+  });
+
+  final void Function(List<FrameTiming> timings, double refreshRateHz) onReport;
+  final Widget child;
+
+  @override
+  State<FrameTimingObserver> createState() => _FrameTimingObserverState();
+}
+
+class _FrameTimingObserverState extends State<FrameTimingObserver> {
+  double _refreshRateHz = 60.0;
+
+  @override
+  void initState() {
+    super.initState();
+    SchedulerBinding.instance.addTimingsCallback(_handleTimings);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _refreshRateHz = View.of(context).display.refreshRate;
+  }
+
+  void _handleTimings(List<FrameTiming> timings) {
+    widget.onReport(timings, _refreshRateHz);
+  }
+
+  @override
+  void dispose() {
+    SchedulerBinding.instance.removeTimingsCallback(_handleTimings);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+```
+
+Nói ngắn gọn: hãy để refresh rate của chính thiết bị quyết định ngưỡng cảnh báo, và đừng quên gỡ `removeTimingsCallback` khi widget bị hủy để tránh tự tạo ra một memory leak từ chính công cụ đo.
+
+## Phân loại jank bằng bằng chứng: UI thread hay Raster thread?
+
+Khi đã chạy đúng **profile mode trên máy thật**, bước tiếp theo là tách nguyên nhân jank bằng bằng chứng trực tiếp từ Performance Overlay và DevTools Performance View. Sơ đồ quyết định dưới đây cho bạn đúng thứ tự cần kiểm tra thay vì sửa mò.
+
+```d2 title="Quy trình phân loại jank dựa trên bằng chứng trong profile mode"
+direction: down
+
+start: "Thấy giật/khựng khi thao tác"
+mode: "Đang chạy profile mode\ntrên thiết bị thật?" {
+  shape: diamond
+}
+fix_mode: "Chuyển sang flutter run --profile\ntrên máy thật rồi tái hiện lại"
+overlay: "Mở Performance Overlay\nvà DevTools Performance View"
+check_bars: "Cột đỏ nằm ở luồng nào?" {
+  shape: diamond
+}
+no_jank: "Cả hai đều dưới budget\n-> Kiểm tra input latency (totalSpan)\nhoặc nút cổ chai I/O, không phải jank vẽ"
+ui_path: "Đỏ ở UI (hoặc đỏ cả hai)\n-> Luôn xử lý UI thread trước"
+raster_path: "UI xanh, chỉ đỏ ở Raster (GPU)"
+
+ui_tools: "Bật Frame analysis + Timeline\n(Track Widget Builds / Layouts)\n+ CPU Profiler"
+ui_causes: "Lọc/parse nặng trong build(),\nsetState() quá cao, eager list,\nhoặc intrinsic layout 2 lượt"
+
+raster_tools: "Xem cột đỏ sẫm (shader)?\nDùng More debugging options\ntắt thử Clip / Opacity / Physical Shape"
+raster_causes: "saveLayer() thừa, Opacity/Clip nặng,\nshadow dày, ảnh giải mã quá cỡ,\nhoặc shader compile (khi chạy Skia)"
+
+retest: "Sửa đúng 1 nguyên nhân\n-> Đo lại trên cùng thiết bị & kịch bản"
+
+start -> mode
+mode -> fix_mode: Không
+fix_mode -> overlay
+mode -> overlay: Có
+overlay -> check_bars
+check_bars -> no_jank: Không có cột đỏ
+check_bars -> ui_path: Đỏ UI / Đỏ cả hai
+check_bars -> raster_path: Chỉ đỏ Raster
+ui_path -> ui_tools -> ui_causes -> retest
+raster_path -> raster_tools -> raster_causes -> retest
+```
+
+### Đọc Performance Overlay và DevTools Performance View
+
+**Performance Overlay** vẽ trực tiếp hai biểu đồ thanh lên trên ứng dụng bằng chính Flutter engine (nên ảnh hưởng rất nhỏ tới hiệu năng đo), mỗi biểu đồ hiển thị tối đa 300 khung hình gần nhất:
+
+- **Biểu đồ trên (ghi nhãn GPU):** thời gian xử lý của **Raster thread**.
+- **Biểu đồ dưới (UI):** thời gian xử lý của **UI thread**.
+- Các vạch ngang màu trắng đánh dấu bội số ngân sách frame; bất kỳ cột nào chuyển sang **màu đỏ** đều là khung hình vượt hạn.
+
+Một quy tắc rất quan trọng từ [tài liệu profiling chính thức của Flutter](https://docs.flutter.dev/perf/ui-performance): **khi cả hai biểu đồ đều hiện vạch đỏ, hãy luôn điều tra UI thread trước.** Lý do rất thực tế: mã Dart trên UI thread quyết định cấu trúc layer tree gửi xuống Raster, nên dọn gọn nguyên nhân ở UI thường kéo theo tải Raster giảm đáng kể.
+
+Sau khi xác nhận luồng bị đỏ bằng overlay, chuyển sang **DevTools → Performance view**:
+
+1. Chọn một cột đỏ trên **Flutter frames chart**.
+2. Xem tab **Frame analysis** ngay phía dưới: DevTools tự động phân tách thời gian của frame đó và đưa ra gợi ý nếu phát hiện thao tác đắt tiền (ví dụ `saveLayer` hoặc shader compilation).
+3. Chuyển sang tab **Timeline events** để xem chính xác hàm/giai đoạn nào chiếm thời gian lớn nhất. Nếu cần nhìn tên từng widget cụ thể, mở menu **Enhance Tracing** và bật có chọn lọc **Track Widget Builds**, **Track Layouts** hoặc **Track Paints**.
+
+<Callout type="warn" title="Tắt Enhance Tracing trước khi đo lại baseline">
+  Các cờ `Track Widget Builds`, `Track Layouts` và `Track Paints` tự ghi thêm rất nhiều sự kiện timeline cho mọi widget và render object. Hãy bật chúng để **tìm thủ phạm**, rồi **tắt đi** khi ghi nhận số liệu trước–sau để không bị sai lệch bởi chính chi phí tracing.
+</Callout>
+
+### Nghẽn UI thread: đừng gán mọi rebuild là jank
+
+Một hiểu lầm rất phổ biến khi đọc bài về tối ưu Flutter là thấy widget gọi lại `build()` liền coi đó là lỗi hiệu năng. Trên thực tế, `Widget` trong Flutter chỉ là những object cấu hình nhẹ, bất biến, được thiết kế để tạo mới và bỏ đi cực nhanh; phần đắt tiền là `Element` và `RenderObject` đứng phía sau, vốn được Flutter tái sử dụng khi kiểu widget và `Key` không đổi.
+
+Nếu bạn bấm một nút, `build()` chạy lại trên một nhánh 20 widget nhưng cả pha UI chỉ mất vài phần nghìn giây và nằm gọn trong frame budget trên thiết bị mục tiêu ở profile mode, thì **đó không phải là jank**. Đừng hy sinh tính dễ đọc của code chỉ để giảm từ 2 lần rebuild xuống 1 lần khi chưa có bằng chứng khung hình vượt hạn.
+
+Ngược lại, nghẽn UI thread thật sự thường rơi vào bốn nhóm nguyên nhân rõ ràng:
+
+- **Tính toán CPU-bound đồng bộ trên UI isolate:** Ví dụ chạy `jsonDecode` cho payload lớn, lọc/sắp xếp danh sách hàng chục nghìn phần tử ngay bên trong `build()` hoặc callback nhấn nút. Cách xử lý là tách dữ liệu đã tính ra khỏi `build()` (chỉ tính lại khi đầu vào đổi), hoặc đẩy tác vụ nặng sang worker isolate bằng `Isolate.run` — xem chi tiết tại [Isolates và tác vụ CPU-bound](/docs/dart/isolates/).
+- **Đặt `setState()` quá cao trên cây kết hợp với subtree nặng:** Khi `setState()` nằm ở widget gốc của cả màn hình, toàn bộ nhánh con phải duyệt lại. Hãy đẩy trạng thái thay đổi thường xuyên xuống widget lá nhỏ hơn, dùng `ValueListenableBuilder` hoặc tham số `child` trong `AnimatedBuilder` để giữ nguyên nhánh tĩnh.
+- **Dựng trước toàn bộ danh sách dài (eager build):** Dùng `Column` trong `SingleChildScrollView`, `ListView(children: ...)` hoặc `shrinkWrap: true` cho danh sách hàng trăm mục làm UI thread dựng hết mọi phần tử ngay một khung hình. Đổi sang `ListView.builder` hoặc `CustomScrollView` với slivers như đã phân tích ở [Danh sách cuộn và slivers](/docs/giao-dien/scrolling-va-slivers/).
+- **Intrinsic layout pass (đo kích thước 2 lượt):** Một số widget như `IntrinsicHeight` hay `IntrinsicWidth` buộc Flutter phải hỏi kích thước nội tại của toàn bộ con trước rồi mới layout lượt thứ hai. Khi bật **Track Layouts** trong DevTools, bạn sẽ thấy các sự kiện mang nhãn `$runtimeType intrinsics` — tránh dùng chúng bên trong danh sách hoặc lưới dài, thay bằng kích thước cố định (`itemExtent`, `SizedBox`) nếu thiết kế cho phép.
+
+### Nghẽn Raster thread: UI xanh nhưng GPU đỏ
+
+Có những màn hình dựng layer tree rất nhẹ (UI xanh hoàn toàn), nhưng thanh GPU trên Performance Overlay vẫn vọt đỏ. Lúc này vấn đề nằm ở độ phức tạp đồ họa của khung cảnh bạn vừa giao cho Raster thread vẽ:
+
+- **`saveLayer()` tốn kém:** Khi gọi `Canvas.saveLayer()`, GPU phải cấp phát một vùng đệm ngoài màn hình (offscreen buffer) và chuyển đổi render target qua lại — thao tác rất đắt trên GPU di động. Bạn có thể vô tình kích hoạt `saveLayer()` mà không hề gọi trực tiếp, chẳng hạn qua widget `Opacity` bọc một cụm nhiều widget, `Clip.antiAliasWithSaveLayer`, `ShaderMask`, hoặc `ColorFilter`.
+- **Clipping và shadow dày đặc trong danh sách cuộn:** Clip mặc định là `Clip.none` (rẻ nhất). Nếu bạn chỉ cần bo góc một thẻ đơn giản, dùng `BoxDecoration(borderRadius: ...)` rẻ hơn nhiều so với bọc `ClipRRect` có `saveLayer`.
+- **Shader compilation jank (cột đỏ sẫm ở lần xuất hiện đầu tiên):** Khi một hiệu ứng đổ bóng/blur được vẽ lần đầu trên **Skia**, GPU có thể phải biên dịch shader ngay trong runtime, tạo ra một khung hình đỏ sẫm trên Frames chart. Từ các bản Flutter hiện đại, **Impeller** biên dịch sẵn shader lúc build và đã là renderer duy nhất trên iOS, bật mặc định trên Android API 29+ (máy Android cũ hơn hoặc không hỗ trợ Vulkan sẽ fallback về OpenGL) cũng như desktop từ Flutter 3.47; riêng Flutter Web hiện vẫn dùng Skia. Nếu bạn thấy cột đỏ sẫm lặp lại ở lần mở đầu tiên, hãy kiểm tra xem thiết bị thử nghiệm có đang chạy trên đường fallback Skia hay không.
+
+Để khoanh vùng nhanh nguyên nhân trên Raster thread mà chưa cần sửa code, hãy mở **DevTools → Performance → More debugging options** và tắt tạm từng mục một rồi lặp lại thao tác gây giật:
+
+1. Tắt **Render Clip layers**: nếu thời gian Raster tụt mạnh, màn hình đang clip quá mức.
+2. Tắt **Render Opacity layers**: nếu Raster giảm rõ rệt, hãy tìm các widget `Opacity` bọc cụm lớn.
+3. Tắt **Render Physical Shape layers**: nếu Raster giảm rõ rệt, vấn đề đến từ quá nhiều đổ bóng / elevation phức tạp.
+
+Khi đã xác định một vùng nhỏ vẽ lại liên tục (ví dụ thanh tiến độ đang chạy) nằm đè trên một nền tĩnh phức tạp, bạn có thể cân nhắc bọc vùng động đó bằng `RepaintBoundary` để cách ly vùng vẽ lại. Tuy nhiên, **đừng bọc `RepaintBoundary` theo quán tính cho mọi phần tử trong danh sách**: mỗi boundary giữ thêm bộ đệm layer trong bộ nhớ đồ họa và có thể phản tác dụng nếu bên trong nó vẫn đổi liên tục.
+
+### Ví dụ sửa đồng thời nghẽn UI và saveLayer trên Raster
+
+Xét một màn hình lọc danh sách đơn giản có thêm nút chuyển chế độ hiển thị gọn/đầy đủ (`_compact`). Bản viết vội ban đầu dính cả hai lỗi: đặt thao tác lọc + sắp xếp ngay trong `build()` (nên mỗi lần bấm đổi `_compact` cũng chạy lại toàn bộ lọc/sắp xếp), đồng thời bọc từng thẻ trong `Opacity` và `ClipRRect(clipBehavior: Clip.antiAliasWithSaveLayer)` khiến Raster thread phải gọi `saveLayer()` cho từng dòng.
+
+Khung so sánh dưới đây chỉ rõ đúng phần thay đổi để tách tính toán khỏi `build()` và bỏ hai lớp `saveLayer()` thừa:
+
+```code-diff
+title: Tách lọc/sắp xếp khỏi build() và bỏ saveLayer() thừa trên từng thẻ
+language: dart
+view: split
+before:
+  label: Chưa tối ưu
+  code: |-
+    class _UnoptimizedFilterViewState extends State<UnoptimizedFilterView> {
+      String _query = '';
+      bool _compact = false;
+
+      @override
+      Widget build(BuildContext context) {
+        widget.onCompute();
+        final filtered = widget.items
+            .where((item) => item.toLowerCase().contains(_query.toLowerCase()))
+            .toList()
+          ..sort();
+
+        return Column(
+          children: [
+            Row(
+              children: [
+                TextButton(
+                  onPressed: () => setState(() => _compact = !_compact),
+                  child: Text(_compact ? 'Chế độ đầy đủ' : 'Chế độ gọn'),
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _query = 'a'),
+                  child: const Text('Lọc chữ a'),
+                ),
+              ],
+            ),
+            Expanded(
+              child: ListView.builder(
+                itemCount: filtered.length,
+                itemBuilder: (context, index) {
+                  return Opacity(
+                    opacity: _compact ? 0.85 : 1.0,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      clipBehavior: Clip.antiAliasWithSaveLayer,
+                      child: ColoredBox(
+                        color: Colors.blueGrey.shade50,
+                        child: ListTile(title: Text(filtered[index])),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        );
+      }
+    }
+after:
+  label: Sau khi tách tính toán và bỏ saveLayer
+  code: |-
+    class _OptimizedFilterViewState extends State<OptimizedFilterView> {
+      String _query = '';
+      bool _compact = false;
+      late List<String> _filtered;
+
+      @override
+      void initState() {
+        super.initState();
+        _filtered = _recompute();
+      }
+
+      @override
+      void didUpdateWidget(covariant OptimizedFilterView oldWidget) {
+        super.didUpdateWidget(oldWidget);
+        if (oldWidget.items != widget.items) {
+          _filtered = _recompute();
+        }
+      }
+
+      List<String> _recompute() {
+        widget.onCompute();
+        final normalized = _query.toLowerCase();
+        return widget.items
+            .where((item) => item.toLowerCase().contains(normalized))
+            .toList()
+          ..sort();
+      }
+
+      void _updateQuery(String next) {
+        if (_query == next) return;
+        setState(() {
+          _query = next;
+          _filtered = _recompute();
+        });
+      }
+
+      @override
+      Widget build(BuildContext context) {
+        final surfaceColor = Colors.blueGrey.shade50.withValues(
+          alpha: _compact ? 0.85 : 1.0,
+        );
+
+        return Column(
+          children: [
+            Row(
+              children: [
+                TextButton(
+                  onPressed: () => setState(() => _compact = !_compact),
+                  child: Text(_compact ? 'Chế độ đầy đủ' : 'Chế độ gọn'),
+                ),
+                TextButton(
+                  onPressed: () => _updateQuery('a'),
+                  child: const Text('Lọc chữ a'),
+                ),
+              ],
+            ),
+            Expanded(
+              child: ListView.builder(
+                itemCount: _filtered.length,
+                itemBuilder: (context, index) {
+                  return DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: surfaceColor,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: ListTile(title: Text(_filtered[index])),
+                  );
+                },
+              ),
+            ),
+          ],
+        );
+      }
+    }
+```
+
+Có hai chi tiết nhỏ đáng lưu ý trong bản sửa này:
+
+1. **Đánh đổi giữa bộ nhớ trạng thái và CPU trong `build()`:** Lưu `_filtered` trong `State` giúp việc bật/tắt `_compact` không bao giờ chạy lại lọc và sắp xếp, nhưng đổi lại bạn phải cập nhật `_filtered` trong cả `initState()`, `didUpdateWidget()` (khi `widget.items` thay đổi từ cha) và `_updateQuery()`. Nếu danh sách chỉ có vài phần tử cố định, sự đánh đổi này không đáng; khi danh sách lớn hoặc hàm lọc nặng, lợi ích trên UI thread mới rõ rệt (và nếu danh sách lên tới hàng chục nghìn phần tử, bạn cần đẩy bước lọc sang `Isolate.run`).
+2. **Đổi alpha trực tiếp trên màu nền thay vì bọc `Opacity`:** Cách này tránh được `saveLayer()`, nhưng lưu ý nó chỉ đổi độ mờ của màu nền `DecoratedBox`, không làm mờ chữ bên trong như `Opacity` bọc cả cụm. Nếu thiết kế thật sự yêu cầu làm mờ đều nhiều lớp chồng nhau, hãy cân nhắc `AnimatedOpacity` khi đang animate hoặc chỉnh màu trực tiếp cho từng thành phần thay vì bọc `Opacity` toàn khối.
+
+## Phân loại memory growth: dao động GC, cache có trần hay memory leak?
+
+Chuyển sang nửa thứ hai của bài toán: bạn mở DevTools → Memory view và thấy đường bộ nhớ nhích lên khi dùng app. Phản xạ quen thuộc nhất là kết luận "bị leak rồi!" — nhưng thực tế có tới **ba hình thái tăng bộ nhớ hoàn toàn khác nhau**, và chỉ một trong số đó là memory leak.
+
+### Ba hình thái tăng bộ nhớ bạn cần tách riêng
+
+Hãy đối chiếu hành vi bộ nhớ qua một vòng thao tác khép kín (ví dụ: mở màn hình chi tiết, cuộn xem ảnh, rồi quay về màn hình chính và bấm **GC** trong DevTools):
+
+| Hình thái | Hình dạng trên biểu đồ theo thời gian | Sau khi đóng màn hình + bấm GC | Nguyên nhân thực chất | Hướng xử lý đúng |
+| --- | --- | --- | --- | --- |
+| **Dao động GC bình thường (sawtooth)** | Tăng từng đoạn ngắn rồi tụt xuống đều đặn thành hình răng cưa | Tụt về gần đúng mức nền ban đầu | Dart VM cấp phát object tạm trên heap, GC (Garbage Collector) thu hồi khi object trở nên *unreachable* (không còn tham chiếu từ root) | Không phải lỗi. Chỉ tối ưu nếu cấp phát quá dồn dập trong 1 frame gây GC pause làm giật UI (GC churn). |
+| **Cache có trần & Memory bloat** | Tăng dần khi mở dữ liệu mới, rồi **đi ngang (plateau)** ở một ngưỡng ổn định | Không tụt về 0 ngay vì cache giữ lại để dùng lần sau, nhưng lặp lại cùng thao tác thì **không tăng thêm vô hạn** | Bộ đệm chủ động như `ImageCache`, hoặc **memory bloat** (dùng nhiều RAM hơn mức cần thiết, ví dụ giải mã ảnh 4K cho khung 120×120 px) | Không xóa cache mù quáng. Giảm bloat bằng `cacheWidth` / `cacheHeight` cho ảnh hoặc giới hạn kích thước cache hợp lý. |
+| **Memory leak thật** | **Tăng đơn điệu theo từng bậc thang** sau mỗi vòng lặp thao tác | Không hồi về mức nền; lặp N lần thì số instance sống của class đích tăng tương ứng N lần | Còn đường tham chiếu sống (**retaining path**) từ root giữ object không cho GC thu hồi | Bắt bằng **Diff Snapshots**, lần theo **Retaining Path** và cắt tham chiếu (cancel subscription, remove listener, gọi `dispose()`, không nhốt `BuildContext` trong closure sống lâu). |
+
+Một ví dụ kinh điển của **cache có trần** ngay trong Flutter là [`ImageCache`](https://api.flutter.dev/flutter/painting/ImageCache-class.html) toàn cục (`PaintingBinding.instance.imageCache`). Kiểm tra trực tiếp trong mã nguồn Flutter SDK (`packages/flutter/lib/src/painting/image_cache.dart`), mặc định bộ đệm LRU này giữ tối đa **1.000 ảnh** (`maximumSize = 1000`) và **100 MiB** (`maximumSizeBytes = 100 << 20`). Khi bạn cuộn qua hàng chục bức ảnh mới, bộ nhớ Native tăng lên tới gần trần 100 MiB rồi dừng lại — đó là cache đang làm đúng việc của nó, không phải memory leak.
+
+Tuy nhiên, nếu bạn hiển thị ảnh gốc độ phân giải 4K trong một ô avatar nhỏ mà không giới hạn kích thước giải mã, app đang rơi vào **memory bloat**: chỉ vài tấm ảnh đã ngốn hàng chục MB RAM. Trong trường hợp đó, truyền `cacheWidth` hoặc `cacheHeight` cho `Image.network`, `Image.asset`, `Image.file`, hoặc `Image.memory` sẽ buộc engine giải mã ảnh ở đúng kích thước nhỏ hơn trước khi đưa vào `ImageCache`:
+
+```dart
+Image.network(
+  thumbnailUrl,
+  width: 96,
+  height: 96,
+  fit: BoxFit.cover,
+  // Flutter 3.50 hỗ trợ useLogicalCacheSize: true để truyền thẳng kích thước logical pixel;
+  // trên bản Flutter cũ hơn, nhân kích thước logical với MediaQuery.devicePixelRatioOf(context).
+  cacheWidth: 96,
+  cacheHeight: 96,
+  useLogicalCacheSize: true,
+)
+```
+
+Lưu ý theo tài liệu `Image.network` trong Flutter SDK: trên **Flutter Web**, `cacheWidth` và `cacheHeight` bị bỏ qua vì trình duyệt tự đảm nhận việc giải mã ảnh.
+
+### Đọc đúng các chỉ số trong DevTools Memory View
+
+Khi mở biểu đồ trên **DevTools → Memory**, đừng chỉ nhìn một đường duy nhất. Mỗi chỉ số trả lời một câu hỏi khác nhau (đối chiếu theo [Use the Memory view](https://docs.flutter.dev/tools/devtools/memory)):
+
+- **Dart/Flutter Heap (Used) và Allocated:** Bộ nhớ cho các đối tượng Dart (Widget, State, Model, List, String…) nằm trong heap của Dart VM. `Allocated` là dung lượng heap mà VM đã xin sẵn (thường nhỉnh hơn `Used`).
+- **Dart/Flutter Native (External):** Bộ nhớ nằm **ngoài** Dart heap nhưng vẫn thuộc tổng dấu chân bộ nhớ của ứng dụng, ví dụ ảnh đã giải mã hoặc dữ liệu đọc từ file native được bọc qua finalizer. Nếu biểu đồ này tăng vọt khi cuộn danh sách ảnh, thủ phạm thường là ảnh giải mã quá lớn hoặc tài nguyên native chưa được giải phóng — không phải object Dart thông thường.
+- **Raster Cache:** Bộ nhớ engine dùng để lưu snapshot các layer/picture sau khi composite. Nếu bạn thêm nhiều `RepaintBoundary` rồi thấy chỉ số này phình lên, đó là chi phí đánh đổi trực tiếp.
+- **RSS (Resident Set Size):** Tổng lượng RAM thật hệ điều hành đang gán cho tiến trình (bao gồm thư viện dùng chung, stack, Dart heap và native memory). Một điểm rất dễ gây hiểu nhầm: **sau khi Dart GC dọn xong, Dart Heap tụt xuống ngay nhưng RSS có thể giữ nguyên một lúc**, vì bộ cấp phát bộ nhớ của hệ điều hành thường giữ lại các page vừa giải phóng để tái sử dụng cho lần cấp phát kế tiếp thay vì trả ngay về OS.
+
+Ngoài biểu đồ tổng quan, khi soi snapshot chi tiết bạn sẽ gặp ba khái niệm cốt lõi:
+
+- **Shallow size:** Dung lượng của riêng bản thân đối tượng đó cùng các con trỏ tham chiếu trực tiếp.
+- **Retained size:** Dung lượng của đối tượng đó **cộng thêm** toàn bộ các đối tượng khác chỉ có thể đi tới thông qua nó (nói cách khác: lượng RAM sẽ được giải phóng ngay nếu đối tượng này bị GC thu hồi). Trong DevTools, nếu một đối tượng có nhiều đường tham chiếu, dung lượng của nó được tính vào *retained size* của đường ngắn nhất.
+- **Retaining path:** Chuỗi tham chiếu từ **root object** dẫn tới đối tượng đang sống. Đây là manh mối trực tiếp chỉ ra biến `static`, singleton, listener hay closure nào đang "níu chân" đối tượng không cho chết.
+
+### Quy trình bắt leak với Diff Snapshots và Trace Instances
+
+Để chứng minh có leak hay không bằng bằng chứng rõ ràng thay vì nhìn biểu đồ đoán mò, hãy làm theo 5 bước lặp chuẩn dưới đây trong **DevTools → Memory**:
+
+<Steps>
+<Step>
+
+#### Ổn định trạng thái nền (warm-up)
+
+Chạy ứng dụng, mở rồi đóng tính năng nghi ngờ **1 lần** rồi quay về màn hình gốc. Bước này giúp các singleton, font, bảng mã và cache khởi tạo xong lần đầu để không gây nhiễu vào phép so sánh.
+
+</Step>
+<Step>
+
+#### Chụp Snapshot 1 (mốc nền)
+
+Chuyển sang tab **Diff Snapshots** trong DevTools Memory View và bấm chụp snapshot đầu tiên (DevTools sẽ kích hoạt GC trước khi chụp để loại bỏ rác chờ thu hồi). Đặt tên hoặc ghi chú rõ đây là mốc `baseline`.
+
+</Step>
+<Step>
+
+#### Lặp đúng một vòng thao tác khép kín N lần
+
+Thực hiện chuỗi **mở màn hình đích → tương tác → đóng về đúng màn hình gốc** lặp lại **3 đến 5 lần liên tiếp**. Con số `N` cố định là chìa khóa: một leak thật sẽ tạo ra độ chênh lệch số lượng instance tỷ lệ đúng với `N` (ví dụ `+3` hoặc `+5`), dễ tách hẳn khỏi những cấp phát nền ngẫu nhiên.
+
+</Step>
+<Step>
+
+#### Chụp Snapshot 2 và lọc theo package của app
+
+Chụp snapshot thứ hai, chọn **Diff with** đối chiếu với Snapshot 1, rồi bấm **Filter classes and packages** để lọc đúng package ứng dụng của bạn. Tập trung vào những class đáng lẽ phải biến mất sau khi đóng màn hình (`State`, `Controller`, `Bloc`/`ChangeNotifier`, màn hình chi tiết) nhưng có **Delta Instances > 0** khớp với số vòng lặp `N`.
+
+</Step>
+<Step>
+
+#### Lần theo Retaining Path hoặc chuyển sang Trace Instances
+
+Chọn class có instance bị kẹt để đọc **Retaining Path**: chuỗi tham chiếu sẽ chỉ rõ chủ sở hữu đang giữ nó (thường là một `StreamController`, `ValueNotifier`, `Timer`, hoặc một danh sách callback toàn cục). Nếu vấn đề không phải là đối tượng sống mãi mà là **cấp phát quá nhiều object tạm trong một thao tác** (GC churn), hãy chuyển sang tab **Trace Instances**, tích chọn các class nghi ngờ, thực hiện lại thao tác, bấm **Refresh** rồi xem **Call tree** (từ trên xuống) hoặc **Bottom up** (gom theo nơi cấp phát) để tìm đúng hàm tạo rác nhiều nhất.
+
+</Step>
+</Steps>
+
+### Giải phẫu retaining path từ một màn hình quên dọn dẹp
+
+Các lỗi leak trong Dart thường không đến từ việc thiếu `free()` thủ công, mà từ việc **một đối tượng sống lâu (singleton, store dùng chung) vô tình giữ tham chiếu tới một đối tượng sống ngắn (`State`, `BuildContext`)**.
+
+Khung code dưới đây đối chiếu hai phiên bản của cùng một màn hình chi tiết gắn vào `AlertStore` dùng chung. Hãy đi qua từng bước để thấy chính xác ba đường tham chiếu tạo ra leak ở bản đầu và cách cắt sạch chúng trong `dispose()` ở bản sau.
+
+```code-walkthrough
+title: Ba nguồn giữ tham chiếu phổ biến trong State và cách dọn sạch
+language: dart
+snapshots:
+  - id: leaky
+    title: lib/leaky_detail_screen.dart
+    code: |-
+      class _LeakyDetailScreenState extends State<LeakyDetailScreen> {
+        String _latest = '';
+
+        @override
+        void initState() {
+          super.initState();
+          widget.store.alerts.listen((msg) {
+            _latest = msg;
+          });
+          widget.store.unreadCount.addListener(_onUnreadChanged);
+          widget.store.addHook(() {
+            final _ = Theme.of(context);
+          });
+        }
+
+        void _onUnreadChanged() {}
+
+        @override
+        Widget build(BuildContext context) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Chi tiết (bị giữ tham chiếu)')),
+            body: Text(_latest),
+          );
+        }
+      }
+  - id: fixed
+    title: lib/fixed_detail_screen.dart
+    code: |-
+      class _FixedDetailScreenState extends State<FixedDetailScreen> {
+        late final StreamSubscription<String> _alertSub;
+        String _latest = '';
+        VoidCallback? _hook;
+
+        @override
+        void initState() {
+          super.initState();
+          _alertSub = widget.store.alerts.listen((msg) {
+            if (!mounted) return;
+            setState(() => _latest = msg);
+          });
+          widget.store.unreadCount.addListener(_onUnreadChanged);
+          _hook = _onStoreHook;
+          widget.store.addHook(_hook!);
+        }
+
+        void _onUnreadChanged() {
+          if (!mounted) return;
+          setState(() {});
+        }
+
+        void _onStoreHook() {
+          // Chỉ xử lý dữ liệu nhẹ, không giữ BuildContext trong closure sống lâu.
+        }
+
+        @override
+        void dispose() {
+          _alertSub.cancel();
+          widget.store.unreadCount.removeListener(_onUnreadChanged);
+          if (_hook != null) {
+            widget.store.removeHook(_hook!);
+          }
+          super.dispose();
+        }
+
+        @override
+        Widget build(BuildContext context) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Chi tiết (đã dọn sạch)')),
+            body: Text(_latest),
+          );
+        }
+      }
+steps:
+  - id: leak-stream-notifier
+    snapshot: leaky
+    title: Stream và ChangeNotifier không được hủy đăng ký
+    description: AlertStore sống suốt vòng đời app nên danh sách listener của nó giữ ngược lại closure và tear-off _onUnreadChanged — qua đó giữ sống cả _LeakyDetailScreenState sau khi màn hình đã đóng.
+    ranges: [[7, 10]]
+  - id: leak-closure-context
+    snapshot: leaky
+    title: Closure sống lâu vô tình giữ BuildContext
+    description: Hàm ẩn danh truyền vào addHook() đọc context bên trong; khi store giữ closure này, toàn bộ Element/State gắn với context đó không thể được GC thu hồi.
+    ranges: [[11, 13]]
+  - id: fix-store-handles
+    snapshot: fixed
+    title: Lưu tay cầm đăng ký và kiểm tra mounted
+    description: Giữ StreamSubscription và tham chiếu hàm _hook cố định để có thể gỡ đúng callback đã đăng ký; đồng thời kiểm tra mounted trước khi setState().
+    ranges: [[2, 4], [9, 15]]
+  - id: fix-dispose
+    snapshot: fixed
+    title: Cắt toàn bộ retaining path trong dispose()
+    description: Hủy subscription, gỡ listener khỏi ValueNotifier và xóa hook khỏi store trước khi gọi super.dispose(). Sau bước này, mở/đóng màn hình N lần vẫn trả số listener về 0.
+    ranges: [[28, 35]]
+```
+
+<Callout type="idea" title="Quy tắc nhanh với BuildContext trong closure">
+  Theo hướng dẫn [Use the Memory view](https://docs.flutter.dev/tools/devtools/memory#why-buildcontext-requires-extra-attention), truyền `context` vào closure là an toàn **chỉ khi closure đó không sống lâu hơn widget** (ví dụ `onPressed` của một nút trên chính màn hình đó). Nếu bạn phải gửi callback ra một service/store sống lâu hơn màn hình, hãy trích giá trị cần thiết trước (như `final theme = Theme.of(context);`) hoặc hủy đăng ký callback chắc chắn trong `dispose()`.
+</Callout>
+
+## Kiểm tra lại ngay sau khi sửa
+
+Một sai lầm âm thầm nhưng cực kỳ phổ biến là sửa xong code, thấy cảm giác vuốt "có vẻ ổn hơn" rồi chốt PR luôn. Nếu bạn không chạy lại **chính bài đo ban đầu ngay sau khi sửa**, bạn không có bằng chứng nào cho thấy thay đổi vừa làm thật sự đánh trúng nút cổ chai — thậm chí nó có thể âm thầm tạo ra hồi quy ở mặt khác.
+
+Trước khi khép lại một vòng tối ưu, hãy chạy đúng chu trình đối chiếu này:
+
+1. **Giữ cố định toàn bộ biến môi trường đo:** cùng chiếc điện thoại thật đó, cùng `flutter run --profile`, cùng độ lớn dữ liệu, cùng thao tác cuộn hoặc chuyển trang (tắt hết **Enhance Tracing** để không dính chi phí đo).
+2. **Xuất và đối chiếu snapshot của DevTools Performance:** Trước khi sửa, dùng nút **Export** ở góc trên bên phải của DevTools Performance view để lưu lại phiên đo gốc. Sau khi sửa, chạy lại đúng kịch bản rồi so sánh hai bản ghi trên hai chỉ số cốt lõi:
+   - Tỷ lệ frame có `buildDuration` hoặc `rasterDuration` vượt đúng ngân sách của refresh rate thiết bị.
+   - Đỉnh thời gian (hoặc phân vị cao như P90/P99 nếu bạn tự gom qua `FrameTiming`) của từng luồng UI và Raster.
+3. **Chạy lại đúng vòng lặp Diff Snapshots cho bộ nhớ:** Thực hiện lại đúng `N` vòng mở/đóng màn hình rồi chụp snapshot đối chiếu. Sửa leak chỉ được coi là xong khi **Delta Instances của các class mục tiêu trở về `0`** và tổng bộ nhớ Native/Heap đi ngang sau warm-up.
+4. **Kiểm tra hồi quy chéo giữa Jank và Memory:** Tối ưu tốc độ khung hình rất hay đánh đổi bằng RAM và ngược lại. Ví dụ, bọc thêm nhiều `RepaintBoundary` hoặc tăng giới hạn cache có thể giúp cuộn mượt hơn nhưng lại đẩy **Raster Cache** và **Native memory** tăng vọt trên máy RAM thấp. Vì vậy, **sửa jank xong vẫn phải liếc lại tab Memory, và sửa memory xong vẫn phải kiểm tra lại tab Performance**.
+
+## Lỗi dễ gặp khi chẩn đoán jank và bộ nhớ
+
+Bảng dưới đây tổng hợp 6 cái bẫy khiến việc gỡ lỗi hiệu năng tốn nhiều giờ mà đi sai hướng:
+
+| Sai lầm phổ biến | Vì sao sai | Cách làm đúng |
+| --- | --- | --- |
+| **Đo jank trên `flutter run` (debug) hoặc emulator** | Debug dùng JIT và chạy đầy đủ assert; emulator không phản ánh CPU/GPU di động thật. | Luôn đo bằng `flutter run --profile` trên thiết bị vật lý (ưu tiên máy yếu trong nhóm hỗ trợ). |
+| **Gán mọi lần `build()` là jank và tối ưu sớm** | `Widget` nhẹ và được thiết kế để tạo mới nhanh; ép tối ưu khi frame vẫn trong budget làm code phức tạp vô ích. Đặc biệt, tài liệu chính thức cảnh báo **không override `operator ==` trên `Widget`** (trừ trường hợp cực hiếm ở leaf widget) vì có thể gây chi phí `O(N²)` và làm trình biên dịch mất tối ưu gọi tĩnh. | Chỉ tối ưu rebuild khi DevTools cho thấy UI thread vượt ngân sách hoặc chạm sát giới hạn trên máy mục tiêu. |
+| **Cố định mốc 16 ms cho mọi màn hình** | Màn hình 90 Hz chỉ có `~11.11 ms`, 120 Hz chỉ có `~8.33 ms`. Ngoài ra, nhìn riêng từng luồng mà bỏ qua `totalSpan` sẽ bỏ sót độ trễ chạm do pipelining. | Tính budget động theo `View.of(context).display.refreshRate` và kiểm tra cả `buildDuration`, `rasterDuration` lẫn `totalSpan`. |
+| **Nhầm `ImageCache` hoặc RSS chưa tụt với memory leak** | `ImageCache` chủ động giữ tối đa 1.000 ảnh / 100 MiB; OS thường giữ lại page trong RSS sau khi Dart GC đã dọn heap. Gọi `imageCache.clear()` liên tục làm mất lợi ích cache và gây giật lúc cuộn. | Kiểm chứng bằng vòng lặp mở/đóng `N` lần kết hợp **Diff Snapshots**; giảm bloat bằng `cacheWidth`/`cacheHeight`. |
+| **Bọc `RepaintBoundary` cho mọi item trong danh sách** | Mỗi boundary tạo thêm layer/raster cache riêng; nếu nội dung bên trong vẫn đổi liên tục, bạn vừa tốn thêm bộ nhớ đồ họa vừa không giảm được công vẽ. | Chỉ bọc vùng động tách biệt với nền tĩnh phức tạp, và đo lại cả Raster time lẫn Raster Cache ngay sau khi thêm. |
+| **Gộp nhiều thay đổi tối ưu vào một lần sửa rồi không đo lại** | Không biết thay đổi nào thật sự cắt được jank, thay đổi nào vô tác dụng hoặc gây tăng RAM. | Sửa từng giả thuyết một, đo lại ngay trên cùng kịch bản profile rồi mới quyết định giữ hay bỏ. |
+
+## Tự kiểm chứng bằng ví dụ chạy thật và widget test
+
+Một giới hạn trung thực bạn cần nhớ rõ: **`flutter test` chạy headless không thể thay thế việc đo FPS/Raster trên điện thoại thật ở profile mode**. Tuy nhiên, test tự động lại cực kỳ hữu ích để khóa chặt ba hợp đồng logic cốt lõi không bị hồi quy:
+
+1. Phân loại frame budget động theo đúng refresh rate (60 Hz, 90 Hz, 120 Hz) và nhận diện trạng thái pipelining.
+2. Đảm bảo phép tính nặng đã tách khỏi `build()` không bị kích hoạt lại khi trạng thái hiển thị không liên quan thay đổi.
+3. Đảm bảo mở/đóng màn hình lặp lại `N` lần không để sót `StreamSubscription` hay listener nào trên store dùng chung.
+
+### Mã nguồn đầy đủ và bộ test kiểm chứng 8 kịch bản
+
+Bạn có thể tạo một dự án tạm tách biệt ngoài dự án chính (`mktemp -d`), tạo app bằng `flutter create --project-name jank_memory_demo app`, rồi lưu hai file sau để tự chạy kiểm chứng. Toàn bộ 8 test dưới đây đã chạy đạt `All tests passed!` và `flutter analyze` báo `No issues found!` trên Flutter 3.50.1 / Dart 3.14.0.
+
+<Tabs items={['lib/jank_memory_lab.dart', 'test/jank_va_memory_test.dart']}>
+  <Tab value="lib/jank_memory_lab.dart">
+```dart
+import 'dart:async';
+
+import 'package:flutter/scheduler.dart';
+import 'package:material_ui/material_ui.dart';
+
+enum FrameClassification {
+  ok,
+  pipelinedHighLatency,
+  uiJank,
+  rasterJank,
+  bothJank,
+}
+
+Duration frameBudgetForRefreshRate(double refreshRateHz) {
+  final effectiveHz = refreshRateHz > 0 ? refreshRateHz : 60.0;
+  return Duration(microseconds: (1000000 / effectiveHz).round());
+}
+
+FrameClassification classifyFrame({
+  required Duration buildDuration,
+  required Duration rasterDuration,
+  required Duration totalSpan,
+  required double refreshRateHz,
+}) {
+  final budget = frameBudgetForRefreshRate(refreshRateHz);
+  final uiOver = buildDuration > budget;
+  final rasterOver = rasterDuration > budget;
+
+  if (uiOver && rasterOver) return FrameClassification.bothJank;
+  if (uiOver) return FrameClassification.uiJank;
+  if (rasterOver) return FrameClassification.rasterJank;
+  if (totalSpan > budget) return FrameClassification.pipelinedHighLatency;
+  return FrameClassification.ok;
+}
+
+class FrameTimingObserver extends StatefulWidget {
+  const FrameTimingObserver({
+    super.key,
+    required this.onReport,
+    required this.child,
+  });
+
+  final void Function(List<FrameTiming> timings, double refreshRateHz) onReport;
+  final Widget child;
+
+  @override
+  State<FrameTimingObserver> createState() => _FrameTimingObserverState();
+}
+
+class _FrameTimingObserverState extends State<FrameTimingObserver> {
+  double _refreshRateHz = 60.0;
+
+  @override
+  void initState() {
+    super.initState();
+    SchedulerBinding.instance.addTimingsCallback(_handleTimings);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _refreshRateHz = View.of(context).display.refreshRate;
+  }
+
+  void _handleTimings(List<FrameTiming> timings) {
+    widget.onReport(timings, _refreshRateHz);
+  }
+
+  @override
+  void dispose() {
+    SchedulerBinding.instance.removeTimingsCallback(_handleTimings);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+class UnoptimizedFilterView extends StatefulWidget {
+  const UnoptimizedFilterView({
+    super.key,
+    required this.items,
+    required this.onCompute,
+  });
+
+  final List<String> items;
+  final VoidCallback onCompute;
+
+  @override
+  State<UnoptimizedFilterView> createState() => _UnoptimizedFilterViewState();
+}
+
+class _UnoptimizedFilterViewState extends State<UnoptimizedFilterView> {
+  String _query = '';
+  bool _compact = false;
+
+  @override
+  Widget build(BuildContext context) {
+    widget.onCompute();
+    final filtered = widget.items
+        .where((item) => item.toLowerCase().contains(_query.toLowerCase()))
+        .toList()
+      ..sort();
+
+    return Column(
+      children: [
+        Row(
+          children: [
+            TextButton(
+              onPressed: () => setState(() => _compact = !_compact),
+              child: Text(_compact ? 'Chế độ đầy đủ' : 'Chế độ gọn'),
+            ),
+            TextButton(
+              onPressed: () => setState(() => _query = 'a'),
+              child: const Text('Lọc chữ a'),
+            ),
+          ],
+        ),
+        Expanded(
+          child: ListView.builder(
+            itemCount: filtered.length,
+            itemBuilder: (context, index) {
+              return Opacity(
+                opacity: _compact ? 0.85 : 1.0,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  clipBehavior: Clip.antiAliasWithSaveLayer,
+                  child: ColoredBox(
+                    color: Colors.blueGrey.shade50,
+                    child: ListTile(title: Text(filtered[index])),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class OptimizedFilterView extends StatefulWidget {
+  const OptimizedFilterView({
+    super.key,
+    required this.items,
+    required this.onCompute,
+  });
+
+  final List<String> items;
+  final VoidCallback onCompute;
+
+  @override
+  State<OptimizedFilterView> createState() => _OptimizedFilterViewState();
+}
+
+class _OptimizedFilterViewState extends State<OptimizedFilterView> {
+  String _query = '';
+  bool _compact = false;
+  late List<String> _filtered;
+
+  @override
+  void initState() {
+    super.initState();
+    _filtered = _recompute();
+  }
+
+  @override
+  void didUpdateWidget(covariant OptimizedFilterView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.items != widget.items) {
+      _filtered = _recompute();
+    }
+  }
+
+  List<String> _recompute() {
+    widget.onCompute();
+    final normalized = _query.toLowerCase();
+    return widget.items
+        .where((item) => item.toLowerCase().contains(normalized))
+        .toList()
+      ..sort();
+  }
+
+  void _updateQuery(String next) {
+    if (_query == next) return;
+    setState(() {
+      _query = next;
+      _filtered = _recompute();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final surfaceColor = Colors.blueGrey.shade50.withValues(
+      alpha: _compact ? 0.85 : 1.0,
+    );
+
+    return Column(
+      children: [
+        Row(
+          children: [
+            TextButton(
+              onPressed: () => setState(() => _compact = !_compact),
+              child: Text(_compact ? 'Chế độ đầy đủ' : 'Chế độ gọn'),
+            ),
+            TextButton(
+              onPressed: () => _updateQuery('a'),
+              child: const Text('Lọc chữ a'),
+            ),
+          ],
+        ),
+        Expanded(
+          child: ListView.builder(
+            itemCount: _filtered.length,
+            itemBuilder: (context, index) {
+              return DecoratedBox(
+                decoration: BoxDecoration(
+                  color: surfaceColor,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: ListTile(title: Text(_filtered[index])),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class AlertStore {
+  final StreamController<String> _alerts = StreamController<String>.broadcast();
+  final ValueNotifier<int> unreadCount = ValueNotifier<int>(0);
+  final List<VoidCallback> _hooks = <VoidCallback>[];
+
+  Stream<String> get alerts => _alerts.stream;
+  bool get hasStreamListener => _alerts.hasListener;
+  int get registeredHookCount => _hooks.length;
+
+  void addHook(VoidCallback hook) => _hooks.add(hook);
+  void removeHook(VoidCallback hook) => _hooks.remove(hook);
+
+  void emit(String message) {
+    unreadCount.value++;
+    _alerts.add(message);
+  }
+
+  void dispose() {
+    _hooks.clear();
+    unreadCount.dispose();
+    _alerts.close();
+  }
+}
+
+class LeakyDetailScreen extends StatefulWidget {
+  const LeakyDetailScreen({super.key, required this.store});
+
+  final AlertStore store;
+
+  @override
+  State<LeakyDetailScreen> createState() => _LeakyDetailScreenState();
+}
+
+class _LeakyDetailScreenState extends State<LeakyDetailScreen> {
+  String _latest = '';
+
+  @override
+  void initState() {
+    super.initState();
+    widget.store.alerts.listen((msg) {
+      _latest = msg;
+    });
+    widget.store.unreadCount.addListener(_onUnreadChanged);
+    widget.store.addHook(() {
+      final _ = Theme.of(context);
+    });
+  }
+
+  void _onUnreadChanged() {}
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Chi tiết (bị giữ tham chiếu)')),
+      body: Text(_latest),
+    );
+  }
+}
+
+class FixedDetailScreen extends StatefulWidget {
+  const FixedDetailScreen({super.key, required this.store});
+
+  final AlertStore store;
+
+  @override
+  State<FixedDetailScreen> createState() => _FixedDetailScreenState();
+}
+
+class _FixedDetailScreenState extends State<FixedDetailScreen> {
+  late final StreamSubscription<String> _alertSub;
+  String _latest = '';
+  VoidCallback? _hook;
+
+  @override
+  void initState() {
+    super.initState();
+    _alertSub = widget.store.alerts.listen((msg) {
+      if (!mounted) return;
+      setState(() => _latest = msg);
+    });
+    widget.store.unreadCount.addListener(_onUnreadChanged);
+    _hook = _onStoreHook;
+    widget.store.addHook(_hook!);
+  }
+
+  void _onUnreadChanged() {
+    if (!mounted) return;
+    setState(() {});
+  }
+
+  void _onStoreHook() {}
+
+  @override
+  void dispose() {
+    _alertSub.cancel();
+    widget.store.unreadCount.removeListener(_onUnreadChanged);
+    if (_hook != null) {
+      widget.store.removeHook(_hook!);
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Chi tiết (đã dọn sạch)')),
+      body: Text(_latest),
+    );
+  }
+}
+```
+  </Tab>
+  <Tab value="test/jank_va_memory_test.dart">
+```dart
+import 'package:flutter_test/flutter_test.dart';
+import 'package:jank_memory_demo/jank_memory_lab.dart';
+import 'package:material_ui/material_ui.dart';
+
+void main() {
+  group('Frame budget phụ thuộc refresh rate', () {
+    test('Cùng 10 ms UI build: đạt ở 60 Hz nhưng là uiJank ở 120 Hz', () {
+      expect(
+        frameBudgetForRefreshRate(60),
+        const Duration(microseconds: 16667),
+      );
+      expect(
+        frameBudgetForRefreshRate(120),
+        const Duration(microseconds: 8333),
+      );
+
+      final at60Hz = classifyFrame(
+        buildDuration: const Duration(milliseconds: 10),
+        rasterDuration: const Duration(milliseconds: 4),
+        totalSpan: const Duration(milliseconds: 14),
+        refreshRateHz: 60,
+      );
+      final at120Hz = classifyFrame(
+        buildDuration: const Duration(milliseconds: 10),
+        rasterDuration: const Duration(milliseconds: 4),
+        totalSpan: const Duration(milliseconds: 14),
+        refreshRateHz: 120,
+      );
+
+      expect(at60Hz, FrameClassification.ok);
+      expect(at120Hz, FrameClassification.uiJank);
+    });
+
+    test('UI và Raster đều dưới 16.67 ms nhưng totalSpan vượt budget -> pipelinedHighLatency', () {
+      final result = classifyFrame(
+        buildDuration: const Duration(milliseconds: 10),
+        rasterDuration: const Duration(milliseconds: 10),
+        totalSpan: const Duration(milliseconds: 20),
+        refreshRateHz: 60,
+      );
+
+      expect(result, FrameClassification.pipelinedHighLatency);
+    });
+
+    test('Cả UI lẫn Raster vượt budget 90 Hz (~11.11 ms) -> bothJank', () {
+      final result = classifyFrame(
+        buildDuration: const Duration(milliseconds: 13),
+        rasterDuration: const Duration(milliseconds: 12),
+        totalSpan: const Duration(milliseconds: 25),
+        refreshRateHz: 90,
+      );
+
+      expect(result, FrameClassification.bothJank);
+    });
+
+    testWidgets('FrameTimingObserver đăng ký và gỡ callback sạch khi dispose', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: FrameTimingObserver(
+            onReport: (_, _) {},
+            child: const SizedBox.shrink(),
+          ),
+        ),
+      );
+      await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+    });
+  });
+
+  group('Tách tính toán nặng khỏi build()', () {
+    const sampleItems = ['Cam', 'Táo', 'Chuối', 'Xoài'];
+
+    testWidgets('Bản chưa tối ưu tính lại khi chỉ đổi cờ hiển thị', (tester) async {
+      var computeCount = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: UnoptimizedFilterView(
+              items: sampleItems,
+              onCompute: () => computeCount++,
+            ),
+          ),
+        ),
+      );
+      expect(computeCount, 1);
+
+      await tester.tap(find.text('Chế độ gọn'));
+      await tester.pump();
+      await tester.tap(find.text('Chế độ đầy đủ'));
+      await tester.pump();
+
+      expect(computeCount, 3);
+    });
+
+    testWidgets('Bản đã tối ưu chỉ tính lại khi từ khóa lọc thay đổi', (tester) async {
+      var computeCount = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OptimizedFilterView(
+              items: sampleItems,
+              onCompute: () => computeCount++,
+            ),
+          ),
+        ),
+      );
+      expect(computeCount, 1);
+
+      await tester.tap(find.text('Chế độ gọn'));
+      await tester.pump();
+      await tester.tap(find.text('Chế độ đầy đủ'));
+      await tester.pump();
+      expect(computeCount, 1);
+
+      await tester.tap(find.text('Lọc chữ a'));
+      await tester.pump();
+      expect(computeCount, 2);
+    });
+  });
+
+  group('Kiểm tra rò rỉ tham chiếu sau N vòng mở/đóng màn hình', () {
+    testWidgets('Màn hình quên dispose tích lũy listener theo số vòng lặp', (tester) async {
+      final store = AlertStore();
+      addTearDown(store.dispose);
+
+      for (var i = 0; i < 3; i++) {
+        await tester.pumpWidget(
+          MaterialApp(home: LeakyDetailScreen(store: store)),
+        );
+        await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+      }
+
+      expect(store.hasStreamListener, isTrue);
+      expect(store.registeredHookCount, 3);
+    });
+
+    testWidgets('Màn hình dọn sạch trong dispose() đưa số listener về 0', (tester) async {
+      final store = AlertStore();
+      addTearDown(store.dispose);
+
+      for (var i = 0; i < 3; i++) {
+        await tester.pumpWidget(
+          MaterialApp(home: FixedDetailScreen(store: store)),
+        );
+        await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+      }
+
+      expect(store.hasStreamListener, isFalse);
+      expect(store.registeredHookCount, 0);
+    });
+  });
+}
+```
+  </Tab>
+</Tabs>
+
+Chạy lệnh kiểm tra tĩnh và thực thi bộ test trong thư mục dự án tạm:
+
+```bash
+flutter analyze lib/jank_memory_lab.dart test/jank_va_memory_test.dart
+flutter test test/jank_va_memory_test.dart
+```
+
+### Checklist đo kiểm trên thiết bị thật
+
+Trước khi kết luận một màn hình đã hết jank và không còn rò rỉ bộ nhớ, rà soát đủ 6 điểm sau trên chính ứng dụng của bạn:
+
+- [ ] Đã chạy trên **thiết bị vật lý** bằng `flutter run --profile` (không đánh giá trên debug mode hay emulator).
+- [ ] Đã đối chiếu thời gian frame theo đúng **refresh rate của màn hình đích** (60 Hz / 90 Hz / 120 Hz), không cứng nhắc ở 16 ms.
+- [ ] Đã phân loại rõ cột đỏ thuộc **UI thread**, **Raster thread** hay **cả hai** (và xử lý UI trước nếu cả hai cùng đỏ).
+- [ ] Đã tắt **Enhance Tracing** và **More debugging options** về mặc định trước khi đo đối chiếu trước–sau.
+- [ ] Đã lặp ít nhất 3–5 vòng mở/đóng tính năng trên tab **Diff Snapshots** để tách dao động GC và `ImageCache` có trần khỏi memory leak thật (`Delta Instances == 0`).
+- [ ] Đã kiểm tra chéo cả hai tab **Performance** và **Memory** ngay sau bản sửa để chắc chắn không làm luồng còn lại hoặc RAM xấu đi.
+
+## Tài liệu tham khảo và bài tiếp theo
+
+Nguồn chính thức để đối chiếu sâu hơn về công cụ đo và hành vi của engine:
+
+- [Flutter performance profiling (`docs.flutter.dev`)](https://docs.flutter.dev/perf/ui-performance) — Cách chạy profile mode, đọc Performance Overlay và tách UI/Raster thread.
+- [Use the Performance view (`docs.flutter.dev`)](https://docs.flutter.dev/tools/devtools/performance) — Hướng dẫn Flutter frames chart, Frame analysis, Enhance Tracing và More debugging options.
+- [Performance best practices (`docs.flutter.dev`)](https://docs.flutter.dev/perf/best-practices) — Kiểm soát `build()`, `saveLayer()`, opacity, clipping, intrinsic layout pass và mục tiêu frame budget.
+- [Use the Memory view (`docs.flutter.dev`)](https://docs.flutter.dev/tools/devtools/memory) — Heap vs Native vs RSS, retaining path, Diff Snapshots và Trace Instances.
+- [Flutter's build modes (`docs.flutter.dev`)](https://docs.flutter.dev/testing/build-modes) — Khác biệt giữa debug, profile và release trên mobile và web.
+- [`SchedulerBinding.addTimingsCallback` (`api.flutter.dev`)](https://api.flutter.dev/flutter/scheduler/SchedulerBinding/addTimingsCallback.html) — Cách đọc `FrameTiming` và hiểu pipelining.
+- [`ImageCache` (`api.flutter.dev`)](https://api.flutter.dev/flutter/painting/ImageCache-class.html) — Cơ chế LRU mặc định 1.000 ảnh / 100 MiB.
+
+<Cards>
+  <Card
+    title="Debug với Flutter DevTools"
+    href="/docs/xu-ly-su-co/devtools/"
+    description="Quay lại tổng quan Inspector, logging và debugger trong DevTools."
+  />
+  <Card
+    title="Lỗi layout và state thường gặp"
+    href="/docs/xu-ly-su-co/loi-layout-va-state/"
+    description="Khoanh vùng overflow, constraints vô hạn và lỗi cập nhật state sai vòng đời."
+  />
+  <Card
+    title="Danh sách cuộn và slivers"
+    href="/docs/giao-dien/scrolling-va-slivers/"
+    description="Tránh eager build và cái bẫy shrinkWrap khi tối ưu danh sách dài."
+  />
+  <Card
+    title="Isolates và tác vụ CPU-bound"
+    href="/docs/dart/isolates/"
+    description="Tách công việc tính toán nặng khỏi UI isolate bằng Isolate.run và worker port."
+  />
+</Cards>

@@ -3,8 +3,1231 @@ title: "StatefulWidget và vòng đời"
 description: "Dùng setState, keys và các callback vòng đời để giữ trạng thái đúng chỗ."
 ---
 
-Dùng setState, keys và các callback vòng đời để giữ trạng thái đúng chỗ.
-
 <Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+  Bài này dùng một màn hình tải danh sách việc cần làm có thể chạy được để chỉ rõ lúc nào đọc `InheritedWidget`, cách phối hợp `initState`, `didChangeDependencies`, `didUpdateWidget` và `dispose`, vì sao `setState` phải đồng bộ, cách kiểm tra `mounted` sau `await`, dọn dẹp tài nguyên, chặn dữ liệu cũ đè dữ liệu mới và phân biệt vòng đời `State` với vòng đời toàn ứng dụng. Bạn nên đọc trước [Widget, Element và BuildContext](/docs/giao-dien/widget-tree/) và [Future, async/await và Stream](/docs/dart/future-va-stream/).
 </Callout>
+
+## Mục lục
+
+- [Vì sao vòng đời State hay gây lỗi ngầm?](#vì-sao-vòng-đời-state-hay-gây-lỗi-ngầm)
+- [Bức tranh toàn cảnh vòng đời một đối tượng State](#bức-tranh-toàn-cảnh-vòng-đời-một-đối-tượng-state)
+- [Màn hình tải việc cần làm để quan sát toàn bộ vòng đời](#màn-hình-tải-việc-cần-làm-để-quan-sát-toàn-bộ-vòng-đời)
+- [initState và didChangeDependencies: đọc inherited dependency lúc nào?](#initstate-và-didchangedependencies-đọc-inherited-dependency-lúc-nào)
+  - [Khởi tạo một lần trong initState](#khởi-tạo-một-lần-trong-initstate)
+  - [Đọc InheritedWidget và chặn tải lặp trong didChangeDependencies](#đọc-inheritedwidget-và-chặn-tải-lặp-trong-didchangedependencies)
+- [didUpdateWidget và Key: cập nhật State cũ hay tạo State mới?](#didupdatewidget-và-key-cập-nhật-state-cũ-hay-tạo-state-mới)
+  - [So sánh oldWidget trước khi tải lại](#so-sánh-oldwidget-trước-khi-tải-lại)
+  - [Đổi Key khi muốn ép reset toàn bộ State](#đổi-key-khi-muốn-ép-reset-toàn-bộ-state)
+- [setState đồng bộ, mounted sau async và lỗi dữ liệu cũ đè mới](#setstate-đồng-bộ-mounted-sau-async-và-lỗi-dữ-liệu-cũ-đè-mới)
+  - [Vì sao callback trong setState phải đồng bộ?](#vì-sao-callback-trong-setstate-phải-đồng-bộ)
+  - [Kiểm tra mounted sau await là cần, nhưng chưa đủ](#kiểm-tra-mounted-sau-await-là-cần-nhưng-chưa-đủ)
+  - [Chặn dữ liệu cũ đè mới bằng mã request tăng dần](#chặn-dữ-liệu-cũ-đè-mới-bằng-mã-request-tăng-dần)
+- [Dọn dẹp tài nguyên trong dispose và vai trò của deactivate](#dọn-dẹp-tài-nguyên-trong-dispose-và-vai-trò-của-deactivate)
+- [Phân biệt vòng đời State với vòng đời toàn ứng dụng](#phân-biệt-vòng-đời-state-với-vòng-đời-toàn-ứng-dụng)
+- [Những lỗi dễ gặp](#những-lỗi-dễ-gặp)
+- [Tự kiểm tra trên máy của bạn](#tự-kiểm-tra-trên-máy-của-bạn)
+  - [Chạy bộ widget test kiểm chứng 8 kịch bản](#chạy-bộ-widget-test-kiểm-chứng-8-kịch-bản)
+  - [Hai thí nghiệm nhanh khi chạy flutter run](#hai-thí-nghiệm-nhanh-khi-chạy-flutter-run)
+- [Đọc thêm và bước tiếp theo](#đọc-thêm-và-bước-tiếp-theo)
+
+## Vì sao vòng đời State hay gây lỗi ngầm?
+
+Hình dung bạn xây một màn hình tải danh sách việc cần làm theo nhóm làm việc (workspace) và danh mục (**Hôm nay** / **Chờ xử lý**). Lúc thử nhẹ nhàng từng nút một, mọi thứ chạy êm ru. Nhưng chỉ cần thao tác nhanh hơn một chút, ba lỗi quen mặt bắt đầu lộ ra:
+
+1. Bạn mở màn hình, đọc `WorkspaceScope.of(context)` (hoặc `Theme.of(context)`) ngay trong `initState()`, và ứng dụng lập tức ném `FlutterError` ở chế độ debug.
+2. Bạn bấm sang mục **Hôm nay** (mạng đang chậm), rồi đóng màn hình ngay lập tức. Nửa giây sau request trả về và gọi `setState()`, màn hình báo lỗi `setState() called after dispose()`.
+3. Bạn sửa lỗi trên bằng cách thêm `if (!mounted) return;`, nhưng khi bấm nhanh **Hôm nay** rồi đổi sang **Chờ xử lý**, danh sách **Chờ xử lý** hiện ra xong lại bị danh sách **Hôm nay** về muộn đè mất — trong khi nút **Chờ xử lý** vẫn đang được chọn.
+
+Cả ba lỗi này không đến từ việc Dart chạy sai, mà từ việc bạn đặt logic tải dữ liệu, đọc ngữ cảnh tổ tiên hoặc cập nhật UI sai thời điểm trong vòng đời của đối tượng `State`. Sau bài này, bạn sẽ biết chính xác mỗi callback chạy khi nào, nên đặt đoạn code nào ở đâu và cách khóa chặt mọi đường chạy bất đồng bộ.
+
+## Bức tranh toàn cảnh vòng đời một đối tượng State
+
+Ở bài [Widget, Element và BuildContext](/docs/giao-dien/widget-tree/), bạn đã thấy `StatefulWidget` chỉ là bản cấu hình bất biến, còn `StatefulElement` mới là đối tượng sống giữ lấy một đối tượng `State<T>` xuyên suốt nhiều lần vẽ lại. Vòng đời của `State` chính là chuỗi callback mà `StatefulElement` gọi từ lúc được gắn lên cây (`mount`) cho đến lúc bị gỡ vĩnh viễn (`unmount`).
+
+Sơ đồ dưới đây tóm tắt thứ tự các callback chính và các nhánh lặp lại trong suốt thời gian sống của một `State`.
+
+```d2 title="Vòng đời một đối tượng State gắn với StatefulElement"
+direction: down
+
+create: "createState()\nTạo State, gắn _element & _widget\n(mounted == true)"
+init: "initState()\nChạy đúng 1 lần\n(chưa được gọi dependOnInherited*)"
+deps: "didChangeDependencies()\nChạy ngay sau initState\nvà mỗi khi InheritedWidget đổi"
+build: "build(context)\nVẽ cây widget con\n(có thể chạy lại rất nhiều lần)"
+ready: "State đang sống trên cây\n(ready, mounted == true)"
+
+set_state: "setState(() { ... })\nĐổi biến nội bộ đồng bộ"
+update_widget: "didUpdateWidget(oldWidget)\nCha rebuild với cùng runtimeType & key"
+deps_changed: "InheritedWidget tổ tiên thay đổi"
+
+deactivate: "deactivate()\nTạm gỡ khỏi vị trí cũ trên cây"
+activate: "activate()\nGắn lại trong cùng frame\n(nhờ GlobalKey)"
+dispose: "dispose()\nGỡ vĩnh viễn -> mounted = false\n(terminal, không dùng lại)"
+
+create -> init
+init -> deps
+deps -> build
+build -> ready
+
+ready -> set_state: "sự kiện / async xong"
+set_state -> build: "markNeedsBuild()"
+
+ready -> update_widget: "widget cha đổi cấu hình"
+update_widget -> build: "luôn build lại ngay sau"
+
+ready -> deps_changed: "updateShouldNotify == true"
+deps_changed -> deps
+
+ready -> deactivate: "bị gỡ khỏi nhánh cha"
+deactivate -> activate: "chuyển sang nhánh khác cùng frame"
+activate -> build
+deactivate -> dispose: "kết thúc frame, không gắn lại"
+```
+
+Có ba chi tiết trên sơ đồ rất dễ bị hiểu nhầm nếu bạn chỉ nhớ tên hàm:
+
+- **Giá trị `mounted` đã là `true` ngay trước `initState()`** và chỉ chuyển về `false` sau khi `dispose()` chạy xong. Tuy nhiên, trong thân `initState()`, Flutter đánh dấu trạng thái nội bộ là `created` nên chặn mọi lệnh đăng ký phụ thuộc `InheritedWidget` qua `dependOnInheritedWidgetOfExactType`.
+- **`didUpdateWidget` và `didChangeDependencies` đều luôn kéo theo một lần gọi `build()` ngay sau đó.** Vì vậy bạn không cần (và không nên) gọi `setState()` đồng bộ ngay bên trong hai callback này chỉ để cập nhật biến cho lần vẽ sắp tới.
+- **`dispose()` là điểm kết thúc không thể quay đầu.** Một đối tượng `State` đã `dispose()` không bao giờ được gắn lại lên cây. Nếu widget xuất hiện trở lại, Flutter tạo hẳn một `State` mới và chạy lại từ `createState()` -> `initState()`.
+
+## Màn hình tải việc cần làm để quan sát toàn bộ vòng đời
+
+Để mọi quy tắc đều gắn với tình huống thật thay vì các hàm `print` rời rạc, mình dùng xuyên suốt một màn hình tên `TodoWorkspaceScreen` chứa panel `TodoListPanel`:
+
+- `WorkspaceScope` là một `InheritedWidget` (widget truyền dữ liệu xuống sâu theo cây `BuildContext` mà không phải chuyền qua từng constructor) cung cấp `workspaceId` (`'team-mobile'` hoặc `'team-web'`).
+- `TodoListPanel` là một `StatefulWidget` nhận `category` (`'today'` hoặc `'backlog'`) qua constructor, sở hữu ô tìm kiếm (`TextEditingController`), bộ hẹn giờ trì hoãn gõ phím (`Timer` để **debounce** — chờ người dùng ngừng gõ 300 ms mới gọi tải dữ liệu), và một `AppLifecycleListener` để theo dõi trạng thái toàn ứng dụng.
+- Hàm `demoTodoLoader` cố tình để danh mục `'today'` mất 500 ms còn `'backlog'` chỉ mất 120 ms, giúp bạn quan sát trực tiếp tình huống request cũ về sau request mới.
+
+Bạn có thể dán toàn bộ đoạn code dưới đây vào `lib/main.dart` của một project mới tạo bằng `flutter create` và chạy bằng `flutter run`. Khung từng bước sau chỉ thẳng vào năm vùng vòng đời quan trọng nhất trong `_TodoListPanelState`.
+
+```code-walkthrough
+title: Màn hình tải danh sách việc cần làm theo vòng đời State (lib/main.dart)
+language: dart
+snapshots:
+  - id: main
+    title: lib/main.dart
+    code: |-
+      import 'dart:async';
+
+      import 'package:material_ui/material_ui.dart';
+
+      void main() => runApp(const TodoLifecycleApp());
+
+      class TodoItem {
+        const TodoItem({required this.id, required this.title});
+
+        final String id;
+        final String title;
+      }
+
+      typedef TodoLoader = Future<List<TodoItem>> Function({
+        required String workspaceId,
+        required String category,
+        required String query,
+      });
+
+      Future<List<TodoItem>> demoTodoLoader({
+        required String workspaceId,
+        required String category,
+        required String query,
+      }) async {
+        // 'today' cố tình chậm hơn 'backlog' để dễ quan sát dữ liệu cũ về muộn.
+        final delay = category == 'today'
+            ? const Duration(milliseconds: 500)
+            : const Duration(milliseconds: 120);
+        await Future<void>.delayed(delay);
+
+        final items = [
+          TodoItem(id: '$workspaceId-$category-1', title: '[$workspaceId] $category: Rà soát PR'),
+          TodoItem(id: '$workspaceId-$category-2', title: '[$workspaceId] $category: Kiểm tra test'),
+        ];
+        final keyword = query.trim().toLowerCase();
+        if (keyword.isEmpty) return items;
+        return items.where((e) => e.title.toLowerCase().contains(keyword)).toList();
+      }
+
+      class WorkspaceScope extends InheritedWidget {
+        const WorkspaceScope({
+          super.key,
+          required this.workspaceId,
+          required super.child,
+        });
+
+        final String workspaceId;
+
+        static WorkspaceScope of(BuildContext context) {
+          final scope = context.dependOnInheritedWidgetOfExactType<WorkspaceScope>();
+          assert(scope != null, 'Không tìm thấy WorkspaceScope phía trên context.');
+          return scope!;
+        }
+
+        @override
+        bool updateShouldNotify(WorkspaceScope oldWidget) =>
+            workspaceId != oldWidget.workspaceId;
+      }
+
+      class TodoLifecycleApp extends StatelessWidget {
+        const TodoLifecycleApp({super.key, this.loader = demoTodoLoader});
+
+        final TodoLoader loader;
+
+        @override
+        Widget build(BuildContext context) {
+          return MaterialApp(
+            theme: ThemeData(colorSchemeSeed: Colors.teal),
+            home: TodoWorkspaceScreen(loader: loader),
+          );
+        }
+      }
+
+      class TodoWorkspaceScreen extends StatefulWidget {
+        const TodoWorkspaceScreen({
+          super.key,
+          this.loader = demoTodoLoader,
+          this.resetPanelOnCategoryChange = false,
+          this.onLifecycleEvent,
+        });
+
+        final TodoLoader loader;
+        final bool resetPanelOnCategoryChange;
+        final ValueChanged<String>? onLifecycleEvent;
+
+        @override
+        State<TodoWorkspaceScreen> createState() => _TodoWorkspaceScreenState();
+      }
+
+      class _TodoWorkspaceScreenState extends State<TodoWorkspaceScreen> {
+        String _workspaceId = 'team-mobile';
+        String _category = 'today';
+        bool _showPanel = true;
+
+        @override
+        Widget build(BuildContext context) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Tải danh sách việc cần làm')),
+            body: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('team-mobile'),
+                        selected: _workspaceId == 'team-mobile',
+                        onSelected: (_) => setState(() => _workspaceId = 'team-mobile'),
+                      ),
+                      ChoiceChip(
+                        label: const Text('team-web'),
+                        selected: _workspaceId == 'team-web',
+                        onSelected: (_) => setState(() => _workspaceId = 'team-web'),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Hôm nay'),
+                        selected: _category == 'today',
+                        onSelected: (_) => setState(() => _category = 'today'),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Chờ xử lý'),
+                        selected: _category == 'backlog',
+                        onSelected: (_) => setState(() => _category = 'backlog'),
+                      ),
+                      OutlinedButton(
+                        onPressed: () => setState(() => _showPanel = !_showPanel),
+                        child: Text(_showPanel ? 'Đóng danh sách' : 'Mở danh sách'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Expanded(
+                    child: _showPanel
+                        ? WorkspaceScope(
+                            workspaceId: _workspaceId,
+                            child: TodoListPanel(
+                              key: widget.resetPanelOnCategoryChange
+                                  ? ValueKey(_category)
+                                  : null,
+                              category: _category,
+                              loader: widget.loader,
+                              onLifecycleEvent: widget.onLifecycleEvent,
+                            ),
+                          )
+                        : const Center(child: Text('TodoListPanel đã bị gỡ khỏi cây.')),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+      }
+
+      class TodoListPanel extends StatefulWidget {
+        const TodoListPanel({
+          super.key,
+          required this.category,
+          required this.loader,
+          this.onLifecycleEvent,
+        });
+
+        final String category;
+        final TodoLoader loader;
+        final ValueChanged<String>? onLifecycleEvent;
+
+        @override
+        State<TodoListPanel> createState() => _TodoListPanelState();
+      }
+
+      class _TodoListPanelState extends State<TodoListPanel> {
+        late final TextEditingController _searchController;
+        late final AppLifecycleListener _appLifecycleListener;
+        Timer? _debounceTimer;
+
+        String? _loadedWorkspaceId;
+        int _requestId = 0;
+        bool _loading = false;
+        String? _error;
+        List<TodoItem> _todos = const [];
+        AppLifecycleState _appState = AppLifecycleState.resumed;
+
+        @override
+        void initState() {
+          super.initState();
+          widget.onLifecycleEvent?.call('initState');
+          _searchController = TextEditingController();
+          _appLifecycleListener = AppLifecycleListener(
+            onStateChange: _handleAppStateChange,
+            onResume: _handleAppResume,
+            onPause: () => _debounceTimer?.cancel(),
+          );
+        }
+
+        @override
+        void didChangeDependencies() {
+          super.didChangeDependencies();
+          widget.onLifecycleEvent?.call('didChangeDependencies');
+          final workspaceId = WorkspaceScope.of(context).workspaceId;
+          if (_loadedWorkspaceId != workspaceId) {
+            _loadedWorkspaceId = workspaceId;
+            unawaited(
+              _loadTodos(
+                workspaceId: workspaceId,
+                category: widget.category,
+                query: _searchController.text,
+                notifyStart: false,
+              ),
+            );
+          }
+        }
+
+        @override
+        void didUpdateWidget(covariant TodoListPanel oldWidget) {
+          super.didUpdateWidget(oldWidget);
+          widget.onLifecycleEvent?.call('didUpdateWidget');
+          if (widget.category != oldWidget.category ||
+              widget.loader != oldWidget.loader) {
+            _debounceTimer?.cancel();
+            final workspaceId = _loadedWorkspaceId;
+            if (workspaceId != null) {
+              unawaited(
+                _loadTodos(
+                  workspaceId: workspaceId,
+                  category: widget.category,
+                  query: _searchController.text,
+                  notifyStart: false,
+                ),
+              );
+            }
+          }
+        }
+
+        void _handleAppStateChange(AppLifecycleState state) {
+          widget.onLifecycleEvent?.call('app:${state.name}');
+          if (!mounted) return;
+          setState(() => _appState = state);
+        }
+
+        void _handleAppResume() {
+          final workspaceId = _loadedWorkspaceId;
+          if (workspaceId == null) return;
+          unawaited(
+            _loadTodos(
+              workspaceId: workspaceId,
+              category: widget.category,
+              query: _searchController.text,
+            ),
+          );
+        }
+
+        void _onSearchChanged(String value) {
+          _debounceTimer?.cancel();
+          _debounceTimer = Timer(const Duration(milliseconds: 300), () {
+            final workspaceId = _loadedWorkspaceId;
+            if (!mounted || workspaceId == null) return;
+            unawaited(
+              _loadTodos(
+                workspaceId: workspaceId,
+                category: widget.category,
+                query: value,
+              ),
+            );
+          });
+        }
+
+        Future<void> _loadTodos({
+          required String workspaceId,
+          required String category,
+          required String query,
+          bool notifyStart = true,
+        }) async {
+          final requestId = ++_requestId;
+          if (notifyStart) {
+            setState(() {
+              _loading = true;
+              _error = null;
+            });
+          } else {
+            _loading = true;
+            _error = null;
+          }
+
+          try {
+            final items = await widget.loader(
+              workspaceId: workspaceId,
+              category: category,
+              query: query,
+            );
+            if (!mounted || requestId != _requestId) return;
+            setState(() {
+              _todos = items;
+              _loading = false;
+            });
+          } catch (error) {
+            if (!mounted || requestId != _requestId) return;
+            setState(() {
+              _error = 'Không tải được dữ liệu: $error';
+              _loading = false;
+            });
+          }
+        }
+
+        @override
+        void dispose() {
+          widget.onLifecycleEvent?.call('dispose');
+          _requestId++;
+          _debounceTimer?.cancel();
+          _searchController.dispose();
+          _appLifecycleListener.dispose();
+          super.dispose();
+        }
+
+        @override
+        Widget build(BuildContext context) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _searchController,
+                onChanged: _onSearchChanged,
+                decoration: const InputDecoration(
+                  labelText: 'Lọc nhanh theo tiêu đề',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Workspace: $_loadedWorkspaceId | Mục: ${widget.category} | App: ${_appState.name}',
+              ),
+              const SizedBox(height: 8),
+              if (_loading) const LinearProgressIndicator(),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(_error!, style: const TextStyle(color: Colors.red)),
+                ),
+              Expanded(
+                child: ListView.builder(
+                  itemCount: _todos.length,
+                  itemBuilder: (context, index) {
+                    final todo = _todos[index];
+                    return ListTile(key: ValueKey(todo.id), title: Text(todo.title));
+                  },
+                ),
+              ),
+            ],
+          );
+        }
+      }
+steps:
+  - id: init-state
+    snapshot: main
+    title: initState — chỉ khởi tạo tài nguyên không phụ thuộc InheritedWidget
+    description: Gọi super.initState() đầu tiên, cấp phát TextEditingController và AppLifecycleListener. Không đọc WorkspaceScope.of(context) ở đây vì Flutter cấm dependOnInheritedWidgetOfExactType trước khi initState kết thúc.
+    ranges: [[185, 195]]
+  - id: did-change-deps
+    snapshot: main
+    title: didChangeDependencies — đọc WorkspaceScope và chặn tải trùng
+    description: Chạy ngay sau initState và mỗi khi WorkspaceScope thay đổi. So sánh _loadedWorkspaceId != workspaceId giúp không gọi lại API nếu một InheritedWidget khác (như Theme) làm hàm này chạy lại.
+    ranges: [[197, 213]]
+  - id: did-update-widget
+    snapshot: main
+    title: didUpdateWidget — phản ứng khi prop từ cha thay đổi
+    description: Khi cha đổi category từ 'today' sang 'backlog' cùng Key, Flutter giữ nguyên State này và gọi didUpdateWidget. Luôn so sánh với oldWidget trước khi tải lại, và không cần gọi setState đồng bộ vì build() sẽ chạy ngay sau đó.
+    ranges: [[215, 234]]
+  - id: load-todos
+    snapshot: main
+    title: _loadTodos — setState đồng bộ, kiểm tra mounted và requestId
+    description: Tăng _requestId trước khi await và giữ phần setState hoàn toàn đồng bộ. Sau khi Future hoàn tất, kiểm tra cả mounted lẫn requestId == _requestId để tránh lỗi sau dispose và tránh request cũ đè kết quả mới.
+    ranges: [[269, 304]]
+  - id: dispose
+    snapshot: main
+    title: dispose — vô hiệu hóa request, hủy Timer và giải phóng tài nguyên
+    description: Tăng _requestId, hủy _debounceTimer, gọi dispose() cho TextEditingController và AppLifecycleListener, rồi kết thúc bằng super.dispose() ở dòng cuối cùng.
+    ranges: [[306, 314]]
+```
+
+<Callout type="info" title="Về dòng import package:material_ui/material_ui.dart">
+  Ví dụ này được kiểm chứng trên Flutter 3.50.1 và Dart 3.14.0, nơi dự án mới tạo bằng `flutter create` import `package:material_ui/material_ui.dart`. Nếu bạn dùng Flutter bản cũ hơn 3.47, đổi dòng này thành `import 'package:flutter/material.dart';` — toàn bộ code còn lại giữ nguyên.
+</Callout>
+
+## initState và didChangeDependencies: đọc inherited dependency lúc nào?
+
+Một câu hỏi gần như ai mới viết `StatefulWidget` cũng vấp phải là: *"Vì sao mình không đọc `WorkspaceScope.of(context)` hay `Theme.of(context)` ngay trong `initState()` cho gọn?"*
+
+### Khởi tạo một lần trong initState
+
+`initState()` chạy **đúng một lần duy nhất** cho mỗi đối tượng `State` khi `StatefulElement` được gắn lên cây. Đây là nơi chuẩn để:
+
+- Gọi `super.initState()` ở dòng đầu tiên.
+- Khởi tạo các tài nguyên thuộc sở hữu riêng của `State` như `TextEditingController`, `FocusNode`, `ScrollController`, `AnimationController`, `AppLifecycleListener`.
+- Khởi chạy tác vụ bất đồng bộ **nếu** tác vụ đó chỉ cần tham số truyền trực tiếp qua `widget.*` (không đọc `InheritedWidget`). Lưu ý: bản thân `initState()` **không được gắn `async`** — trong chế độ debug, Flutter kiểm tra giá trị trả về và ném `FlutterError` nếu `initState()` trả về `Future`. Thay vào đó, hãy tách ra hàm `Future<void> _loadTodos(...)` rồi gọi nó kèm `unawaited(...)` (hàm từ `dart:async` báo rõ cho bộ phân tích tĩnh rằng bạn cố ý không chờ `Future` này tại chỗ).
+
+Ngược lại, nếu trong `initState()` bạn gọi bất kỳ hàm nào dùng `context.dependOnInheritedWidgetOfExactType<T>()` — chẳng hạn `WorkspaceScope.of(context)`, `Theme.of(context)`, `MediaQuery.of(context)` hay `Localizations.of(context)` — Flutter lập tức ném lỗi ở debug mode:
+
+```text
+dependOnInheritedWidgetOfExactType<WorkspaceScope>() or dependOnInheritedElement()
+was called before _TodoListPanelState.initState() completed.
+```
+
+Lý do rất thực tế: nếu bạn đọc giá trị từ một `InheritedWidget` trong `initState()`, sau này khi `InheritedWidget` đó đổi giá trị, `initState()` **không bao giờ chạy lại**, nên dữ liệu bạn lưu lúc khởi tạo sẽ bị cũ mà bạn không hề hay biết. Flutter chủ động chặn ngay từ sớm để ép bạn đặt việc đăng ký phụ thuộc vào đúng chỗ.
+
+### Đọc InheritedWidget và chặn tải lặp trong didChangeDependencies
+
+Ngay sau khi `initState()` kết thúc và trước lần `build()` đầu tiên, Flutter tự động gọi `didChangeDependencies()`. Sau đó, mỗi khi một `InheritedWidget` mà `State` này đăng ký phụ thuộc báo `updateShouldNotify() == true`, Flutter gọi lại `didChangeDependencies()` rồi mới chạy `build()`.
+
+Vì vậy, quy tắc chọn rất rõ ràng:
+
+- Nếu bạn chỉ cần đọc `Theme.of(context)` hay `WorkspaceScope.of(context)` để **vẽ giao diện**, đọc trực tiếp trong `build(context)` là đủ — không cần override `didChangeDependencies()` làm rối code.
+- Chỉ override `didChangeDependencies()` khi bạn cần **chạy một tác vụ nặng hoặc bất đồng bộ** (như gọi API tải danh sách việc theo `workspaceId` hay theo `Locale`) mỗi khi giá trị từ `InheritedWidget` thay đổi.
+
+Có một bẫy quan trọng ở đây: `didChangeDependencies()` có thể chạy nhiều lần, không chỉ khi `WorkspaceScope` đổi mà còn khi bất kỳ `InheritedWidget` nào khác mà widget này phụ thuộc thay đổi. Nếu bạn cứ gọi `_loadTodos()` thẳng tay trong `didChangeDependencies()`, màn hình sẽ gọi API lặp đi lặp lại mỗi lần đổi theme hoặc xoay màn hình. Cách chặn chuẩn là lưu lại giá trị đã tải gần nhất (`_loadedWorkspaceId`) và chỉ gọi lại khi khác giá trị cũ:
+
+```dart
+@override
+void didChangeDependencies() {
+  super.didChangeDependencies();
+  final workspaceId = WorkspaceScope.of(context).workspaceId;
+  if (_loadedWorkspaceId != workspaceId) {
+    _loadedWorkspaceId = workspaceId;
+    unawaited(
+      _loadTodos(
+        workspaceId: workspaceId,
+        category: widget.category,
+        query: _searchController.text,
+        notifyStart: false,
+      ),
+    );
+  }
+}
+```
+
+<Callout type="idea" title="Khi chỉ cần đọc một lần duy nhất mà không theo dõi thay đổi">
+  Nếu bạn thật sự chỉ muốn lấy một đối tượng bất biến (ví dụ một repository hoặc client đã bơm từ tổ tiên) đúng một lần trong `initState()` và không bao giờ muốn rebuild khi tổ tiên đổi, Flutter có phương thức `context.getInheritedWidgetOfExactType<T>()` (không đăng ký dependency). Tuy nhiên với dữ liệu có thể thay đổi theo người dùng như `workspaceId`, hãy dùng `dependOnInheritedWidgetOfExactType` trong `didChangeDependencies()` hoặc `build()` để giao diện không bị lệch.
+</Callout>
+
+## didUpdateWidget và Key: cập nhật State cũ hay tạo State mới?
+
+Trong `TodoWorkspaceScreen`, khi bạn bấm chip **Chờ xử lý**, màn hình cha gọi `setState(() => _category = 'backlog')` và tạo một đối tượng `TodoListPanel(category: 'backlog', ...)` mới. Lúc này điều gì xảy ra với `_TodoListPanelState` cũ?
+
+Câu trả lời phụ thuộc vào hàm `Widget.canUpdate(oldWidget, newWidget)`: Flutter kiểm tra `runtimeType` và `key`.
+
+### So sánh oldWidget trước khi tải lại
+
+Mặc định `resetPanelOnCategoryChange` là `false`, nên `TodoListPanel` cũ và mới có cùng `runtimeType` và cùng `key == null`. Flutter **giữ nguyên** `_TodoListPanelState` cũ (ô tìm kiếm `_searchController.text` vẫn giữ nguyên chữ bạn đang gõ), cập nhật thuộc tính `this.widget` sang bản mới, rồi gọi `didUpdateWidget(oldWidget)` trước khi chạy `build()`.
+
+Đừng quên kiểm tra sự khác biệt giữa `widget` mới và `oldWidget` trước khi kích hoạt tác vụ:
+
+```dart
+@override
+void didUpdateWidget(covariant TodoListPanel oldWidget) {
+  super.didUpdateWidget(oldWidget);
+  if (widget.category != oldWidget.category ||
+      widget.loader != oldWidget.loader) {
+    _debounceTimer?.cancel();
+    final workspaceId = _loadedWorkspaceId;
+    if (workspaceId != null) {
+      unawaited(
+        _loadTodos(
+          workspaceId: workspaceId,
+          category: widget.category,
+          query: _searchController.text,
+          notifyStart: false,
+        ),
+      );
+    }
+  }
+}
+```
+
+Tại sao bước `if (widget.category != oldWidget.category ...)` lại bắt buộc? Hãy nhìn tình huống bạn bấm chip **team-web** trong `TodoWorkspaceScreen`: màn hình cha gọi `setState()`, nên Flutter tạo mới `WorkspaceScope` lẫn `TodoListPanel` (vì không phải `const`). Kết quả là `didUpdateWidget` **vẫn chạy** dù `category` chẳng hề thay đổi, ngay trước khi `didChangeDependencies` chạy để phản ứng với `workspaceId` mới. Nếu bỏ qua dòng `if`, mỗi lần đổi workspace bạn sẽ bắn ra **hai** request giống hệt nhau.
+
+Một điểm nhỏ nữa trong `_loadTodos`: bạn sẽ thấy tham số `notifyStart: false` khi gọi từ `didChangeDependencies()` và `didUpdateWidget()`. Lý do là Flutter đang trong pha build và **chắc chắn sẽ gọi `build()` ngay sau hai callback này**, nên ta chỉ cần gán `_loading = true; _error = null;` trực tiếp mà không gọi `setState()` đồng bộ dư thừa (hoặc gây lỗi gọi `setState()` giữa pha build). Chỉ khi `_loadTodos` được kích hoạt từ bên ngoài pha build — như callback của `Timer` tìm kiếm hay `onResume` — ta mới dùng `setState()` để báo framework vẽ thanh tiến trình.
+
+### Đổi Key khi muốn ép reset toàn bộ State
+
+Bây giờ hãy nghĩ theo chiều ngược lại: giả sử yêu cầu sản phẩm nói rằng khi đổi từ **Hôm nay** sang **Chờ xử lý**, toàn bộ trạng thái cục bộ của panel (chữ đang gõ trong ô tìm kiếm, vị trí cuộn, lỗi cũ, timer debounce) phải **xóa sạch như mới mở lần đầu**.
+
+Thay vì tự tay viết hàng loạt dòng reset rải rác trong `didUpdateWidget`, bạn chỉ cần gắn `key: ValueKey(_category)` cho `TodoListPanel` (chính là cờ `resetPanelOnCategoryChange: true` trong ví dụ). Khi `_category` đổi từ `'today'` sang `'backlog'`, `Widget.canUpdate` trả về `false`. Flutter tạo một `StatefulElement` + `_TodoListPanelState` hoàn toàn mới (`initState` -> `didChangeDependencies`), còn `State` cũ bị `deactivate` rồi `dispose` ở cuối frame — không hề gọi `didUpdateWidget`.
+
+Nói gọn để dễ chọn:
+
+- **Giữ cùng `Key` + xử lý trong `didUpdateWidget`** khi bạn muốn giữ lại một phần trạng thái cục bộ (như từ khóa tìm kiếm đang gõ) hoặc chuyển tiếp mượt bằng animation.
+- **Đổi `ValueKey(id)`** khi đối tượng mới có danh tính khác hẳn và bạn muốn reset sạch toàn bộ `State` lẫn controller con mà không sợ quên dọn trường nào.
+
+## setState đồng bộ, mounted sau async và lỗi dữ liệu cũ đè mới
+
+Đây là cụm lỗi gây crash và lệch dữ liệu phổ biến nhất trong ứng dụng Flutter thực tế. Hãy tách từng lớp ra để thấy rõ mỗi lớp bảo vệ điều gì.
+
+### Vì sao callback trong setState phải đồng bộ?
+
+Hàm `setState(VoidCallback fn)` bên trong Flutter SDK làm đúng hai việc nối tiếp nhau: chạy đồng bộ hàm `fn()`, rồi lập tức gọi `_element!.markNeedsBuild()` để lên lịch chạy `build()` ở frame kế tiếp. Vì thế bạn **không bao giờ được viết `async` bên trong `setState`**:
+
+```dart
+// Sai: ném FlutterError ở debug mode vì callback trả về Future.
+setState(() async {
+  final items = await widget.loader(
+    workspaceId: workspaceId,
+    category: widget.category,
+    query: _searchController.text,
+  );
+  _todos = items;
+});
+```
+
+Khi bạn gắn `async` vào closure của `setState`, hàm đó trả về một `Future` ngay lập tức trước khi `await` chạy xong. `markNeedsBuild()` chạy lúc `_todos` chưa hề đổi, còn khi dữ liệu về thật thì chẳng còn ai báo framework vẽ lại nữa. Ở debug mode, Flutter chặn ngay bằng thông báo: `setState() callback argument returned a Future.`
+
+Cách đúng luôn theo một nhịp: **chờ `await` ở ngoài `setState`**, nhận xong kết quả mới bọc phần gán biến ngắn gọn, đồng bộ vào trong `setState(() { ... })`.
+
+### Kiểm tra mounted sau await là cần, nhưng chưa đủ
+
+Giả sử bạn đã đưa `await` ra ngoài `setState`. Bây giờ người dùng mở danh sách **Hôm nay** (request mất 500 ms), rồi bấm **Đóng danh sách** (hoặc bấm nút Back rời khỏi màn hình) ở giây thứ 0,1. `_TodoListPanelState` bị `dispose()` và `mounted` chuyển thành `false`. Đến giây thứ 0,5, `Future` hoàn tất và chạy tiếp các dòng sau `await`.
+
+Nếu bạn gọi thẳng `setState()` mà không kiểm tra `if (!mounted) return;`, Flutter lập tức ném lỗi:
+
+```text
+setState() called after dispose(): _TodoListPanelState(... defunct, not mounted)
+```
+
+Cũng tương tự với `BuildContext` khi bạn dùng `Navigator.of(context)` hoặc `ScaffoldMessenger.of(context)` sau `await` (kể cả trong `StatelessWidget`): hãy kiểm tra `if (!context.mounted) return;` trước khi chạm vào `context`.
+
+Nhưng có một cái bẫy tinh vi hơn nhiều: **kiểm tra `mounted` chỉ đảm bảo widget còn nằm trên cây, chứ không đảm bảo kết quả vừa trả về vẫn thuộc về yêu cầu mới nhất.**
+
+Hãy theo dõi trình tự sự kiện khi người dùng đang đứng trên cùng một `TodoListPanel` (tức `mounted` luôn là `true`), bấm nhanh từ **Hôm nay** (500 ms) sang **Chờ xử lý** (120 ms):
+
+```d2 title="Request #1 (Hôm nay) về muộn sau Request #2 (Chờ xử lý) dù State vẫn mounted"
+shape: sequence_diagram
+
+user: "Người dùng"
+state: "_TodoListPanelState\n(_requestId, mounted=true)"
+req1: "Request #1\n(today, 500 ms)"
+req2: "Request #2\n(backlog, 120 ms)"
+
+user -> state: "Mở mục Hôm nay"
+state -> req1: "Bắt đầu tải (requestId = 1, _requestId = 1)"
+
+user -> state: "Bấm nhanh sang Chờ xử lý (ở 50 ms)"
+state -> req2: "Bắt đầu tải (requestId = 2, _requestId = 2)"
+
+req2 -> state: "Trả về ở 170 ms (requestId == 2 == _requestId)"
+state -> user: "setState -> hiển thị việc Chờ xử lý"
+
+req1 -> state: "Trả về muộn ở 500 ms (mounted vẫn true!)"
+state -> state: "Kiểm tra requestId (1) != _requestId (2) -> BỎ QUA"
+```
+
+Nếu bạn chỉ viết `if (!mounted) return;`, ở mốc 500 ms điều kiện `mounted` vẫn là `true`. Request #1 ung dung gọi `setState()`, xóa sạch danh sách **Chờ xử lý** và đổ dữ liệu **Hôm nay** lên màn hình trong khi tiêu đề và chip đang chọn vẫn là **Chờ xử lý**. Đó là một **race condition** (tranh chấp thứ tự hoàn tất giữa các tác vụ bất đồng bộ) cực kỳ khó tái hiện khi test chậm tay, nhưng xảy ra liên tục ngoài mạng di động chập chờn.
+
+### Chặn dữ liệu cũ đè mới bằng mã request tăng dần
+
+Cách xử lý gọn, không phụ thuộc thư viện ngoài và hoạt động với mọi `Future` là dùng một bộ đếm thế hệ `_requestId` tăng dần mỗi lần bắt đầu tải (và tăng thêm lần nữa trong `dispose()`). So sánh trực tiếp hai phiên bản dưới đây cho thấy chỉ cần thêm vài dòng là khóa chặt cả hai lỗi cùng lúc:
+
+```code-diff
+title: Bổ sung requestId để chặn dữ liệu cũ đè dữ liệu mới sau await
+language: dart
+view: split
+before:
+  label: Chỉ kiểm tra mounted (vẫn bị dữ liệu cũ đè mới)
+  code: |-
+    Future<void> _loadTodos({
+      required String workspaceId,
+      required String category,
+      required String query,
+    }) async {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+      final items = await widget.loader(
+        workspaceId: workspaceId,
+        category: category,
+        query: query,
+      );
+      if (!mounted) return;
+      setState(() {
+        _todos = items;
+        _loading = false;
+      });
+    }
+after:
+  label: Kiểm tra cả mounted lẫn requestId (an toàn)
+  code: |-
+    Future<void> _loadTodos({
+      required String workspaceId,
+      required String category,
+      required String query,
+    }) async {
+      final requestId = ++_requestId;
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+      final items = await widget.loader(
+        workspaceId: workspaceId,
+        category: category,
+        query: query,
+      );
+      if (!mounted || requestId != _requestId) return;
+      setState(() {
+        _todos = items;
+        _loading = false;
+      });
+    }
+```
+
+Đừng quên áp dụng cùng điều kiện `if (!mounted || requestId != _requestId) return;` ở nhánh `catch (error)` như trong `lib/main.dart` phía trên. Nếu không, một request cũ bị timeout sau khi bạn đã chuyển sang danh mục mới sẽ đè thông báo lỗi đỏ lên danh sách mới đang hiển thị bình thường.
+
+Mình khuyến nghị luôn giữ cặp kiểm tra `if (!mounted || requestId != _requestId) return;` làm lớp bảo vệ cuối cùng trong UI. Ngoài ra, khi làm việc với thư viện HTTP hỗ trợ hủy kết nối (ví dụ `CancelToken` của Dio hoặc `http.Client.close()`) hay `StreamSubscription`, hãy hủy luôn yêu cầu mạng cũ lúc bắt đầu yêu cầu mới hoặc trong `dispose()` để đỡ tốn băng thông và pin — nhưng vẫn giữ `_requestId`, vì việc hủy mạng không phải lúc nào cũng cắt ngay được phản hồi đã về tới bộ đệm.
+
+## Dọn dẹp tài nguyên trong dispose và vai trò của deactivate
+
+Mọi tài nguyên bạn tự tạo ra hoặc đăng ký lắng nghe trong `State` đều phải có điểm thu hồi tương ứng trong `dispose()`:
+
+```dart
+@override
+void dispose() {
+  _requestId++;
+  _debounceTimer?.cancel();
+  _searchController.dispose();
+  _appLifecycleListener.dispose();
+  super.dispose();
+}
+```
+
+Có ba nguyên tắc không nên phá vỡ khi viết `dispose()`:
+
+1. **Tự tạo gì thì tự dọn nấy, và không dọn đồ mượn của cha.** Trong `TodoListPanel`, `_searchController`, `_debounceTimer` và `_appLifecycleListener` được tạo bên trong `_TodoListPanelState`, nên phải hủy ở đây. Nếu một widget nhận `TextEditingController` truyền từ cha qua constructor, widget cha mới là chủ sở hữu chịu trách nhiệm `dispose()` nó.
+2. **Gọi `super.dispose()` ở dòng cuối cùng** — ngược lại với `initState()`, `didChangeDependencies()` và `didUpdateWidget()` luôn gọi `super.*` ở dòng đầu tiên. Làm vậy đảm bảo tài nguyên của lớp con được giải phóng trước khi lớp cha `State` đánh dấu đối tượng là `defunct`.
+3. **Đừng tra cứu tổ tiên bằng `context` trong `dispose()`.** Lúc `dispose()` chạy, phần tử đã ở trạng thái deactivated nên gọi `InheritedWidget.of(context)` sẽ ném lỗi `Looking up a deactivated widget's ancestor is unsafe`. Nếu thật sự cần tham chiếu tới một đối tượng từ tổ tiên lúc dọn dẹp (ví dụ để gỡ listener khỏi một controller lấy từ `InheritedWidget`), hãy lưu tham chiếu đó vào biến thành viên ngay trong `didChangeDependencies()` rồi dùng biến đó trong `dispose()`.
+
+Dưới đây là bảng rà nhanh các tài nguyên hay quên dọn nhất và hậu quả thực tế khi bỏ sót:
+
+| Tài nguyên tạo hoặc đăng ký trong `State` | Lệnh dọn trong `dispose()` | Hậu quả nếu quên |
+| --- | --- | --- |
+| `TextEditingController`, `ScrollController`, `FocusNode`, `AnimationController` | `.dispose()` | Rò rỉ bộ nhớ, giữ listener sống mãi; `AnimationController` còn ném assertion nếu ticker vẫn chạy. |
+| `Timer` / `Timer.periodic` | `_timer?.cancel()` | Callback nổ sau khi rời màn hình gây `setState() called after dispose()`; widget test báo lỗi `A Timer is still pending`. |
+| `StreamSubscription` | `_sub?.cancel()` | Stream tiếp tục đẩy sự kiện vào `State` đã chết, rò rỉ bộ nhớ và tốn CPU nền (xem thêm [Future, async/await và Stream](/docs/dart/future-va-stream/)). |
+| `ChangeNotifier` / `ValueNotifier` tự đăng ký bằng `addListener` | `notifier.removeListener(_onChange)` | Notifier giữ tham chiếu mạnh tới closure của `State`, ngăn bộ dọn rác (GC) thu hồi cả nhánh widget cũ. |
+| `AppLifecycleListener` (hoặc `WidgetsBinding.instance.addObserver`) | `_listener.dispose()` (hoặc `removeObserver(this)`) | `WidgetsBinding` toàn cục giữ chặt `State` mãi mãi dù màn hình đã đóng. |
+
+Còn `deactivate()` và `activate()` dùng khi nào? Trong đa số màn hình thường ngày, bạn **không cần** override hai phương thức này. `deactivate()` chạy ngay lúc `Element` bị gỡ khỏi vị trí hiện tại trên cây; nếu trong cùng frame đó Flutter gắn lại chính `Element` ấy sang một vị trí khác (nhờ `GlobalKey`), Flutter gọi `activate()` thay vì `dispose()`. Còn nếu hết frame mà nó không được gắn lại, `dispose()` mới chạy để kết thúc vòng đời. Vì vậy toàn bộ việc đóng controller, timer, subscription cứ đặt gọn ở `dispose()`.
+
+## Phân biệt vòng đời State với vòng đời toàn ứng dụng
+
+Một hiểu nhầm cực kỳ phổ biến khi mới làm ứng dụng di động là tin rằng: *"Người dùng bấm nút Home đưa app xuống nền, hoặc vuốt tắt app, thì Flutter sẽ gọi `State.dispose()` để mình lưu dữ liệu."*
+
+**Điều đó không đúng.** Mã nguồn `State.dispose()` trong Flutter SDK cảnh báo thẳng điều này: hệ điều hành có thể đưa ứng dụng xuống nền, đóng băng tiến trình hoặc tiêu diệt app vì thiếu RAM mà **không hề gọi `dispose()`** trên cây widget. Khi người dùng chuyển sang ứng dụng khác rồi quay lại, `TodoListPanel` vẫn đang nằm nguyên trên cây widget ở trạng thái `mounted == true` — không có `dispose()`, cũng không có `initState()` mới.
+
+Hai vòng đời này quản lý hai phạm vi hoàn toàn khác nhau:
+
+| Tiêu chí | Vòng đời `State` (`StatefulWidget`) | Vòng đời toàn ứng dụng (`AppLifecycleState`) |
+| --- | --- | --- |
+| Phạm vi | Một nhánh widget cụ thể trên cây `Element` | Toàn bộ tiến trình / cửa sổ ứng dụng Flutter |
+| Do ai kích hoạt? | Chính cây widget của bạn: push/pop route, ẩn/hiện theo điều kiện, đổi `Key` | Hệ điều hành / trình duyệt: bấm Home, có cuộc gọi đến, thu nhỏ cửa sổ, chuyển tab, yêu cầu thoát |
+| Các trạng thái / callback chính | `initState`, `didChangeDependencies`, `didUpdateWidget`, `deactivate`, `activate`, `dispose` | `resumed`, `inactive`, `hidden`, `paused`, `detached` (lắng nghe qua `AppLifecycleListener`) |
+| Việc nên làm ở đây | Tạo/hủy controller của màn hình, tải dữ liệu theo prop hoặc `InheritedWidget`, hủy timer màn hình | Làm mới dữ liệu khi quay lại app (`onResume`), tạm dừng polling/video/camera khi ra nền (`onPause`/`onHide`), lưu bản nháp sớm, hỏi xác nhận trước khi thoát desktop (`onExitRequested`) |
+
+Để phản ứng với vòng đời toàn ứng dụng, từ Flutter 3.13 trở đi bạn nên ưu tiên `AppLifecycleListener` thay cho mixin `WidgetsBindingObserver` cũ vì API tách rõ từng chuyển trạng thái và không phải viết `switch` dài dòng. Như bạn thấy trong `TodoListPanel`:
+
+```dart
+_appLifecycleListener = AppLifecycleListener(
+  onStateChange: _handleAppStateChange,
+  onResume: _handleAppResume,
+  onPause: () => _debounceTimer?.cancel(),
+);
+```
+
+Khi người dùng rời ứng dụng xuống nền (`inactive` -> `hidden` -> `paused`), `TodoListPanel` không bị `dispose()`, nhưng `onPause` kịp hủy `_debounceTimer` để tránh bắn request không cần thiết lúc ở nền. Khi người dùng quay lại app (`hidden` -> `inactive` -> `resumed`), `onResume` tự gọi `_loadTodos(...)` để danh sách việc được làm mới ngay. Và nhớ: chính `AppLifecycleListener` lại là một tài nguyên thuộc `State`, nên bạn phải gọi `_appLifecycleListener.dispose()` trong `State.dispose()` để gỡ observer khỏi `WidgetsBinding.instance`.
+
+<Callout type="warn" title="Khác biệt giữa mobile và desktop/web ở AppLifecycleListener">
+  Theo định nghĩa của `AppLifecycleListener` trong Flutter SDK, các callback `onPause`, `onRestart` và `onDetach` **chỉ chạy trên iOS và Android** — chúng không được gọi trên desktop và web. Nếu ứng dụng chạy đa nền tảng và bạn cần dừng tác vụ nền hoặc lưu nháp sớm khi cửa sổ bị che khuất, hãy gắn logic vào `onHide` / `onInactive` thay vì chỉ dựa vào `onPause`. Bạn có thể xem chi tiết mô hình vòng đời ứng dụng theo từng nền tảng ở bài [Quyền và vòng đời ứng dụng](/docs/da-nen-tang/quyen-va-vong-doi-app/).
+</Callout>
+
+## Những lỗi dễ gặp
+
+Bảng dưới đây tổng hợp các triệu chứng thực tế bạn hay đụng phải nhất với `StatefulWidget`, nguyên nhân gốc và cách xử lý dứt điểm:
+
+| Triệu chứng / Lỗi gặp phải | Nguyên nhân cốt lõi | Cách sửa |
+| --- | --- | --- |
+| `dependOnInheritedWidgetOfExactType<...>() was called before ...initState() completed` | Gọi `Theme.of(context)`, `MediaQuery.of(context)` hoặc `InheritedWidget.of(context)` bên trong `initState()`. | Chuyển sang `build(context)` nếu chỉ để vẽ UI, hoặc chuyển sang `didChangeDependencies()` (kèm so sánh giá trị cũ) nếu cần tải dữ liệu. |
+| `setState() callback argument returned a Future` | Viết `setState(() async { ... })` khiến callback trả về `Future`. | Tách `await` ra ngoài, chỉ bọc thao tác gán biến đồng bộ gọn nhẹ vào trong `setState(() { ... })`. |
+| `setState() called after dispose()` | Tác vụ `Future`, `Timer` hoặc `Stream` hoàn tất sau khi màn hình đã bị gỡ khỏi cây. | Hủy `Timer`/`StreamSubscription`/listener trong `dispose()`, đồng thời kiểm tra `if (!mounted) return;` sau mỗi lệnh `await`. |
+| Đổi tab / danh mục nhanh nhưng dữ liệu cũ đè lên màn hình mới | Hai request hoàn tất lệch thứ tự trong khi `State` vẫn `mounted == true`. | Gắn biến `_requestId` tăng dần trước khi `await`, và sau `await` (cả nhánh `try` lẫn `catch`) kiểm tra `if (!mounted || requestId != _requestId) return;`. |
+| Đổi prop từ cha nhưng panel con không tải dữ liệu mới | Quên override `didUpdateWidget(oldWidget)` nên vẫn giữ dữ liệu tải lần đầu từ `initState()`/`didChangeDependencies()`. | Override `didUpdateWidget`, so sánh `widget.prop != oldWidget.prop` rồi kích hoạt tải lại; hoặc gắn `ValueKey(prop)` nếu muốn reset sạch `State`. |
+| Widget test báo `A Timer is still pending even after the widget tree was disposed` | Tạo `Timer` (ví dụ debounce ô tìm kiếm) nhưng quên `_timer?.cancel()` trong `dispose()`. | Lưu `Timer?` trong `State` và luôn gọi `_timer?.cancel()` trong `dispose()`. |
+| Đưa app xuống nền nhưng không thấy `dispose()` chạy nên mất dữ liệu chưa lưu | Nhầm vòng đời `State` với vòng đời toàn ứng dụng. | Dùng `AppLifecycleListener` (`onInactive`/`onHide`/`onPause`) để lưu nháp hoặc tạm dừng tác vụ; không trông chờ `State.dispose()` khi app vào nền hoặc bị hệ điều hành tắt. |
+
+## Tự kiểm tra trên máy của bạn
+
+Đừng chỉ đọc rồi gật đầu — bộ widget test dưới đây kiểm chứng tự động toàn bộ 8 khẳng định cốt lõi trong bài bằng `Completer` (công cụ của `dart:async` giúp bạn chủ động quyết định thời điểm một `Future` hoàn tất để tái hiện chính xác race condition).
+
+### Chạy bộ widget test kiểm chứng 8 kịch bản
+
+Giả sử bạn tạo project thử nghiệm bằng `flutter create --project-name lifecycle_demo lifecycle_demo` và dán code `TodoLifecycleApp` ở trên vào `lib/main.dart`. Hãy tạo file `test/lifecycle_test.dart` với nội dung sau (đổi `package:lifecycle_demo/main.dart` nếu bạn đặt tên gói khác trong `pubspec.yaml`):
+
+```dart
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:lifecycle_demo/main.dart';
+import 'package:material_ui/material_ui.dart';
+
+class BadInitStateWidget extends StatefulWidget {
+  const BadInitStateWidget({super.key});
+
+  @override
+  State<BadInitStateWidget> createState() => _BadInitStateWidgetState();
+}
+
+class _BadInitStateWidgetState extends State<BadInitStateWidget> {
+  @override
+  void initState() {
+    super.initState();
+    // Sai: đọc InheritedWidget qua dependOnInheritedWidgetOfExactType trong initState.
+    WorkspaceScope.of(context);
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
+}
+
+class BadAsyncSetStateWidget extends StatefulWidget {
+  const BadAsyncSetStateWidget({super.key});
+
+  @override
+  State<BadAsyncSetStateWidget> createState() => _BadAsyncSetStateWidgetState();
+}
+
+class _BadAsyncSetStateWidgetState extends State<BadAsyncSetStateWidget> {
+  int _count = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return FilledButton(
+      onPressed: () {
+        // Sai: callback truyền vào setState trả về Future.
+        setState(() async {
+          await Future<void>.value();
+          _count++;
+        });
+      },
+      child: Text('Count: $_count'),
+    );
+  }
+}
+
+class UnsafeAfterDisposeWidget extends StatefulWidget {
+  const UnsafeAfterDisposeWidget({
+    super.key,
+    required this.future,
+    required this.onError,
+  });
+
+  final Future<String> future;
+  final ValueChanged<Object> onError;
+
+  @override
+  State<UnsafeAfterDisposeWidget> createState() =>
+      _UnsafeAfterDisposeWidgetState();
+}
+
+class _UnsafeAfterDisposeWidgetState extends State<UnsafeAfterDisposeWidget> {
+  String _text = 'loading';
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    final value = await widget.future;
+    try {
+      // Sai: không kiểm tra mounted sau khi await hoàn tất.
+      setState(() => _text = value);
+    } catch (error) {
+      widget.onError(error);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Text(_text);
+}
+
+void main() {
+  testWidgets(
+    'Đọc WorkspaceScope.of(context) trong initState ném FlutterError',
+    (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: WorkspaceScope(
+            workspaceId: 'team-mobile',
+            child: BadInitStateWidget(),
+          ),
+        ),
+      );
+
+      final error = tester.takeException();
+      expect(error, isA<FlutterError>());
+      expect(
+        error.toString(),
+        contains('dependOnInheritedWidgetOfExactType<WorkspaceScope>()'),
+      );
+    },
+  );
+
+  testWidgets(
+    'Thứ tự vòng đời: initState -> didChangeDependencies -> didUpdateWidget -> dispose',
+    (tester) async {
+      final events = <String>[];
+      var loadCount = 0;
+      Future<List<TodoItem>> instantLoader({
+        required String workspaceId,
+        required String category,
+        required String query,
+      }) async {
+        loadCount++;
+        return [
+          TodoItem(id: '$workspaceId-$category', title: '$workspaceId/$category'),
+        ];
+      }
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TodoWorkspaceScreen(
+            loader: instantLoader,
+            onLifecycleEvent: events.add,
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(events, ['initState', 'didChangeDependencies']);
+      expect(loadCount, 1);
+      expect(find.text('team-mobile/today'), findsOneWidget);
+
+      // Đổi category (prop): cùng Key -> giữ State và gọi didUpdateWidget.
+      await tester.tap(find.text('Chờ xử lý'));
+      await tester.pump();
+      await tester.pump();
+      expect(events, ['initState', 'didChangeDependencies', 'didUpdateWidget']);
+      expect(loadCount, 2);
+      expect(find.text('team-mobile/backlog'), findsOneWidget);
+
+      // Đổi workspace (InheritedWidget): widget cha rebuild nên didUpdateWidget
+      // chạy (nhưng bỏ qua vì category không đổi), rồi didChangeDependencies tải mới đúng 1 lần.
+      await tester.tap(find.text('team-web'));
+      await tester.pump();
+      await tester.pump();
+      expect(events, [
+        'initState',
+        'didChangeDependencies',
+        'didUpdateWidget',
+        'didUpdateWidget',
+        'didChangeDependencies',
+      ]);
+      expect(loadCount, 3);
+      expect(find.text('team-web/backlog'), findsOneWidget);
+
+      // Gỡ widget khỏi cây: gọi dispose.
+      await tester.tap(find.text('Đóng danh sách'));
+      await tester.pump();
+      expect(events.last, 'dispose');
+    },
+  );
+
+  testWidgets(
+    'Đổi ValueKey(category) hủy State cũ và tạo State mới thay vì didUpdateWidget',
+    (tester) async {
+      final events = <String>[];
+      Future<List<TodoItem>> instantLoader({
+        required String workspaceId,
+        required String category,
+        required String query,
+      }) async =>
+          [TodoItem(id: category, title: category)];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TodoWorkspaceScreen(
+            loader: instantLoader,
+            resetPanelOnCategoryChange: true,
+            onLifecycleEvent: events.add,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.enterText(find.byType(TextField), 'PR');
+      await tester.tap(find.text('Chờ xử lý'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(events, [
+        'initState',
+        'didChangeDependencies',
+        'initState',
+        'didChangeDependencies',
+        'dispose',
+      ]);
+      // Ô tìm kiếm bị reset vì TextEditingController cũ đã dispose.
+      final field = tester.widget<TextField>(find.byType(TextField));
+      expect(field.controller?.text, isEmpty);
+    },
+  );
+
+  testWidgets('Callback async trong setState ném FlutterError', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: BadAsyncSetStateWidget()));
+    await tester.tap(find.text('Count: 0'));
+    final error = tester.takeException();
+    expect(error, isA<FlutterError>());
+    expect(
+      error.toString(),
+      contains('setState() callback argument returned a Future.'),
+    );
+  });
+
+  testWidgets(
+    'Chặn setState sau dispose bằng mounted và hủy debounce Timer an toàn',
+    (tester) async {
+      final slowToday = Completer<List<TodoItem>>();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TodoWorkspaceScreen(
+            loader: ({
+              required workspaceId,
+              required category,
+              required query,
+            }) =>
+                slowToday.future,
+          ),
+        ),
+      );
+
+      // Tạo một debounce Timer đang chờ rồi gỡ widget khỏi cây trước khi timer kịp nổ.
+      await tester.enterText(find.byType(TextField), 'test');
+      await tester.tap(find.text('Đóng danh sách'));
+      await tester.pump();
+
+      // Request cũ hoàn tất sau khi State đã dispose -> không ném lỗi nhờ mounted.
+      slowToday.complete([const TodoItem(id: 'late', title: 'Trễ')]);
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Không kiểm tra mounted sau async sẽ ném setState() called after dispose()',
+    (tester) async {
+      final completer = Completer<String>();
+      Object? caught;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: UnsafeAfterDisposeWidget(
+            future: completer.future,
+            onError: (error) => caught = error,
+          ),
+        ),
+      );
+      await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+
+      completer.complete('done');
+      await tester.pump();
+
+      expect(caught, isA<FlutterError>());
+      expect(caught.toString(), contains('setState() called after dispose()'));
+    },
+  );
+
+  testWidgets(
+    'Request cũ trả về muộn không được đè lên kết quả của request mới hơn',
+    (tester) async {
+      final todayCompleter = Completer<List<TodoItem>>();
+      final backlogCompleter = Completer<List<TodoItem>>();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TodoWorkspaceScreen(
+            loader: ({
+              required workspaceId,
+              required category,
+              required query,
+            }) {
+              if (category == 'today') return todayCompleter.future;
+              return backlogCompleter.future;
+            },
+          ),
+        ),
+      );
+
+      // Request #1 (today) đang chạy; người dùng chuyển sang backlog (request #2).
+      await tester.tap(find.text('Chờ xử lý'));
+      await tester.pump();
+
+      // Request #2 hoàn tất trước -> hiển thị dữ liệu backlog.
+      backlogCompleter.complete([
+        const TodoItem(id: 'b1', title: 'Việc backlog mới nhất'),
+      ]);
+      await tester.pump();
+      expect(find.text('Việc backlog mới nhất'), findsOneWidget);
+
+      // Request #1 hoàn tất sau dù State vẫn mounted -> phải bị bỏ qua nhờ requestId.
+      todayCompleter.complete([
+        const TodoItem(id: 't1', title: 'Việc hôm nay đã cũ'),
+      ]);
+      await tester.pump();
+      expect(find.text('Việc backlog mới nhất'), findsOneWidget);
+      expect(find.text('Việc hôm nay đã cũ'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Lifecycle toàn app (paused/resumed) không gọi State.dispose và kích hoạt refresh khi resume',
+    (tester) async {
+      final events = <String>[];
+      var loadCount = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TodoWorkspaceScreen(
+            loader: ({
+              required workspaceId,
+              required category,
+              required query,
+            }) async {
+              loadCount++;
+              return [TodoItem(id: '$loadCount', title: 'Lần tải #$loadCount')];
+            },
+            onLifecycleEvent: events.add,
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(loadCount, 1);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+
+      expect(events, isNot(contains('dispose')));
+      expect(find.textContaining('App: paused'), findsOneWidget);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump();
+
+      expect(loadCount, 2);
+      expect(find.text('Lần tải #2'), findsOneWidget);
+      expect(events, isNot(contains('dispose')));
+    },
+  );
+}
+```
+
+Chạy phân tích tĩnh và toàn bộ 8 widget test từ thư mục gốc của project thử nghiệm (kết quả dưới đây được ghi nhận trực tiếp trên Flutter 3.50.1 / Dart 3.14.0):
+
+```terminal-session
+title: Kiểm chứng phân tích tĩnh và 8 widget test vòng đời State
+context:
+  kind: local
+  cwd: lifecycle_demo
+steps:
+  - id: analyze
+    command: dart analyze
+    exitCode: 0
+    expected: Không có lỗi hay cảnh báo phân tích tĩnh nào.
+    outputs:
+      - stream: stdout
+        text: |-
+          Analyzing lifecycle_demo...
+          No issues found!
+  - id: test
+    command: flutter test test/lifecycle_test.dart
+    exitCode: 0
+    expected: Cả 8 test đều pass, xác nhận thứ tự callback, Key, mounted, requestId và AppLifecycleListener.
+    outputs:
+      - stream: stdout
+        text: |-
+          00:00 +0: loading test/lifecycle_test.dart
+          00:00 +8: All tests passed!
+```
+
+### Hai thí nghiệm nhanh khi chạy flutter run
+
+Sau khi bộ test tự động đã pass, bạn nên thử phá nhẹ `lib/main.dart` trong lúc chạy `flutter run` trên thiết bị hoặc trình giả lập để thấy tận mắt lỗi xảy ra:
+
+1. **Tạm bỏ kiểm tra `requestId`:** trong `_loadTodos`, đổi `if (!mounted || requestId != _requestId) return;` thành `if (!mounted) return;`, Hot Reload rồi bấm nhanh **Hôm nay** rồi lập tức bấm **Chờ xử lý**. Bạn sẽ thấy danh sách `backlog` hiện lên trước, rồi nửa giây sau bị danh sách `today` ghi đè ngay trước mắt.
+2. **Thử đưa app xuống nền rồi mở lại:** gõ vài ký tự vào ô lọc nhanh trên máy thật hoặc emulator, bấm Home ra màn hình chính rồi mở lại ứng dụng. Quan sát dòng trạng thái `App: resumed` và thấy ô nhập liệu vẫn còn nguyên chữ bạn gõ (chứng tỏ `State` không bị `dispose()`), trong khi thanh tiến trình nháy lên một nhịp do `onResume` tự tải lại dữ liệu mới.
+
+## Đọc thêm và bước tiếp theo
+
+Tài liệu chính thức từ Flutter để tra cứu sâu từng callback và hợp đồng API:
+
+- [`State` class API](https://api.flutter.dev/flutter/widgets/State-class.html) — gồm chi tiết [`initState`](https://api.flutter.dev/flutter/widgets/State/initState.html), [`didChangeDependencies`](https://api.flutter.dev/flutter/widgets/State/didChangeDependencies.html), [`didUpdateWidget`](https://api.flutter.dev/flutter/widgets/State/didUpdateWidget.html), [`setState`](https://api.flutter.dev/flutter/widgets/State/setState.html) và [`dispose`](https://api.flutter.dev/flutter/widgets/State/dispose.html)
+- [`AppLifecycleListener` API](https://api.flutter.dev/flutter/widgets/AppLifecycleListener-class.html) và [`AppLifecycleState` API](https://api.flutter.dev/flutter/dart-ui/AppLifecycleState.html)
+- [Adding interactivity to your Flutter app — Flutter Docs](https://docs.flutter.dev/ui/interactivity)
+
+<Cards>
+  <Card
+    title="State chia sẻ"
+    href="/docs/trang-thai-va-dieu-huong/state-chia-se/"
+    description="Bước tiếp theo khi state không còn nằm gói gọn trong một StatefulWidget mà cần chia sẻ qua nhiều màn hình."
+  />
+  <Card
+    title="Chọn cách quản lý state"
+    href="/docs/trang-thai-va-dieu-huong/chon-state-management/"
+    description="So sánh Provider, Riverpod và Bloc theo phạm vi, vòng đời và khả năng kiểm thử."
+  />
+  <Card
+    title="Quyền và vòng đời ứng dụng"
+    href="/docs/da-nen-tang/quyen-va-vong-doi-app/"
+    description="Đi sâu vào vòng đời ứng dụng theo từng hệ điều hành, foreground/background và xin quyền."
+  />
+  <Card
+    title="Lỗi layout và state thường gặp"
+    href="/docs/xu-ly-su-co/loi-layout-va-state/"
+    description="Sổ tay khoanh vùng nhanh lỗi cập nhật state sai vòng đời và các lỗi giao diện hay gặp."
+  />
+</Cards>

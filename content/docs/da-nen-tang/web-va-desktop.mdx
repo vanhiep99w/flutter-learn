@@ -3,8 +3,882 @@ title: "Flutter trên web và desktop"
 description: "Tính đến bàn phím, chuột, URL, đa cửa sổ và giới hạn plugin."
 ---
 
-Tính đến bàn phím, chuột, URL, đa cửa sổ và giới hạn plugin.
+Ứng dụng quản lý nhiệm vụ **TaskBoard** của bạn đang chạy mượt trên Android và iOS. Đến lúc nhóm muốn mở thêm bản Web cho người dùng xem nhanh trên trình duyệt và bản Desktop trên macOS, Windows, Linux, bạn chạy thử `flutter run -d chrome` hoặc `flutter run -d macos` rồi gặp ngay một chuỗi va vấp quen thuộc: bản Web không biên dịch được vì một tệp dùng chung lỡ `import 'dart:io'`; bấm F5 tại `/tasks/42` bị mất dữ liệu hoặc trả 404; người dùng máy tính nhấn `Ctrl+K` / `Cmd+K` hay chuột phải chẳng thấy phản hồi; nút xuất `tasks_backup.json` văng lỗi hệ thống tệp; còn lời gọi API từng chạy êm trên điện thoại bỗng bị Chrome chặn vì CORS.
 
-<Callout type="info">
-  Đây là trang khung. Bài hướng dẫn chi tiết sẽ được bổ sung sau.
+Chạy được cùng một mã nguồn Dart lên trình duyệt và máy tính chỉ là nửa đầu câu chuyện. Nửa còn lại là **điều chỉnh hành vi ứng dụng** để tôn trọng ranh giới sandbox của trình duyệt và thói quen dùng chuột, bàn phím, cửa sổ của người dùng máy tính. Bài này đi thẳng vào những điều chỉnh trong mã nguồn **TaskBoard** để app thật sự dùng được trên Web và Desktop, còn các bước build release, Wasm, tối ưu tải trang và đóng gói bộ cài sẽ tách gọn sang bài [Triển khai web và đóng gói desktop](/docs/kiem-thu-va-phat-hanh/deploy-web-va-desktop/).
+
+<Callout type="info" title="Phạm vi và môi trường kiểm chứng">
+  Bài này kế thừa ứng dụng mẫu **TaskBoard** từ các bài [Theme và giao diện thích ứng](/docs/giao-dien/theming-va-responsive/), [Navigator, go_router và deep link](/docs/trang-thai-va-dieu-huong/navigator-va-go-router/), [Lưu trữ cục bộ](/docs/du-lieu-va-kien-truc/luu-tru-cuc-bo/) và [Packages và plugins](/docs/da-nen-tang/packages-va-plugins/). Toàn bộ đoạn mã kiểm tra nền tảng, conditional imports, widget `DesktopTaskWorkspace` và 5 bài test trong trang đã được kiểm chứng cục bộ bằng `flutter analyze`, `flutter test`, `dart compile js` và `dart compile wasm` trên **Flutter 3.50.1** / **Dart 3.14.0**. Từ Flutter 3.47 trở đi, template mặc định dùng `import 'package:material_ui/material_ui.dart';`; nếu dự án bạn dùng bản Flutter cũ hơn, hãy đổi sang `import 'package:flutter/material.dart';` mà không cần sửa phần logic còn lại.
 </Callout>
+
+## Mục lục
+
+- [Phân biệt server docs tĩnh với ứng dụng Flutter](#phân-biệt-server-docs-tĩnh-với-ứng-dụng-flutter)
+  - [Trang hướng nội dung khác với ứng dụng tương tác](#trang-hướng-nội-dung-khác-với-ứng-dụng-tương-tác)
+  - [Ranh giới thực thi giữa static server, trình duyệt và desktop](#ranh-giới-thực-thi-giữa-static-server-trình-duyệt-và-desktop)
+- [Kiểm tra nền tảng bằng kIsWeb, defaultTargetPlatform và conditional imports](#kiểm-tra-nền-tảng-bằng-kisweb-defaulttargetplatform-và-conditional-imports)
+  - [Vì sao import dart:io làm gãy bản Web dù đã bọc if](#vì-sao-import-dartio-làm-gãy-bản-web-dù-đã-bọc-if)
+  - [Tách mã theo nền tảng bằng conditional imports hỗ trợ Wasm](#tách-mã-theo-nền-tảng-bằng-conditional-imports-hỗ-trợ-wasm)
+- [Điều chỉnh URL, lịch sử trình duyệt, co giãn cửa sổ và đa cửa sổ](#điều-chỉnh-url-lịch-sử-trình-duyệt-co-giãn-cửa-sổ-và-đa-cửa-sổ)
+  - [URL sạch, tải lại F5 và lịch sử Back Forward trên Web](#url-sạch-tải-lại-f5-và-lịch-sử-back-forward-trên-web)
+  - [Kéo đổi cỡ cửa sổ mà không mất state và thực tế đa cửa sổ desktop](#kéo-đổi-cỡ-cửa-sổ-mà-không-mất-state-và-thực-tế-đa-cửa-sổ-desktop)
+- [Thiết kế lại thao tác cho bàn phím và chuột](#thiết-kế-lại-thao-tác-cho-bàn-phím-và-chuột)
+  - [Phím tắt bàn phím, thứ tự Tab và phím bị trình duyệt giữ trước](#phím-tắt-bàn-phím-thứ-tự-tab-và-phím-bị-trình-duyệt-giữ-trước)
+  - [Hover, chuột phải, chọn văn bản và thanh cuộn](#hover-chuột-phải-chọn-văn-bản-và-thanh-cuộn)
+  - [Giải phẫu DesktopTaskWorkspace trên app nhiệm vụ](#giải-phẫu-desktoptaskworkspace-trên-app-nhiệm-vụ)
+- [Ranh giới filesystem và bẫy CORS trên trình duyệt](#ranh-giới-filesystem-và-bẫy-cors-trên-trình-duyệt)
+  - [Xuất sao lưu tasks_backup.json khi Web không có đường dẫn đĩa](#xuất-sao-lưu-tasks_backupjson-khi-web-không-có-đường-dẫn-đĩa)
+  - [Vì sao Mobile và Desktop gọi API được còn Chrome báo lỗi CORS](#vì-sao-mobile-và-desktop-gọi-api-được-còn-chrome-báo-lỗi-cors)
+- [Xử lý giới hạn plugin trên Web và Desktop](#xử-lý-giới-hạn-plugin-trên-web-và-desktop)
+- [Những lỗi dễ gặp khi đưa app lên Web và Desktop](#những-lỗi-dễ-gặp-khi-đưa-app-lên-web-và-desktop)
+- [Bước tự kiểm cho app nhiệm vụ trên Web và Desktop](#bước-tự-kiểm-cho-app-nhiệm-vụ-trên-web-và-desktop)
+  - [Chạy bộ kiểm thử phím tắt, resize và conditional import](#chạy-bộ-kiểm-thử-phím-tắt-resize-và-conditional-import)
+  - [Kiểm tra tay bốn tình huống Web và Desktop dễ trượt](#kiểm-tra-tay-bốn-tình-huống-web-và-desktop-dễ-trượt)
+- [Tài liệu tham khảo và bước tiếp theo](#tài-liệu-tham-khảo-và-bước-tiếp-theo)
+
+## Phân biệt server docs tĩnh với ứng dụng Flutter
+
+Trước khi sửa dòng mã đầu tiên, có hai sự nhầm lẫn rất hay gặp ở người mới đưa Flutter lên Web: nhầm *loại sản phẩm* phù hợp với Flutter Web, và nhầm *nơi thực thi mã* giữa máy chủ lưu trữ tệp tĩnh với trình duyệt của người dùng.
+
+### Trang hướng nội dung khác với ứng dụng tương tác
+
+Theo [Web FAQ chính thức của Flutter](https://docs.flutter.dev/platform-integration/web/faq), Flutter Web được thiết kế cho **ứng dụng tương tác (app-centric)** — ví dụ ứng dụng quản lý nhiệm vụ TaskBoard, bảng điều khiển nội bộ (dashboard), công cụ biên tập, hoặc PWA chia sẻ chung logic và UI với bản di động. Flutter vẽ giao diện lên canvas (qua CanvasKit hoặc Skwasm) thay vì dựng từng thẻ HTML văn bản truyền thống.
+
+Ngược lại, một **server docs / trang tài liệu tĩnh** (như chính trang tài liệu bạn đang đọc, blog kỹ thuật, trang giới thiệu sản phẩm hay trang tin tức cần SEO) thuộc nhóm **hướng nội dung (content-centric)**. Người đọc cần HTML thuần hiển thị tức thì, máy tìm kiếm đọc thẳng được từng đoạn chữ và heading, bấm chuột giữa mở link trong tab mới, và tải nhẹ vài chục kilobyte thay vì kéo cả bộ máy dựng hình. Mình không khuyên dựng trang docs hay blog bằng Flutter Web; nếu một trang HTML cần một vùng tương tác nhỏ bằng Flutter, bạn có thể giữ web gốc bằng HTML/SSG và [nhúng Flutter Web vào một phần tử cụ thể](https://docs.flutter.dev/platform-integration/web/embedding-flutter-web).
+
+### Ranh giới thực thi giữa static server, trình duyệt và desktop
+
+Ngay cả khi cùng đặt trên một máy chủ tệp tĩnh (static host) giống server docs, ứng dụng Flutter Web **không chạy mã Dart trên server**. Máy chủ tĩnh chỉ gửi `index.html`, gói JS/Wasm và tài nguyên xuống trình duyệt; toàn bộ mã Flutter thực thi bên trong **sandbox của trình duyệt** trên máy người dùng.
+
+Sơ đồ dưới đây tách rõ ranh giới đó giữa trang tài liệu tĩnh, ứng dụng Flutter Web và ứng dụng Flutter Desktop khi cùng làm việc với API nhiệm vụ `tasks.example.invalid`.
+
+```d2 title="Ranh giới thực thi giữa server docs tĩnh, Flutter Web và Flutter Desktop"
+direction: right
+
+docs_server: "Server docs / web tĩnh\n(HTML, CSS, SEO)"
+static_host: "Static host cho Flutter Web\n(index.html, JS/Wasm,\nrewrite /* -> index.html)"
+
+browser: "Trình duyệt người dùng (Sandbox)" {
+  docs_tab: "Trang tài liệu HTML\nDOM thuần, đọc nội dung"
+  flutter_web: "App TaskBoard (Flutter Web)\nCanvas + JS/Wasm\nKhông có dart:io"
+}
+
+desktop_os: "Máy tính người dùng (macOS / Windows / Linux)" {
+  flutter_desktop: "App TaskBoard (Flutter Desktop)\nBinary native + dart:io\nCửa sổ OS, hệ thống tệp cục bộ"
+}
+
+api: "API Backend\ntasks.example.invalid" {shape: cylinder}
+
+docs_server -> browser.docs_tab: "Trả HTML/CSS"
+static_host -> browser.flutter_web: "Tải bundle một lần"
+browser.flutter_web -> api: "Fetch / XHR\n(trình duyệt kiểm tra CORS)"
+desktop_os.flutter_desktop -> api: "TCP / HTTP trực tiếp\n(không bị trình duyệt chặn CORS)"
+```
+
+Nhìn vào hai đường mũi tên đi tới `tasks.example.invalid`, bạn sẽ thấy ngay lời giải cho hai hiện tượng hay gây bối rối nhất:
+
+- **Static host của Flutter Web chỉ lo phân phát tệp và điều hướng fallback:** nó không đọc được biến môi trường bí mật cho ứng dụng khách, không thay bạn gọi API và không mở cổng hệ thống trên máy người dùng.
+- **Trình duyệt đứng giữa app Flutter Web và thế giới bên ngoài:** mọi truy cập ổ đĩa thô đều bị chặn, còn mọi yêu cầu mạng khác tên miền (cross-origin) đều đi qua bộ lọc CORS của trình duyệt. Trong khi đó, bản Desktop chạy như tiến trình native của hệ điều hành nên có `dart:io`, mở tệp cục bộ và gọi thẳng HTTP mà không chịu lớp chặn CORS từ trình duyệt.
+
+Bảng dưới đây đối chiếu nhanh ba môi trường để bạn chọn đúng công cụ và đặt đúng kỳ vọng thiết kế:
+
+| Tiêu chí | Server docs / Web HTML tĩnh | App Flutter Web | App Flutter Desktop |
+| --- | --- | --- | --- |
+| **Phù hợp nhất cho** | Tài liệu, blog, trang nội dung cần SEO | Ứng dụng tương tác, công cụ nội bộ, TaskBoard SPA | Ứng dụng máy tính cài đặt cục bộ, làm việc với tệp/hệ thống |
+| **Cách hiển thị** | DOM HTML/CSS thuần | CanvasKit hoặc Skwasm trong trình duyệt | Impeller / Skia vẽ vào cửa sổ native OS |
+| **URL và tải lại trang** | Mỗi URL ứng với một tài liệu HTML | SPA qua Hash hoặc Path URL (cần rewrite server) | Không có thanh địa chỉ trình duyệt (vẫn hỗ trợ deep link) |
+| **Hệ thống tệp (`dart:io`)** | Không có ở phía trình duyệt | **Không có**; dùng tải xuống Blob, `file_selector`, IndexedDB | **Có** (chú ý App Sandbox trên macOS) |
+| **Chính sách CORS** | Áp dụng cho `fetch` phía client | **Bị trình duyệt kiểm soát chặt** (cả API và ảnh canvas) | **Không áp dụng** (gọi socket/HTTP trực tiếp) |
+
+## Kiểm tra nền tảng bằng kIsWeb, defaultTargetPlatform và conditional imports
+
+Rào cản kỹ thuật đầu tiên khi chạy một dự án Flutter di động lên Chrome gần như luôn là `dart:io`. Chỉ cần một tệp tiện ích dùng `Platform.isIOS` để đổi phím tắt, hoặc dùng `File` để xuất bản sao lưu `tasks_backup.json`, bản Web sẽ gãy ngay ở bước biên dịch.
+
+### Vì sao import dart:io làm gãy bản Web dù đã bọc if
+
+Nhiều bạn thử sửa bằng cách giữ `import 'dart:io';` ở đầu tệp rồi bọc `if (!kIsWeb && Platform.isMacOS)`. Cách này **vẫn không biên dịch được lên Web**, vì trình biên dịch Dart cho Web (`dart2js` và `dart2wasm`) phân giải mọi lệnh `import` ngay ở thời điểm biên dịch, mà thư viện `dart:io` hoàn toàn không tồn tại trên đích Web.
+
+Thay vì đụng tới `dart:io` chỉ để hỏi "ứng dụng đang chạy trên hệ điều hành nào", Flutter cung cấp sẵn hai công cụ an toàn trên mọi nền tảng trong `package:flutter/foundation.dart`:
+
+- **`kIsWeb`:** hằng số thời điểm biên dịch (`const bool`) trả về `true` khi chạy trên Web. Vì là `const`, trình biên dịch có thể loại bỏ nhánh mã chết (tree-shaking) cho từng nền tảng.
+- **`defaultTargetPlatform`:** trả về giá trị `TargetPlatform` (`android`, `iOS`, `macOS`, `windows`, `linux`, `fuchsia`). Điểm rất hữu ích là **trên Web, `defaultTargetPlatform` trả về hệ điều hành mà trình duyệt đang chạy** — ví dụ Chrome trên máy Mac trả về `TargetPlatform.macOS`. Nhờ vậy, bạn có thể quyết định dùng phím `Cmd` hay `Ctrl` bằng đúng một dòng kiểm tra, đồng thời dễ dàng giả lập trong widget test qua `debugDefaultTargetPlatformOverride` (điều `Platform.isMacOS` không làm được).
+
+<Callout type="warn" title="Luôn kiểm tra kIsWeb trước khi kiểm tra Desktop">
+  Khi chạy TaskBoard trên Chrome ở máy Mac, `kIsWeb` là `true` và `defaultTargetPlatform` đồng thời là `TargetPlatform.macOS`. Nếu bạn viết `defaultTargetPlatform == TargetPlatform.macOS` để suy ra "có thể ghi tệp xuống ổ đĩa", nhánh đó sẽ chạy nhầm trên trình duyệt macOS. Hãy luôn chặn `if (kIsWeb) return false;` trước khi phân nhánh cho Desktop native.
+</Callout>
+
+Đoạn so sánh dưới đây minh họa chính xác cách sửa một tệp kiểm tra nền tảng trong TaskBoard để chạy được trên cả Web, Desktop lẫn widget test:
+
+```code-diff
+title: Thay dart:io Platform bằng kIsWeb và defaultTargetPlatform
+language: dart
+view: split
+before:
+  label: Gãy bản Web (dùng dart:io)
+  code: |-
+    import 'dart:io';
+
+    bool usesCommandModifier() {
+      return Platform.isMacOS;
+    }
+
+    bool get isNativeDesktop {
+      return Platform.isMacOS || Platform.isWindows || Platform.isLinux;
+    }
+after:
+  label: Chạy được cả Web, Desktop và test
+  code: |-
+    import 'package:flutter/foundation.dart'
+        show TargetPlatform, defaultTargetPlatform, kIsWeb;
+
+    bool usesCommandModifier() {
+      return defaultTargetPlatform == TargetPlatform.macOS;
+    }
+
+    bool get isNativeDesktop {
+      if (kIsWeb) return false;
+      return switch (defaultTargetPlatform) {
+        TargetPlatform.macOS ||
+        TargetPlatform.windows ||
+        TargetPlatform.linux => true,
+        _ => false,
+      };
+    }
+```
+
+Với phiên bản bên phải, `usesCommandModifier()` tự nhận đúng phím `Cmd` ngay cả khi người dùng mở bản Web bằng Safari/Chrome trên macOS, trong khi `isNativeDesktop` chỉ trả về `true` ở bản cài đặt native trên máy tính.
+
+### Tách mã theo nền tảng bằng conditional imports hỗ trợ Wasm
+
+Đó là chuyện kiểm tra nền tảng. Nhưng với tính năng xuất sao lưu `tasks_backup.json` của TaskBoard, bản Desktop thật sự cần `dart:io` để ghi tệp ra đĩa, còn bản Web cần gọi API trình duyệt để kích hoạt hộp thoại tải xuống. Lúc này, `if (kIsWeb)` không đủ vì cả hai tệp đều dùng thư viện đặc thù của từng nền tảng. Giải pháp chuẩn của Dart là **conditional imports** (import có điều kiện theo thư viện lõi có mặt lúc biên dịch).
+
+Một chi tiết quan trọng ở hệ sinh thái Dart 3 hiện đại (và bắt buộc khi biên dịch sang WebAssembly bằng `dart2wasm`): theo [hướng dẫn di chuyển sang `package:web` của Dart](https://dart.dev/interop/js-interop/package-web), **đừng dùng điều kiện `if (dart.library.html)` nữa**. Thư viện `dart:html` đã bị đánh dấu lỗi thời và không hỗ trợ Wasm. Hãy dùng **`if (dart.library.js_interop)`** kết hợp `package:web` cho nhánh Web, và **`if (dart.library.io)`** cho nhánh native (Mobile + Desktop).
+
+Cấu trúc bốn tệp nhỏ trong `lib/backup/` của TaskBoard tách sạch ranh giới này:
+
+1. **`lib/backup/task_backup_exporter.dart`** — định nghĩa hợp đồng chung `TaskBackupExporter` và chọn bản cài đặt lúc biên dịch:
+
+```dart
+import 'task_backup_exporter_stub.dart'
+    if (dart.library.io) 'task_backup_exporter_io.dart'
+    if (dart.library.js_interop) 'task_backup_exporter_web.dart';
+
+abstract interface class TaskBackupExporter {
+  Future<String> exportJson({
+    required String fileName,
+    required String jsonContent,
+    String? directoryPath,
+  });
+}
+
+TaskBackupExporter createTaskBackupExporter() => createPlatformBackupExporter();
+```
+
+2. **`lib/backup/task_backup_exporter_stub.dart`** — nhánh dự phòng mặc định để trình phân tích tĩnh biết chữ ký hàm `createPlatformBackupExporter()`:
+
+```dart
+import 'task_backup_exporter.dart';
+
+TaskBackupExporter createPlatformBackupExporter() {
+  throw UnsupportedError(
+    'Không tìm thấy cài đặt xuất sao lưu cho nền tảng hiện tại.',
+  );
+}
+```
+
+3. **`lib/backup/task_backup_exporter_io.dart`** — nhánh native (Desktop/Mobile) được phép `import 'dart:io'` an toàn vì trình biên dịch Web không bao giờ nạp tệp này:
+
+```dart
+import 'dart:io';
+
+import 'task_backup_exporter.dart';
+
+class IoTaskBackupExporter implements TaskBackupExporter {
+  @override
+  Future<String> exportJson({
+    required String fileName,
+    required String jsonContent,
+    String? directoryPath,
+  }) async {
+    final targetDir = directoryPath != null
+        ? Directory(directoryPath)
+        : Directory.systemTemp;
+    final file = File('${targetDir.path}${Platform.pathSeparator}$fileName');
+    await file.writeAsString(jsonContent);
+    return file.path;
+  }
+}
+
+TaskBackupExporter createPlatformBackupExporter() => IoTaskBackupExporter();
+```
+
+4. **`lib/backup/task_backup_exporter_web.dart`** — nhánh trình duyệt, hoàn toàn không đụng `dart:io` (khi nối tải tệp thật trên Web, bạn dùng `package:web` để tạo `Blob` và thẻ `<a>` tải xuống, hoặc dùng plugin `file_selector` như phần [Filesystem](#xuất-sao-lưu-tasks_backupjson-khi-web-không-có-đường-dẫn-đĩa) bên dưới):
+
+```dart
+import 'task_backup_exporter.dart';
+
+class WebTaskBackupExporter implements TaskBackupExporter {
+  @override
+  Future<String> exportJson({
+    required String fileName,
+    required String jsonContent,
+    String? directoryPath,
+  }) async {
+    // Trên bản Web thực tế, dùng package:web (Blob + HTMLAnchorElement)
+    // để kích hoạt tải xuống tệp thay vì ghi đường dẫn đĩa.
+    return 'browser-download:$fileName';
+  }
+}
+
+TaskBackupExporter createPlatformBackupExporter() => WebTaskBackupExporter();
+```
+
+Mọi widget trong TaskBoard chỉ cần gọi `createTaskBackupExporter()` và làm việc với `TaskBackupExporter`. Khi chạy `flutter test` hoặc build Desktop, Dart chọn `task_backup_exporter_io.dart`; khi chạy `dart compile js` hay `dart compile wasm` cho Web, Dart chọn `task_backup_exporter_web.dart` mà không hề chạm vào `dart:io`.
+
+## Điều chỉnh URL, lịch sử trình duyệt, co giãn cửa sổ và đa cửa sổ
+
+Sau khi ứng dụng biên dịch trơn tru trên cả Web lẫn Desktop, nhóm rắc rối tiếp theo nằm ở **mô hình cửa sổ và điều hướng**. Điện thoại có một màn hình toàn khung và nút Back hệ thống; trình duyệt có thanh địa chỉ, nút Back/Forward, F5, nhiều tab; còn Desktop có cửa sổ kéo co giãn tự do bất cứ lúc nào.
+
+### URL sạch, tải lại F5 và lịch sử Back Forward trên Web
+
+Ở bài [Navigator, go_router và deep link](/docs/trang-thai-va-dieu-huong/navigator-va-go-router/), bạn đã cấu hình tuyến `/tasks/:id` và gọi `usePathUrlStrategy()` (từ SDK dependency `flutter_web_plugins`) để đổi URL từ dạng `/#/tasks/42` sang `/tasks/42`. Khi đưa TaskBoard lên Web dùng thật, hãy kiểm tra thêm năm điều chỉnh thực tế sau:
+
+1. **Dữ liệu màn hình phải khôi phục được chỉ từ URL khi bấm F5:** Người dùng Web có thói quen bấm F5 hoặc gửi đường dẫn `https://app.example.invalid/tasks/42?filter=open` qua tin nhắn. Nếu bạn truyền đối tượng `TaskItem` qua `extra` của `go_router` mà không tải lại theo `:id`, cú F5 sẽ khiến `state.extra` biến mất hoặc làm màn hình chi tiết trống rỗng. Hãy luôn lấy `id` từ path parameter và trạng thái bộ lọc từ query parameter.
+2. **Nhớ cấu hình fallback trên static server khi bật Path URL:** Với Hash strategy (`/#/tasks/42`), trình duyệt chỉ gửi đường dẫn `/` lên máy chủ tĩnh nên F5 luôn hoạt động. Khi đã gọi `usePathUrlStrategy()`, nếu người dùng bấm F5 ở `/tasks/42`, trình duyệt gửi trực tiếp `GET /tasks/42` lên máy chủ tĩnh — nếu server không viết lại (rewrite) mọi tuyến chưa khớp về `index.html`, người dùng sẽ nhận ngay trang `404 Not Found`. Phần cấu hình cụ thể cho từng nền tảng hosting sẽ đi sâu ở bài [Triển khai web và đóng gói desktop](/docs/kiem-thu-va-phat-hanh/deploy-web-va-desktop/).
+3. **Tránh làm bẩn lịch sử Back/Forward của trình duyệt:** Trình duyệt ghi lịch sử theo thứ tự thời gian. Nếu người dùng gõ từng ký tự vào ô lọc rồi bạn gọi `context.go('/?q=a')`, `context.go('/?q=ab')`, `context.go('/?q=abc')` liên tục, họ phải bấm nút Back chục lần mới thoát được trang. Với các thay đổi trung gian không đáng lưu vào lịch sử, hãy bọc lệnh điều hướng trong `Router.neglect(context, () => context.go(...))` (hoặc dùng `context.replace(...)` tùy kịch bản).
+4. **Cập nhật tiêu đề tab bằng widget `Title`:** Người dùng Web thường mở song song ba, bốn tab TaskBoard cho các đầu việc khác nhau. Nếu mọi tab đều hiện chữ `TaskBoard`, rất khó phân biệt. Bạn có thể bọc màn hình chi tiết bằng widget `Title` của Flutter để cập nhật tiêu đề tab theo nhiệm vụ đang mở:
+
+```dart
+Title(
+  title: '${task.title} — TaskBoard',
+  color: Theme.of(context).colorScheme.primary,
+  child: detailContent,
+)
+```
+
+5. **Dùng widget `Link` cho đường dẫn cần mở tab mới:** Nút `ElevatedButton` hay `ListTile` gọi `context.go(...)` chỉ là vùng vẽ canvas, nên người dùng Web không thể chuột phải chọn *Open link in new tab* hay bấm chuột giữa. Với những liên kết điều hướng chính (như tiêu đề dự án hoặc liên kết sang trang tài liệu ngoài), widget `Link` trong `package:url_launcher/link.dart` tạo ra ngữ nghĩa thẻ liên kết thật cho trình duyệt mà vẫn giữ hành vi chuẩn trên di động và desktop.
+
+### Kéo đổi cỡ cửa sổ mà không mất state và thực tế đa cửa sổ desktop
+
+Bài [Theme và giao diện thích ứng](/docs/giao-dien/theming-va-responsive/) đã chỉ rõ cách dùng `LayoutBuilder` và `MediaQuery.sizeOf` để chuyển giữa một cột và hai cột (master-detail). Khi thử thật trên cửa sổ Desktop hoặc trình duyệt, có ba điểm rất dễ bỏ sót:
+
+- **Nâng state lên trên `LayoutBuilder` để kéo cửa sổ không mất dữ liệu:** Khi người dùng kéo viền cửa sổ qua mốc `840 dp` (từ giao diện 2 khung sang 1 khung hoặc ngược lại), `LayoutBuilder` xây dựng lại nhánh cây widget bên dưới nó. Nếu `TextEditingController` của ô tìm kiếm, `ScrollController` hay `_selectedTaskId` nằm bên trong từng nhánh con riêng lẻ, toàn bộ chữ đang gõ hoặc nhiệm vụ đang mở sẽ bị reset trắng ngay khi kéo cửa sổ. Quy tắc rất đơn giản: **đặt các controller và biến chọn mục ở widget cha phía trên `LayoutBuilder`**.
+- **Điều chỉnh mật độ giao diện (`VisualDensity`):** Trên điện thoại, vùng chạm cần rộng cho ngón tay (tối thiểu `48 × 48 dp`). Trên máy tính dùng chuột chính xác hơn, bạn có thể khai báo `visualDensity: VisualDensity.adaptivePlatformDensity` trong `ThemeData` để các nút, `ListTile` và khoảng đệm tự thu gọn vừa mắt hơn trên Windows, macOS và Linux mà không phải viết `if` thủ công từng chỗ.
+- **Thực tế về đa cửa sổ (multi-window):** Trên Web, đa cửa sổ chính là mở nhiều tab trình duyệt — mỗi tab chạy một bản thể Flutter riêng trong RAM và dùng chung bộ nhớ trình duyệt (`localStorage` / `IndexedDB`). Trên Desktop, API đa cửa sổ tích hợp trong Flutter framework vẫn đang trong quá trình phát triển và hoàn thiện dần qua từng bản phát hành (chưa nên xem là API mặc định ổn định cho mọi sản phẩm ngay lập tức). Với phần lớn ứng dụng như TaskBoard, phương án thực dụng và bền vững nhất hiện tại là **giao diện một cửa sổ chia vùng linh hoạt** (`NavigationRail` + danh sách + khung chi tiết), và nếu cần khống chế kích thước cửa sổ tối thiểu (ví dụ không cho kéo nhỏ hơn `420 × 600` để tránh vỡ bố cục) hay tùy biến tiêu đề cửa sổ, hãy dùng plugin chuyên biệt như `window_manager` sau khi kiểm tra kỹ phạm vi hỗ trợ Windows/macOS/Linux.
+
+## Thiết kế lại thao tác cho bàn phím và chuột
+
+Một ứng dụng mobile phóng to ra màn hình 27 inch sẽ lập tức tạo cảm giác gượng gạo nếu người dùng phải rê chuột chạm từng nút nhỏ, không dùng được phím tắt, không thấy hiệu ứng di chuột (hover) và thậm chí không bôi đen sao chép nổi một dòng ghi chú.
+
+### Phím tắt bàn phím, thứ tự Tab và phím bị trình duyệt giữ trước
+
+Flutter có hai cách gắn phím tắt bàn phím, theo [tài liệu Actions and Shortcuts chính thức](https://docs.flutter.dev/ui/interactivity/actions-and-shortcuts):
+
+- **`CallbackShortcuts`:** gọn nhất cho phạm vi một màn hình khi mỗi tổ hợp phím gọi thẳng một hàm callback (`VoidCallback`).
+- **`Shortcuts` + `Actions` + `Intent`:** tách *tổ hợp phím* khỏi *hành động cụ thể*, phù hợp khi cùng một `Intent` (như "Xóa mục đang chọn") có ý nghĩa khác nhau tùy vùng nào đang giữ focus, hoặc cần kích hoạt từ cả thanh menu lẫn phím tắt.
+
+Khi chọn tổ hợp phím cho TaskBoard chạy chung Web và Desktop, có hai bẫy cực kỳ thực tế mà người mới làm Flutter rất hay vướng:
+
+1. **Bẫy phím bị trình duyệt chiếm quyền trước:** Trên bản Desktop native, `Ctrl+N` / `Cmd+N` tạo nhiệm vụ mới rất tự nhiên. Nhưng trên Flutter Web, chính trình duyệt chặn `Ctrl+N` (mở cửa sổ mới), `Ctrl+T` (mở tab mới), `Ctrl+W` (đóng tab) và `Cmd+R` / `Ctrl+R` (tải lại trang) **trước khi sự kiện phím kịp đi vào Flutter**. Vì vậy, với các thao tác dùng chung Web và Desktop, hãy ưu tiên những tổ hợp ít xung đột hơn như `Ctrl+K` / `Cmd+K` (tìm nhanh), `Alt+N` (tạo nhanh nhiệm vụ) và `Esc` (xóa lọc / đóng khung chi tiết).
+2. **Bẫy thiếu `Focus(autofocus: true)` bên trong `CallbackShortcuts`:** `CallbackShortcuts` chỉ bắt sự kiện phím khi **một widget con bên trong nó đang giữ focus**. Khi màn hình vừa mở lên mà chưa có ô nhập liệu hay nút nào được focus, nhấn `Ctrl+K` sẽ không có gì xảy ra. Bọc ngay `Focus(autofocus: true, child: ...)` phía dưới `CallbackShortcuts` giải quyết triệt để tình trạng này.
+
+Ngoài phím tắt, hãy bọc các vùng logic bằng `FocusTraversalGroup` (một cơ chế gom nhóm thứ tự nhảy focus khi bấm phím `Tab` / `Shift+Tab`) để người dùng bàn phím đi tuần tự từ ô tìm kiếm -> danh sách nhiệm vụ -> vùng chi tiết mà không bị nhảy lung tung qua lại giữa hai cột.
+
+### Hover, chuột phải, chọn văn bản và thanh cuộn
+
+Với người dùng chuột trên máy tính và Web, bốn điều chỉnh nhỏ dưới đây tạo ra khác biệt lớn nhất về cảm giác "đúng chất ứng dụng máy tính":
+
+- **Phản hồi khi di chuột (`MouseRegion`):** Đổi con trỏ sang `SystemMouseCursors.click` và làm nổi nhẹ nền hàng nhiệm vụ khi con trỏ đi qua (`onEnter` / `onExit`), kết hợp `Tooltip` cho các nút chỉ có biểu tượng để người dùng không phải đoán chức năng.
+- **Menu chuột phải (`onSecondaryTapDown` và `BrowserContextMenu`):** Dùng `GestureDetector(onSecondaryTapDown: ...)` gọi `showMenu` tại `details.globalPosition` để hiện menu ngữ cảnh (ví dụ *Đánh dấu hoàn thành*, *Sao chép tiêu đề*). Riêng trên **Flutter Web**, nếu không tắt menu ngữ cảnh mặc định của trình duyệt, menu của Chrome sẽ đè ngay lên menu Flutter của bạn. Lúc đó hãy gọi `BrowserContextMenu.disableContextMenu()` (từ `package:flutter/services.dart`, bọc trong `if (kIsWeb)`) khi màn hình dùng menu chuột phải riêng, và bật lại bằng `BrowserContextMenu.enableContextMenu()` nếu cần.
+- **Cho phép bôi đen và sao chép văn bản (`SelectionArea`):** Khác với trang web HTML, mọi widget `Text` trong Flutter **mặc định không bôi đen được bằng chuột**. Trong TaskBoard, người dùng gần như chắc chắn muốn bôi đen sao chép tiêu đề hoặc ghi chú nhiệm vụ. Chỉ cần bọc vùng nội dung chi tiết bằng `SelectionArea` là người dùng có thể kéo chuột chọn chữ và nhấn `Ctrl+C` / `Cmd+C` như bình thường.
+- **Thanh cuộn (`Scrollbar`) và thao tác kéo chuột (`dragDevices`):** Trên Desktop và Web, hiển thị rõ thanh cuộn (`Scrollbar(controller: ..., thumbVisibility: true)`) giúp người dùng biết danh sách còn dài và có thể kéo trực tiếp thanh cuộn. Một điểm hay gây thắc mắc: mặc định `MaterialScrollBehavior.dragDevices` trên Web/Desktop **không bao gồm `PointerDeviceKind.mouse`** — đó là thiết kế có chủ đích để kéo chuột ưu tiên chọn văn bản thay vì kéo cuộn trang (con lăn chuột, trackpad và thanh cuộn vẫn hoạt động bình thường). Chỉ ghi đè `ScrollConfiguration` thêm `PointerDeviceKind.mouse` ở các băng chuyền ngang thực sự cần kéo bằng chuột.
+
+### Giải phẫu DesktopTaskWorkspace trên app nhiệm vụ
+
+Đoạn mã dưới đây là màn hình `DesktopTaskWorkspace` đã kiểm thử thành công bằng `flutter test`, kết hợp trọn bộ điều chỉnh: phím tắt theo hệ điều hành (`Cmd+K` trên macOS kể cả khi chạy Web, `Ctrl+K` trên Windows/Linux), `Focus(autofocus: true)`, giữ nguyên state khi co giãn cửa sổ qua mốc `840 dp`, hover chuột, menu chuột phải và `SelectionArea`.
+
+Hãy đi từng bước qua 5 vùng quyết định trong màn hình này:
+
+```code-walkthrough
+title: Năm điều chỉnh bàn phím, chuột và resize trong DesktopTaskWorkspace
+language: dart
+snapshots:
+  - id: workspace
+    title: lib/desktop_task_workspace.dart (rút gọn phần build và 2 khung chính)
+    code: |-
+      final TextEditingController _searchController = TextEditingController();
+      final FocusNode _searchFocusNode = FocusNode();
+      final ScrollController _listScrollController = ScrollController();
+      String? _selectedTaskId = '1';
+      String? _hoveredTaskId;
+
+      @override
+      Widget build(BuildContext context) {
+        final isApple = defaultTargetPlatform == TargetPlatform.macOS;
+        final searchActivator = SingleActivator(
+          LogicalKeyboardKey.keyK,
+          meta: isApple,
+          control: !isApple,
+        );
+
+        return CallbackShortcuts(
+          bindings: <ShortcutActivator, VoidCallback>{
+            searchActivator: _focusSearch,
+            const SingleActivator(LogicalKeyboardKey.keyN, alt: true):
+                _createQuickTask,
+            const SingleActivator(LogicalKeyboardKey.escape): _handleEscape,
+          },
+          child: Focus(
+            autofocus: true,
+            child: FocusTraversalGroup(
+              child: Scaffold(
+                body: Column(
+                  children: [
+                    TextField(
+                      key: const Key('task-search-field'),
+                      controller: _searchController,
+                      focusNode: _searchFocusNode,
+                      onChanged: (_) => setState(() {}),
+                    ),
+                    Expanded(
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final isWide = constraints.maxWidth >= 840;
+                          final listPane = _buildTaskList();
+                          final detailPane = _buildTaskDetail();
+                          if (isWide) {
+                            return Row(
+                              children: [
+                                SizedBox(width: 340, child: listPane),
+                                const VerticalDivider(width: 1),
+                                Expanded(child: detailPane),
+                              ],
+                            );
+                          }
+                          return _selectedTask == null ? listPane : detailPane;
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      Widget _buildTaskList() {
+        return Scrollbar(
+          controller: _listScrollController,
+          thumbVisibility: true,
+          child: ListView.builder(
+            controller: _listScrollController,
+            itemCount: _filteredTasks.length,
+            itemBuilder: (context, index) {
+              final task = _filteredTasks[index];
+              final isSelected = task.id == _selectedTaskId;
+              final isHovered = task.id == _hoveredTaskId;
+              return MouseRegion(
+                cursor: SystemMouseCursors.click,
+                onEnter: (_) => setState(() => _hoveredTaskId = task.id),
+                onExit: (_) => setState(() {
+                  if (_hoveredTaskId == task.id) _hoveredTaskId = null;
+                }),
+                child: GestureDetector(
+                  onSecondaryTapDown: (details) =>
+                      _showTaskContextMenu(context, details.globalPosition, task),
+                  child: ListTile(
+                    key: Key('task-row-${task.id}'),
+                    selected: isSelected,
+                    tileColor: isHovered && !isSelected
+                        ? Theme.of(context).colorScheme.surfaceContainerHighest
+                        : null,
+                    title: Text(task.title),
+                    onTap: () => setState(() => _selectedTaskId = task.id),
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+      }
+
+      Widget _buildTaskDetail() {
+        final task = _selectedTask;
+        if (task == null) return const Center(child: Text('Chưa chọn nhiệm vụ'));
+        return SelectionArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(task.title, style: Theme.of(context).textTheme.headlineSmall),
+              Text(task.notes),
+            ],
+          ),
+        );
+      }
+steps:
+  - id: hoist-state
+    snapshot: workspace
+    title: 1. Nâng state lên trên LayoutBuilder
+    description: Giữ _searchController, _searchFocusNode, _listScrollController và _selectedTaskId trong State cha để khi người dùng kéo cửa sổ vượt mốc 840 dp, từ khóa tìm kiếm và nhiệm vụ đang mở không bị mất.
+    ranges: [[1, 5]]
+  - id: shortcuts-focus
+    snapshot: workspace
+    title: 2. Phím tắt theo OS và Focus autofocus
+    description: "Dùng defaultTargetPlatform == TargetPlatform.macOS để tự đổi giữa Cmd+K và Ctrl+K (đúng cả trên Web macOS), dùng Alt+N thay cho Ctrl+N để tránh trình duyệt chiếm phím, và đặt Focus(autofocus: true) ngay dưới CallbackShortcuts để phím tắt nhận ngay lúc mới mở màn hình."
+    ranges: [[9, 25]]
+  - id: responsive-switch
+    snapshot: workspace
+    title: 3. Chuyển 1 cột sang 2 cột theo constraints
+    description: LayoutBuilder chỉ hoán đổi bố cục giữa hai khung song song và một khung đơn dựa trên maxWidth >= 840, còn dữ liệu và ô tìm kiếm phía trên vẫn giữ nguyên danh tính widget.
+    ranges: [[36, 52]]
+  - id: mouse-scrollbar
+    snapshot: workspace
+    title: 4. Hover, con trỏ chuột, chuột phải và thanh cuộn
+    description: Scrollbar hiện thanh cuộn rõ ràng trên máy tính; MouseRegion đổi con trỏ sang dạng bấm và tô nền hover; GestureDetector.onSecondaryTapDown mở menu ngữ cảnh ngay tại vị trí con trỏ chuột phải.
+    ranges: [[63, 95]]
+  - id: selection-area
+    snapshot: workspace
+    title: 5. Bôi đen và sao chép văn bản bằng SelectionArea
+    description: Bọc khung chi tiết nhiệm vụ trong SelectionArea để người dùng Web và Desktop có thể kéo chuột bôi đen tiêu đề, ghi chú rồi sao chép bằng Ctrl+C / Cmd+C.
+    ranges: [[101, 109]]
+```
+
+Khi cài đặt `_showTaskContextMenu`, bạn chỉ cần lấy khung `Overlay` rồi gọi `showMenu`:
+
+```dart
+Future<void> _showTaskContextMenu(
+  BuildContext context,
+  Offset globalPosition,
+  TaskItem task,
+) async {
+  final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+  final action = await showMenu<String>(
+    context: context,
+    position: RelativeRect.fromRect(
+      globalPosition & const Size(40, 40),
+      Offset.zero & overlay.size,
+    ),
+    items: [
+      PopupMenuItem(
+        value: 'toggle',
+        child: Text(task.done ? 'Đánh dấu chưa xong' : 'Đánh dấu hoàn thành'),
+      ),
+      const PopupMenuItem(
+        value: 'copy',
+        child: Text('Sao chép tiêu đề'),
+      ),
+    ],
+  );
+
+  if (!mounted || action == null) return;
+  if (action == 'toggle') {
+    _toggleDone(task.id);
+  } else if (action == 'copy') {
+    await Clipboard.setData(ClipboardData(text: task.title));
+  }
+}
+```
+
+## Ranh giới filesystem và bẫy CORS trên trình duyệt
+
+Đây là hai chỗ khiến nhiều tính năng chạy hoàn hảo trên Android, iOS và macOS đột ngột gãy khi mở bằng Chrome. Điểm chung của cả hai là chúng bắt nguồn từ **mô hình bảo mật của trình duyệt**, không phải lỗi của Dart hay Flutter.
+
+### Xuất sao lưu tasks_backup.json khi Web không có đường dẫn đĩa
+
+Trên Desktop (macOS, Windows, Linux), ứng dụng có thể hỏi thư mục tài liệu qua `path_provider` rồi dùng `dart:io` để ghi `tasks_backup.json` (tuy nhiên trên **macOS App Sandbox**, bạn nhớ kiểm tra entitlement trong `macos/Runner/DebugProfile.entitlements` và `Release.entitlements`, đặc biệt `com.apple.security.network.client` cho gọi mạng và `com.apple.security.files.user-selected.read-write` nếu mở/lưu tệp người dùng chọn).
+
+Trên **Web**, khái niệm đường dẫn tệp cục bộ như `/Users/hiep/Documents/tasks_backup.json` hoàn toàn không tồn tại. Gọi `getApplicationDocumentsDirectory()` của `path_provider` trên Web sẽ ném `MissingPluginException` hoặc `UnsupportedError`.
+
+Để TaskBoard xử lý xuất/nhập tệp gọn gàng cho cả hai phía, mình khuyên áp dụng nguyên tắc **làm việc trên byte (`Uint8List` / `XFile`) thay vì giữ đường dẫn `String` ở tầng logic**:
+
+- **Cần người dùng chọn tệp hoặc lưu tệp đa nền tảng:** ưu tiên plugin chính chủ [`file_selector`](https://pub.dev/packages/file_selector) (hỗ trợ cả Android, iOS, Web, macOS, Windows, Linux). Khi mở tệp, bạn đọc nội dung qua `await xFile.readAsBytes()` hoặc `await xFile.readAsString()` thay vì ép sang `File(xFile.path)` — vì trên Web, `xFile.path` là một blob URL nội bộ của trình duyệt chứ không phải đường dẫn đĩa.
+- **Tự xuất tệp không cần hộp thoại lưu trên Web:** dùng mẫu conditional imports đã xây ở phần trên — nhánh `dart:io` ghi thẳng vào thư mục đích trên Desktop, còn nhánh `dart:js_interop` dùng `package:web` tạo `Blob` + `URL.createObjectURL` rồi kích hoạt tải xuống `tasks_backup.json`.
+
+### Vì sao Mobile và Desktop gọi API được còn Chrome báo lỗi CORS
+
+Giả sử ứng dụng TaskBoard Web được phục vụ tại `https://app.example.invalid`, còn API nhiệm vụ đặt ở `https://tasks.example.invalid/api/v1/tasks`. Bạn dùng đúng lớp `TaskApiClient` (từ bài [HTTP và JSON](/docs/du-lieu-va-kien-truc/http-va-json/)) đã chạy ngon trên Android và macOS, kèm header `Authorization: Bearer demo_session_token` và `Content-Type: application/json`. Vừa mở trên Chrome, lệnh `POST` thất bại ngay lập tức với thông báo mơ hồ trong console: `ClientException: XMLHttpRequest error` hoặc `Failed to fetch`.
+
+Chuyện gì đã xảy ra? Vì yêu cầu đi sang **origin khác** (khác tên miền, giao thức hoặc cổng) và có header không thuộc nhóm đơn giản (`Authorization`, `Content-Type: application/json`), trình duyệt tự động gửi trước một yêu cầu thăm dò (**CORS preflight**) bằng phương thức `OPTIONS` trước khi chịu gửi `POST` thật. Nếu máy chủ API không trả về đúng các header `Access-Control-Allow-*`, **chính trình duyệt chặn và giấu chi tiết phản hồi khỏi mã Dart**.
+
+Khối minh họa tĩnh dưới đây đặt ba trao đổi HTTP cạnh nhau để bạn nhìn rõ sự khác biệt giữa một cấu hình CORS thiếu và một cấu hình CORS hợp lệ:
+
+```protocol-exchange
+title: CORS preflight khi TaskBoard Web gọi API khác origin
+variants:
+  - id: preflight-blocked
+    title: 1. OPTIONS bị thiếu header CORS (Chrome chặn)
+    request:
+      method: OPTIONS
+      url: https://tasks.example.invalid/api/v1/tasks
+      headers:
+        - id: req-origin-1
+          name: Origin
+          value: https://app.example.invalid
+        - id: req-method-1
+          name: Access-Control-Request-Method
+          value: POST
+        - id: req-headers-1
+          name: Access-Control-Request-Headers
+          value: authorization, content-type
+    response:
+      status: 204
+      statusText: No Content
+      headers:
+        - id: res-vary-1
+          name: Vary
+          value: Origin
+  - id: preflight-ok
+    title: 2. OPTIONS hợp lệ (cho phép origin và header)
+    request:
+      method: OPTIONS
+      url: https://tasks.example.invalid/api/v1/tasks
+      headers:
+        - id: req-origin-2
+          name: Origin
+          value: https://app.example.invalid
+        - id: req-method-2
+          name: Access-Control-Request-Method
+          value: POST
+        - id: req-headers-2
+          name: Access-Control-Request-Headers
+          value: authorization, content-type
+    response:
+      status: 204
+      statusText: No Content
+      headers:
+        - id: res-acao-2
+          name: Access-Control-Allow-Origin
+          value: https://app.example.invalid
+        - id: res-acam-2
+          name: Access-Control-Allow-Methods
+          value: GET, POST, PATCH, DELETE, OPTIONS
+        - id: res-acah-2
+          name: Access-Control-Allow-Headers
+          value: authorization, content-type
+        - id: res-maxage-2
+          name: Access-Control-Max-Age
+          value: "600"
+  - id: post-ok
+    title: 3. Yêu cầu POST thật sau khi preflight đạt
+    request:
+      method: POST
+      url: https://tasks.example.invalid/api/v1/tasks
+      headers:
+        - id: req-origin-3
+          name: Origin
+          value: https://app.example.invalid
+        - id: req-auth-3
+          name: Authorization
+          value: Bearer demo_session_token
+        - id: req-ct-3
+          name: Content-Type
+          value: application/json
+      body:
+        kind: json
+        json: '{"title":"Kiểm tra CORS trên Chrome","done":false}'
+    response:
+      status: 201
+      statusText: Created
+      headers:
+        - id: res-acao-3
+          name: Access-Control-Allow-Origin
+          value: https://app.example.invalid
+        - id: res-ct-3
+          name: Content-Type
+          value: application/json; charset=utf-8
+      body:
+        kind: json
+        json: '{"id":"42","title":"Kiểm tra CORS trên Chrome","done":false}'
+```
+
+Từ bảng trao đổi trên, cách xử lý đúng nằm ở **phía hạ tầng/máy chủ**, không phải vá trong mã Flutter:
+
+1. **Cấu hình CORS trên API backend** cho đúng danh sách origin được phép (`https://app.example.invalid`, cộng thêm cổng dev cục bộ khi phát triển) cùng các phương thức và header cần thiết. Nếu có gửi cookie/credential (`withCredentials`), backend phải trả `Access-Control-Allow-Credentials: true` và **tên origin cụ thể**, không được trả dấu sao `*`.
+2. **Đặt Web và API chung origin qua reverse proxy** (ví dụ `/api/*` chuyển tiếp về backend) để hoàn toàn không phát sinh cross-origin.
+3. **Đừng quên CORS cho ảnh mạng:** Theo [tài liệu Display images on the web](https://docs.flutter.dev/platform-integration/web/web-images), khi Flutter Web vẽ ảnh bằng CanvasKit/Skwasm, trình duyệt cần máy chủ ảnh trả `Access-Control-Allow-Origin` để đọc pixel vẽ lên canvas; nếu thiếu header này, ảnh từ CDN khác miền có thể lỗi tải hoặc không áp dụng được hiệu ứng hình ảnh.
+
+<Callout type="error" title="Đừng sửa CORS bằng cờ tắt bảo mật Chrome">
+  Một số mẹo cũ trên mạng khuyên chạy Chrome với `--disable-web-security` để qua mặt lỗi CORS. Cách đó chỉ giấu lỗi trên máy lập trình của bạn; người dùng thật mở trình duyệt bình thường vẫn gặp lỗi 100%. Hãy sửa trên backend hoặc qua reverse proxy ngay từ môi trường dev.
+</Callout>
+
+## Xử lý giới hạn plugin trên Web và Desktop
+
+Bài [Packages và plugins](/docs/da-nen-tang/packages-va-plugins/) đã giải thích cách đọc nhãn nền tảng trên `pub.dev` và kiến trúc federated plugin. Ở đây, bạn cần áp dụng kiến thức đó vào **ma trận khả năng thực tế** của TaskBoard khi chạy đồng thời trên Web, macOS, Windows và Linux.
+
+Cùng một bài toán lưu trữ hay tương tác hệ thống, không phải plugin nào gắn nhãn đa nền tảng cũng hành xử giống nhau:
+
+| Nhu cầu trong TaskBoard | Trên Desktop (macOS / Windows / Linux) | Trên Web (Trình duyệt) | Chiến lược khuyên dùng |
+| --- | --- | --- | --- |
+| **Lưu cờ bộ lọc UI** | `shared_preferences` lưu vào tệp cấu hình OS | `shared_preferences` lưu vào `localStorage` | Dùng chung một API (`SharedPreferencesAsync` / `WithCache`) |
+| **Cơ sở dữ liệu nhiệm vụ có truy vấn** | `drift` (hoặc `sqflite_common_ffi` trên Desktop) | `sqflite` mặc định **không chạy trên Web**; `drift` hỗ trợ Web qua SQLite Wasm / IndexedDB | Chọn `drift` từ đầu nếu Web cần kho offline có truy vấn; hoặc giữ Web đọc qua API + cache nhẹ |
+| **Mở / lưu tệp đính kèm, sao lưu** | `file_selector` hoặc `path_provider` + `dart:io` | `path_provider` **không hỗ trợ**; dùng `file_selector` (`XFile` bytes) hoặc conditional import | Chuẩn hóa tầng ứng dụng quanh `Uint8List` / `XFile`, tránh truyền `File(path)` |
+| **Mở đường dẫn ngoài** | `url_launcher` hỗ trợ cả `https:` và `file:` | `url_launcher` hỗ trợ `https:` nhưng **không mở `file:`** và trình duyệt có thể chặn pop-up nếu không xuất phát từ cú bấm | Chỉ gọi `launchUrl` trực tiếp trong handler sự kiện bấm; kiểm tra `canLaunchUrl` |
+| **Sinh trắc học / cảm biến / thông báo nền native** | Hỗ trợ hạn chế hoặc khác hẳn giữa 3 OS desktop | Phần lớn **không có** hoặc khác hoàn toàn chuẩn Web | Bọc sau lớp capability service và ẩn/thay thế nút UI khi nền tảng không hỗ trợ |
+| **Giới hạn kích thước cửa sổ / tiêu đề native** | Cần plugin desktop như `window_manager` | Không áp dụng (trình duyệt quản lý kích thước tab) | Chỉ đăng ký cấu hình cửa sổ trong nhánh `if (isNativeDesktop)` |
+
+Mẫu thiết kế an toàn nhất là khai báo một đối tượng khả năng nền tảng (capability object) thay vì rải `if (!kIsWeb)` khắp màn hình UI. Ví dụ, nếu nút *"Mở thư mục chứa bản sao lưu"* chỉ có nghĩa trên Desktop native, bạn cho nút đó đọc `supportsDirectFilePath` rồi ẩn hẳn trên Web thay vì hiện nút cho người dùng bấm vào rồi nhận `MissingPluginException`.
+
+## Những lỗi dễ gặp khi đưa app lên Web và Desktop
+
+Dưới đây là tám lỗi thực tế xảy ra thường xuyên nhất khi mở rộng một app Flutter di động sang trình duyệt và máy tính:
+
+| Hiện tượng / Lỗi gặp phải | Nguyên nhân gốc | Cách khắc phục dứt điểm |
+| --- | --- | --- |
+| Lỗi biên dịch Web: `Error: Dart library 'dart:io' is not available on this platform` | Có tệp `import 'dart:io'` không qua conditional import (dù đã bọc `if (!kIsWeb)`) | Dùng `kIsWeb` + `defaultTargetPlatform` cho kiểm tra OS; tách mã đụng tệp/socket bằng conditional imports |
+| Biên dịch Wasm (`dart2wasm` / `--wasm`) báo lỗi hoặc chọn nhầm nhánh stub | Conditional import kiểm tra điều kiện cũ `if (dart.library.html)` | Đổi điều kiện Web sang `if (dart.library.js_interop)` và dùng `package:web` |
+| Nhấn `Ctrl+K` / `Alt+N` lúc mới mở màn hình không có phản ứng | Không có widget con nào bên trong `CallbackShortcuts` đang giữ focus | Đặt `Focus(autofocus: true, child: ...)` trực tiếp bên dưới `CallbackShortcuts` |
+| Gán `Ctrl+N` hoặc `Ctrl+W` chạy được trên Desktop nhưng mở cửa sổ/đóng tab trên Chrome | Trình duyệt chặn trước các phím tắt hệ thống của trình duyệt | Đổi sang phím tắt ít đụng trình duyệt như `Ctrl+K` / `Cmd+K`, `Alt+N`, `Esc` |
+| Kéo viền cửa sổ qua mốc breakpoint thì mất sạch chữ đang gõ và mục đang chọn | Controller và state lựa chọn đặt bên trong nhánh con của `LayoutBuilder` | Nâng `TextEditingController`, `FocusNode` và `_selectedTaskId` lên widget cha phía trên `LayoutBuilder` |
+| Chuột phải trên Web hiện cả menu Chrome lẫn menu Flutter, hoặc không bôi đen chữ được | Quên tắt menu trình duyệt khi vẽ menu riêng và mặc định `Text` không cho chọn | Gọi `BrowserContextMenu.disableContextMenu()` trên Web khi có menu riêng; bọc vùng đọc chữ bằng `SelectionArea` |
+| Bấm F5 ở `/tasks/42` trên bản deploy Web bị `404 Not Found` | Bật `usePathUrlStrategy()` nhưng static host chưa rewrite đường dẫn về `index.html` | Cấu hình SPA fallback `/* -> /index.html` trên static server (hoặc giữ Hash strategy tạm thời) |
+| Gọi API trên Chrome báo `XMLHttpRequest error`, còn trên macOS desktop báo `Operation not permitted` | Trên Chrome là thiếu header CORS từ backend; trên macOS là thiếu quyền App Sandbox | Bật đúng `Access-Control-Allow-*` trên API server; thêm `com.apple.security.network.client` vào entitlements macOS |
+
+## Bước tự kiểm cho app nhiệm vụ trên Web và Desktop
+
+Thay vì chỉ nhìn mắt thường, bạn nên khóa lại toàn bộ hành vi phím tắt, co giãn cửa sổ, chuột phải và conditional imports bằng kiểm thử tự động, rồi kiểm tra tay nốt những hành vi gắn với trình duyệt thật.
+
+<Steps>
+<Step>
+
+### Chạy bộ kiểm thử phím tắt, resize và conditional import
+
+Đoạn test dưới đây (đã chạy đạt 5/5 trên **Flutter 3.50.1** / **Dart 3.14.0**) kiểm chứng đồng thời `debugDefaultTargetPlatformOverride` (giả lập Windows và macOS), `Focus(autofocus: true)`, co giãn kích thước từ `1200 × 800` xuống `480 × 800`, chuột phải `kSecondaryMouseButton` và nhánh `dart:io` của conditional import:
+
+```dart
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:taskboard_wd/backup/task_backup_exporter.dart';
+import 'package:taskboard_wd/desktop_task_workspace.dart';
+import 'package:taskboard_wd/platform_capabilities.dart';
+
+void main() {
+  testWidgets('Ctrl+K trên Windows focus ngay ô tìm kiếm nhờ Focus autofocus', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+    await tester.pumpWidget(
+      const MaterialApp(home: DesktopTaskWorkspace()),
+    );
+
+    expect(usesCommandModifier(), isFalse);
+    expect(isNativeDesktop, isTrue);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+
+    final editable = tester.widget<EditableText>(find.byType(EditableText));
+    expect(editable.focusNode.hasFocus, isTrue);
+  });
+
+  testWidgets('Cmd+K trên macOS focus ô tìm kiếm và Alt+N tạo nhiệm vụ mới', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+    await tester.pumpWidget(
+      const MaterialApp(home: DesktopTaskWorkspace()),
+    );
+
+    expect(usesCommandModifier(), isTrue);
+    expect(find.text('Tìm nhiệm vụ (Cmd+K)...'), findsOneWidget);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pump();
+
+    final editable = tester.widget<EditableText>(find.byType(EditableText));
+    expect(editable.focusNode.hasFocus, isTrue);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyN);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyN);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await tester.pump();
+
+    expect(find.text('Nhiệm vụ mới #3'), findsWidgets);
+  });
+
+  testWidgets('Co giãn cửa sổ qua mốc 840dp vẫn giữ từ khóa tìm kiếm và nhiệm vụ đang chọn', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(
+      const MaterialApp(home: DesktopTaskWorkspace()),
+    );
+
+    await tester.enterText(find.byKey(const Key('task-search-field')), 'phím tắt');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('task-row-2')));
+    await tester.pump();
+
+    // Kéo hẹp xuống cỡ màn hình hẹp (< 840dp)
+    tester.view.physicalSize = const Size(480, 800);
+    await tester.pump();
+
+    expect(find.text('phím tắt'), findsOneWidget);
+    expect(find.textContaining('Hỗ trợ Ctrl+K'), findsOneWidget);
+
+    // Nhấn Esc lần 1 xóa tìm kiếm, lần 2 đóng chi tiết
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.text('phím tắt'), findsNothing);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.byKey(const Key('task-row-1')), findsOneWidget);
+  });
+
+  testWidgets('Chuột phải mở menu ngữ cảnh và đổi trạng thái hoàn thành', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(
+      const MaterialApp(home: DesktopTaskWorkspace()),
+    );
+
+    final rowCenter = tester.getCenter(find.byKey(const Key('task-row-1')));
+    await tester.tapAt(rowCenter, buttons: kSecondaryMouseButton);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Đánh dấu hoàn thành'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Trạng thái: Hoàn thành'), findsOneWidget);
+  });
+
+  test('Conditional import chọn bản dart:io trên VM và ghi được file JSON', () async {
+    final tempDir = await Directory.systemTemp.createTemp('taskboard_export_');
+    addTearDown(() => tempDir.delete(recursive: true));
+
+    final exporter = createTaskBackupExporter();
+    final savedPath = await exporter.exportJson(
+      fileName: 'tasks_backup.json',
+      jsonContent: '[{"id":"1","done":false}]',
+      directoryPath: tempDir.path,
+    );
+
+    final savedFile = File(savedPath);
+    expect(await savedFile.exists(), isTrue);
+    expect(await savedFile.readAsString(), '[{"id":"1","done":false}]');
+  });
+}
+```
+
+Sau khi viết test, bạn chạy kiểm tra tĩnh, bộ test và xác minh tệp conditional import biên dịch sạch cho cả JS lẫn Wasm (kết quả thực tế bên dưới được ghi nhận trên Flutter 3.50.1 / Dart 3.14.0):
+
+```terminal-session
+title: Kiểm chứng phân tích tĩnh, widget test và biên dịch JS/Wasm cho conditional import
+context:
+  kind: local
+  label: taskboard_wd (Flutter 3.50.1 / Dart 3.14.0)
+steps:
+  - id: analyze
+    command: flutter analyze
+    outputs:
+      - stream: stdout
+        text: |-
+          Analyzing taskboard_wd...
+          No issues found! (ran in 0.9s)
+    exitCode: 0
+    expected: Không có cảnh báo hay lỗi import dart:io trên mã dùng chung.
+  - id: test
+    command: flutter test test/web_desktop_test.dart
+    outputs:
+      - stream: stdout
+        text: |-
+          00:00 +0: Ctrl+K trên Windows focus ngay ô tìm kiếm nhờ Focus autofocus
+          00:00 +1: Cmd+K trên macOS focus ô tìm kiếm và Alt+N tạo nhiệm vụ mới
+          00:00 +2: Co giãn cửa sổ qua mốc 840dp vẫn giữ từ khóa tìm kiếm và nhiệm vụ đang chọn
+          00:00 +3: Chuột phải mở menu ngữ cảnh và đổi trạng thái hoàn thành
+          00:01 +4: Conditional import chọn bản dart:io trên VM và ghi được file JSON
+          00:01 +5: All tests passed!
+    exitCode: 0
+    expected: Cả 5 bài test phím tắt, resize, chuột phải và conditional import đều đạt.
+  - id: compile-web
+    command: dart compile js bin_web_check.dart -o /tmp/taskboard_web_check.js && dart compile wasm bin_web_check.dart -o /tmp/taskboard_web_check.wasm
+    outputs:
+      - stream: stdout
+        text: |-
+          Compiled 10,868,168 input bytes (5,380,167 characters source) to 154,701 characters JavaScript in 0.34 seconds
+          Generated wasm module '/tmp/taskboard_web_check.wasm', and JS init file '/tmp/taskboard_web_check.mjs'.
+    exitCode: 0
+    expected: Nhánh dart.library.js_interop biên dịch sạch sang cả JavaScript lẫn WebAssembly mà không kéo dart:io.
+```
+
+</Step>
+<Step>
+
+### Kiểm tra tay bốn tình huống Web và Desktop dễ trượt
+
+Widget test không thay thế hoàn toàn trình duyệt hay trình quản lý cửa sổ thật. Trước khi chốt tính năng, hãy chạy thử trực tiếp bằng `flutter run -d chrome` và trên một đích desktop cùng hệ điều hành (`macos`, `windows` hoặc `linux`) rồi rà đúng bốn điểm sau:
+
+- **URL và lịch sử trên Chrome:** mở `/tasks/2`, bấm **F5** kiểm tra dữ liệu vẫn tải lại đúng, sau đó bấm nút **Back** và **Forward** của trình duyệt xem có bị vòng lặp hay lỗi `GoError` không.
+- **Bàn phím và chuột thật:** nhấn `Tab` đi hết lượt các nút (phải thấy vòng focus rõ ràng), thử `Ctrl+K` / `Cmd+K` và `Alt+N`, bôi đen một đoạn ghi chú trong khung chi tiết rồi `Ctrl+C` / `Cmd+C`, và chuột phải lên một dòng nhiệm vụ.
+- **Kéo co giãn cửa sổ liên tục:** gõ dở một từ khóa vào ô tìm kiếm rồi kéo viền cửa sổ qua lại mốc `840 dp` vài lần; chữ đang gõ phải giữ nguyên và không xuất hiện dải sọc `RenderFlex overflowed` ở cả cỡ hẹp `360 dp`.
+- **Mạng và xuất tệp:** mở DevTools tab **Network** trên Chrome để xác nhận không có lỗi CORS preflight bị chặn; bấm nút xuất `tasks_backup.json` kiểm tra Desktop ghi ra tệp đúng còn Web xử lý qua cơ chế tải xuống / fallback sạch.
+
+</Step>
+</Steps>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+Các tài liệu chính thức dùng để đối chiếu cho bài này:
+
+- [Flutter Web FAQ — App-centric vs content-centric](https://docs.flutter.dev/platform-integration/web/faq)
+- [Configuring the URL strategy on the web](https://docs.flutter.dev/ui/navigation/url-strategies)
+- [User input & accessibility cho màn hình lớn](https://docs.flutter.dev/ui/adaptive-responsive/input)
+- [Using Actions and Shortcuts](https://docs.flutter.dev/ui/interactivity/actions-and-shortcuts)
+- [Display images on the web (CORS & renderer)](https://docs.flutter.dev/platform-integration/web/web-images)
+- [Migrate to `package:web` & `dart:js_interop` cho Wasm](https://dart.dev/interop/js-interop/package-web)
+- [`kIsWeb` constant — Flutter API](https://api.flutter.dev/flutter/foundation/kIsWeb-constant.html)
+
+Khi mã nguồn TaskBoard đã chạy gọn gàng trên Web và Desktop, bước tiếp theo là biên dịch bản phát hành (bao gồm Wasm, cấu hình rewrite static host và đóng gói bộ cài theo từng hệ điều hành):
+
+<Cards>
+  <Card
+    title="Triển khai web và đóng gói desktop"
+    href="/docs/kiem-thu-va-phat-hanh/deploy-web-va-desktop/"
+    description="Build release web, cấu hình static host fallback, Wasm và đóng gói bộ cài cho Windows, macOS, Linux."
+  />
+  <Card
+    title="Packages và plugins"
+    href="/docs/da-nen-tang/packages-va-plugins/"
+    description="Đánh giá phạm vi hỗ trợ nền tảng, kiểm tra readiness cho Wasm/SwiftPM và quản lý dependency."
+  />
+  <Card
+    title="Navigator, go_router và deep link"
+    href="/docs/trang-thai-va-dieu-huong/navigator-va-go-router/"
+    description="Xem lại cách thiết kế tuyến /tasks/:id, query parameters và cấu hình usePathUrlStrategy()."
+  />
+  <Card
+    title="Theme và giao diện thích ứng"
+    href="/docs/giao-dien/theming-va-responsive/"
+    description="Ôn lại Material 3, breakpoint theo kích thước thực tế và phân biệt LayoutBuilder với MediaQuery.sizeOf."
+  />
+</Cards>
