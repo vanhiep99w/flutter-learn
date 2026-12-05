@@ -15,6 +15,7 @@ description: "Phân biệt widget tree với element tree và xác định phạ
   - [StatelessWidget và StatefulWidget: chọn loại nào?](#statelesswidget-và-statefulwidget-chọn-loại-nào)
 - [BuildContext chính là Element và phạm vi tra ngược cây](#buildcontext-chính-là-element-và-phạm-vi-tra-ngược-cây)
   - [Vì sao Scaffold.of(context) hay báo lỗi và hai cách sửa](#vì-sao-scaffoldofcontext-hay-báo-lỗi-và-hai-cách-sửa)
+  - [Tìm tổ tiên gần nhất hay tổ tiên cao nhất?](#tìm-tổ-tiên-gần-nhất-hay-tổ-tiên-cao-nhất)
 - [Hàm build() có thể chạy lại bất cứ lúc nào](#hàm-build-có-thể-chạy-lại-bất-cứ-lúc-nào)
 - [Vai trò của Key khi đảo thứ tự danh sách](#vai-trò-của-key-khi-đảo-thứ-tự-danh-sách)
   - [Đặt Key đúng tầng và chọn loại Key phù hợp](#đặt-key-đúng-tầng-và-chọn-loại-key-phù-hợp)
@@ -301,9 +302,13 @@ abstract class Element extends DiagnosticableTree implements BuildContext { ... 
 
 Nói thẳng ra, **`BuildContext` chính là giao diện công khai của `Element`**. Không có đối tượng thứ hai nào tên `BuildContext` chạy song song với `Element`; tham số `context` truyền vào `SummaryBanner.build(context)` chính là đối tượng `StatelessElement` của `SummaryBanner` (chúng ta sẽ chứng minh bằng `identical(capturedContext, builderElement)` ở phần widget test cuối bài).
 
-Flutter cố tình ẩn lớp `Element` đằng sau kiểu `BuildContext` để bạn không vô tình gọi các phương thức nội bộ quản lý cây của Framework, nhưng vẫn cho bạn đủ thao tác hợp lệ tại vị trí đó: tra cứu tổ tiên bằng các hàm `.of(context)` như `Theme.of(context)`, `MediaQuery.of(context)` hay `Scaffold.of(context)`.
+Flutter cố tình ẩn lớp `Element` đằng sau kiểu `BuildContext` để bạn không vô tình gọi các phương thức nội bộ quản lý cây của Framework, nhưng vẫn cho bạn đủ thao tác hợp lệ tại vị trí đó: tra cứu tổ tiên bằng các hàm `.of(context)` như `Theme.of(context)`, `MediaQuery.of(context)`, `Navigator.of(context)` hay `Scaffold.of(context)`.
+
+Cơ chế `.of(context)` tồn tại để giải quyết bài toán chia sẻ dịch vụ trong cây giao diện sâu: thay vì phải truyền `Theme`, kích thước màn hình (`MediaQuery`), bộ điều hướng (`Navigator`) hay `Scaffold` qua constructor của từng widget trung gian xuống tới tận một nút bấm ở tầng sâu, Flutter đặt các đối tượng dùng chung đó ở tầng **tổ tiên phía trên**. Khi cần, bất kỳ widget con cháu nào cũng chỉ cần cầm `context` tại vị trí của chính nó để leo ngược lên tìm tổ tiên `X` gần nhất đang bọc mình. Nhờ tìm theo **tổ tiên gần nhất**, nhiều màn hình hoặc nhiều vùng có `Theme` / `Scaffold` riêng vẫn độc lập mà không giẫm chân nhau.
 
 Và đây là quy tắc sống còn bạn cần nhớ về phạm vi của `context`: **mọi lời gọi `.of(context)` chỉ đi ngược từ `Element` hiện tại lên các `Element` tổ tiên (cha, ông, cụ...), không bao giờ tìm xuống các widget con được trả về bên trong hàm `build()` đó.**
+
+Nói cách khác: **`context` của hàm `build()` nào chỉ "nhìn thấy" những widget bọc bên ngoài hàm `build()` đó, không thấy những widget bạn tự `return` bên trong nó** — dù đọc trên file Dart bạn thấy chúng viết liền kề nhau. Sở dĩ Flutter chỉ tra ngược lên trên vì từ một `Element` đi lên cha chỉ có duy nhất một đường thẳng nên tra cứu rõ ràng và nhanh; còn đi xuống dưới có thể rẽ ra nhiều nhánh con khác nhau (thậm chí ngay lúc `build()` đang chạy thì cây con còn chưa được gắn xong).
 
 ### Vì sao Scaffold.of(context) hay báo lỗi và hai cách sửa
 
@@ -377,6 +382,42 @@ Bạn có hai cách để tạo `Element` con như vậy: dùng `Builder` tại 
 <Callout type="warn" title="Vì sao ScaffoldMessenger.of(context) có lúc vẫn chạy dù viết cùng chỗ?">
   Nhiều người thấy `ScaffoldMessenger.of(context).showSnackBar(...)` vẫn chạy trong hàm `build()` tạo ra `Scaffold`, rồi tưởng `context` nhìn xuống được con. Thật ra `MaterialApp` đã tự đặt sẵn một `ScaffoldMessenger` ở phía **trên** màn hình của bạn. Nếu bạn thử gọi `ScaffoldMessenger.of(context)` ở widget bọc **ngoài** `MaterialApp`, nó vẫn báo lỗi thiếu tổ tiên y hệt `Scaffold.of(context)`.
 </Callout>
+
+### Tìm tổ tiên gần nhất hay tổ tiên cao nhất?
+
+Mặc định, các hàm `.of(context)` trả về tổ tiên **gần nhất** (leo từ `Element` hiện tại lên trên, gặp tổ tiên khớp kiểu đầu tiên là dừng). Với các widget có `State`, Flutter cung cấp cặp phương thức đối xứng trên `BuildContext` để bạn chọn lấy tổ tiên gần nhất hay cao nhất (ngoài cùng):
+
+| Phương thức trên `BuildContext` | Hướng & điểm dừng | Khi nào dùng |
+| --- | --- | --- |
+| `findAncestorStateOfType<T>()` | Leo lên gặp `State` kiểu `T` **đầu tiên (gần nhất)** thì dừng | Mặc định của `Scaffold.of(context)`, `Navigator.of(context)` |
+| `findRootAncestorStateOfType<T>()` | Leo tận lên gốc cây, trả về `State` kiểu `T` **ngoài cùng (cao nhất)** | Khi có nhiều widget cùng loại lồng nhau và cần tác động lên lớp ngoài cùng |
+| `visitAncestorElements(visitor)` | Duyệt lần lượt từng `Element` từ cha lên gốc (`return true` để đi tiếp, `false` để dừng) | Khi cần tìm tổ tiên theo điều kiện tùy biến (kể cả không phải `State`) |
+
+Ví dụ, nếu giao diện có hai `Scaffold` lồng nhau và bạn muốn lấy `ScaffoldState` của lớp ngoài cùng thay vì lớp gần nhất:
+
+```dart
+final rootScaffold = context.findRootAncestorStateOfType<ScaffoldState>();
+rootScaffold?.openDrawer();
+```
+
+Trường hợp dùng nhiều nhất ngoài thực tế là **`Navigator.of(context, rootNavigator: true)`** trong các ứng dụng có *nested navigation* (mỗi tab ở `BottomNavigationBar` giữ một `Navigator` con riêng, còn `MaterialApp` ở ngoài cùng giữ `Navigator` gốc):
+
+- `Navigator.of(context)` *(mặc định `rootNavigator: false`)* gọi `findAncestorStateOfType<NavigatorState>()` → mở trang mới **bên trong tab hiện tại** (vẫn giữ thanh điều hướng dưới đáy).
+- `Navigator.of(context, rootNavigator: true)` gọi `findRootAncestorStateOfType<NavigatorState>()` → lấy `Navigator` **cao nhất** để mở trang hoặc hộp thoại **phủ toàn màn hình** (che cả thanh điều hướng đáy).
+
+Nếu cần tự kiểm soát đường duyệt lên gốc với một loại widget bất kỳ, bạn có thể dùng `visitAncestorElements`:
+
+```dart
+Element? highestMatch;
+context.visitAncestorElements((Element ancestor) {
+  if (ancestor.widget is MyCustomScope) {
+    highestMatch = ancestor; // tiếp tục duyệt nên giữ lại tổ tiên cao nhất khớp điều kiện
+  }
+  return true; // trả về true để leo tiếp tới gốc; trả về false để dừng sớm
+});
+```
+
+Lưu ý về hiệu năng: `findAncestorStateOfType`, `findRootAncestorStateOfType` và `visitAncestorElements` đều duyệt từng bậc lên cây (`O(độ sâu)`), nên ưu tiên gọi trong callback sự kiện như `onPressed` thay vì gọi lặp lại bên trong `build()`. Riêng `InheritedWidget` (như `Theme.of(context)` hay `MediaQuery.of(context)`) được Flutter tra cứu `O(1)` qua bảng băm nội bộ nên mặc định luôn lấy tổ tiên **gần nhất**.
 
 ## Hàm build() có thể chạy lại bất cứ lúc nào
 
