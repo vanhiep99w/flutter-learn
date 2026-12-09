@@ -1,11 +1,11 @@
 ---
 title: "Navigator, go_router và deep link"
-description: "So sánh điều hướng bằng stack với route khai báo, bao gồm đường dẫn sâu."
+description: "Hiểu cơ chế Screen Stack của Navigator từ gốc, thực hành push/pop và chuyển sang go_router khi cần URL, lịch sử Web và deep link."
 ---
 
-Bạn vừa làm xong màn hình danh sách công việc (`TaskListPage`), chạm vào một mục để mở màn hình chỉnh sửa rồi quay lại cập nhật danh sách. Nếu ứng dụng chỉ chạy trên điện thoại với các luồng đi tới và quay lui đơn giản, `Navigator.push()` cùng `Navigator.pop()` giải quyết gọn trong vài dòng code. Nhưng chỉ cần sản phẩm thêm một yêu cầu quen thuộc — bấm đường link `https://app.example/tasks/42` từ email để nhảy thẳng vào công việc số 42, hoặc chạy trên Flutter Web nơi người dùng bấm F5 và nút Back/Forward của trình duyệt — cách đẩy màn hình thủ công bắt đầu hụt hơi.
+Bạn vừa làm xong màn hình danh sách công việc (`TaskListPage`), giờ muốn chạm vào một mục để mở màn hình chi tiết, sửa tiêu đề rồi bấm quay lại để thấy danh sách cập nhật. Câu hỏi đầu tiên cần nắm chắc trước khi cài thêm bất kỳ thư viện nào là: **Flutter quản lý nhiều màn hình chồng lên nhau bằng cơ chế nào?**
 
-Dùng `Navigator.push()` và `Navigator.pop(result)` khi mở một màn hình rồi nhận kết quả trả về. Dùng `go_router` khi cần mở thẳng `/tasks/:id` từ một URL và xử lý lịch sử trình duyệt.
+Mọi điều hướng trong Flutter đều xoay quanh một **Screen Stack** (ngăn xếp màn hình) do widget `Navigator` nắm giữ. Bài này đi theo đúng trình tự tự nhiên: bắt đầu từ cách `Navigator` vận hành stack (kèm mô phỏng tương tác trực tiếp), sau đó thực hành `push`/`pop` trả kết quả, rồi mới chuyển sang `go_router` khi ứng dụng cần mở thẳng `/tasks/:id` từ URL hoặc deep link.
 
 <Callout type="info" title="Phạm vi và môi trường kiểm chứng">
   Bài viết giả định bạn đã nắm `StatefulWidget`, `BuildContext`, `ChangeNotifier` và `Future`/`async-await` từ các bài [StatefulWidget và vòng đời](/docs/trang-thai-va-dieu-huong/stateful-widget-va-lifecycle/) và [State chia sẻ](/docs/trang-thai-va-dieu-huong/state-chia-se/). Toàn bộ mã mẫu và 5 widget test trong bài được kiểm chứng cục bộ trên **Flutter 3.50.1**, **Dart 3.14.0** và **`go_router` 18.1.5**. Từ Flutter 3.47 trở đi, template `flutter create` dùng `import 'package:material_ui/material_ui.dart';`; nếu máy bạn dùng bản Flutter cũ hơn, hãy đổi dòng import đầu tiên sang `import 'package:flutter/material.dart';` — toàn bộ phần mã còn lại giữ nguyên.
@@ -13,18 +13,20 @@ Dùng `Navigator.push()` và `Navigator.pop(result)` khi mở một màn hình r
 
 ## Mục lục
 
-- [Chọn nhanh: Navigator, go_router và vì sao tránh named routes](#chọn-nhanh-navigator-go_router-và-vì-sao-tránh-named-routes)
-  - [So sánh ba cách điều hướng trong Flutter](#so-sánh-ba-cách-điều-hướng-trong-flutter)
-  - [Vì sao không dùng named routes làm mặc định cho deep link](#vì-sao-không-dùng-named-routes-làm-mặc-định-cho-deep-link)
-- [Từ danh sách vào chi tiết bằng Navigator push và pop trả kết quả](#từ-danh-sách-vào-chi-tiết-bằng-navigator-push-và-pop-trả-kết-quả)
+- [Screen Stack và cách Navigator hoạt động](#screen-stack-và-cách-navigator-hoạt-động)
+  - [Bên trong Navigator có gì: Route và Overlay](#bên-trong-navigator-có-gì-route-và-overlay)
+  - [Các thao tác stack thường gặp của Navigator](#các-thao-tác-stack-thường-gặp-của-navigator)
+  - [Khi ứng dụng có nhiều Navigator lồng nhau](#khi-ứng-dụng-có-nhiều-navigator-lồng-nhau)
+- [Thực hành Navigator push và pop trả kết quả](#thực-hành-navigator-push-và-pop-trả-kết-quả)
   - [Ví dụ chạy được: sửa công việc và trả dữ liệu về danh sách](#ví-dụ-chạy-được-sửa-công-việc-và-trả-dữ-liệu-về-danh-sách)
   - [Ba chi tiết dễ sót khi dùng push và pop](#ba-chi-tiết-dễ-sót-khi-dùng-push-và-pop)
+- [Khi nào Navigator thuần hụt hơi và go_router giải quyết gì](#khi-nào-navigator-thuần-hụt-hơi-và-go_router-giải-quyết-gì)
 - [Chuyển sang go_router cho đường dẫn /tasks/:id](#chuyển-sang-go_router-cho-đường-dẫn-tasksid)
   - [Thay đổi ở điểm khởi chạy và lệnh chuyển màn hình](#thay-đổi-ở-điểm-khởi-chạy-và-lệnh-chuyển-màn-hình)
   - [Cấu hình đầy đủ cho /tasks/:id, query parameter và deep link](#cấu-hình-đầy-đủ-cho-tasksid-query-parameter-và-deep-link)
   - [Path parameter, query parameter hay extra?](#path-parameter-query-parameter-hay-extra)
 - [Phân biệt context.go, context.push, nút Back và thanh địa chỉ Web](#phân-biệt-contextgo-contextpush-nút-back-và-thanh-địa-chỉ-web)
-  - [Luồng xử lý của go, push và deep link](#luồng-xử-lý-của-go-push-và-deep-link)
+  - [Mô phỏng go_router điều khiển Screen Stack và URL](#mô-phỏng-go_router-điều-khiển-screen-stack-và-url)
   - [Bảng so sánh nhanh go, push và Navigator.push](#bảng-so-sánh-nhanh-go-push-và-navigatorpush)
   - [Nút Back, tuyến lồng nhau và bẫy context.pop khi mở deep link](#nút-back-tuyến-lồng-nhau-và-bẫy-contextpop-khi-mở-deep-link)
   - [Chiến lược URL trên Flutter Web: Hash và Path](#chiến-lược-url-trên-flutter-web-hash-và-path)
@@ -33,39 +35,58 @@ Dùng `Navigator.push()` và `Navigator.pop(result)` khi mở một màn hình r
   - [Phân biệt GoError và GoException](#phân-biệt-goerror-và-goexception)
   - [Thứ tự ưu tiên onException, errorPageBuilder, errorBuilder và lỗi thiếu dữ liệu](#thứ-tự-ưu-tiên-onexception-errorpagebuilder-errorbuilder-và-lỗi-thiếu-dữ-liệu)
   - [Chuyển hướng tập trung bằng redirect](#chuyển-hướng-tập-trung-bằng-redirect)
+- [Tổng kết: chọn Navigator, go_router và vì sao tránh named routes](#tổng-kết-chọn-navigator-go_router-và-vì-sao-tránh-named-routes)
+  - [So sánh ba cách điều hướng trong Flutter](#so-sánh-ba-cách-điều-hướng-trong-flutter)
+  - [Vì sao không dùng named routes làm mặc định cho deep link](#vì-sao-không-dùng-named-routes-làm-mặc-định-cho-deep-link)
 - [Những lỗi dễ gặp khi điều hướng](#những-lỗi-dễ-gặp-khi-điều-hướng)
 - [Tự kiểm bằng widget test và lệnh thử deep link](#tự-kiểm-bằng-widget-test-và-lệnh-thử-deep-link)
 - [Tài liệu tham khảo và bước tiếp theo](#tài-liệu-tham-khảo-và-bước-tiếp-theo)
 
-## Chọn nhanh: Navigator, go_router và vì sao tránh named routes
+## Screen Stack và cách Navigator hoạt động
 
-Trước khi cài thêm package, hãy chốt rõ bài toán điều hướng của ứng dụng đang ở mức nào. Nhiều dự án nhỏ vội dựng router phức tạp khi chưa hề có URL hay deep link, trong khi các dự án cần mở thẳng màn hình từ thông báo lại cố vá víu `Navigator.pushNamed` rồi vướng lỗi lịch sử điều hướng trên Web.
+Nhiều người mới nghĩ chuyển màn hình trong Flutter là thay màn hình cũ bằng màn hình mới giống cách trình duyệt tải một trang HTML mới. Thực tế thì không: Flutter xếp các màn hình chồng lên nhau thành một **Screen Stack** (giống chồng đĩa ở quán ăn — cái đặt vào sau nằm trên cùng và cũng được nhấc ra trước).
 
-### So sánh ba cách điều hướng trong Flutter
+### Bên trong Navigator có gì: Route và Overlay
 
-Trong Flutter, hai cơ chế nền tảng là **`Navigator`** (điều hướng **mệnh lệnh — imperative**, tức bạn tự ra lệnh đẩy từng màn hình vào chồng và lấy ra) và **`Router`** (điều hướng **khai báo — declarative**, tức bạn mô tả mối quan hệ giữa URL với ngăn xếp màn hình, còn framework tự đối chiếu để dựng lại trang). Gói chính chủ [`go_router`](https://pub.dev/packages/go_router) do đội ngũ Flutter duy trì được xây ngay trên `Router` API để bạn không phải tự viết `RouteInformationParser` hay `RouterDelegate` dài dòng.
+`Navigator` thực chất chỉ là **một `StatefulWidget`** mà `MaterialApp` (hoặc `CupertinoApp`) tạo sẵn ở gần gốc cây widget. Bên trong `NavigatorState` có hai phần phối hợp với nhau:
 
-| Cách điều hướng | Phù hợp nhất khi | Điểm yếu cần biết | Khuyến nghị mặc định |
+1. **Một ngăn xếp (stack) chứa các `Route`:** `Navigator` không lưu trực tiếp widget `TaskDetailPage`, mà lưu các đối tượng `Route` (ví dụ `MaterialPageRoute`, `DialogRoute`). `Route` đóng vai trò "chiếc vỏ" chứa widget màn hình, hiệu ứng chuyển cảnh (trượt ngang, mờ dần) và cờ `opaque` cho biết lớp này có che kín màn hình bên dưới hay không.
+2. **Một `Overlay`:** hoạt động giống một khung xếp lớp toàn màn hình, vẽ các `Route` chồng lên nhau đúng thứ tự từ đáy lên đỉnh stack.
+
+Ba quy tắc sau giải thích hầu hết hành vi bạn sẽ gặp khi làm việc với `Navigator`:
+
+- **Tầng đỉnh là màn hình đang thấy:** Chỉ `Route` trên cùng nhận thao tác chạm từ người dùng.
+- **Tầng dưới bị che nhưng KHÔNG bị `dispose()`:** Khi bạn `push(TaskDetailPage)` lên trên `TaskListPage`, `TaskListPage` vẫn tồn tại trong cây widget — vị trí cuộn, biến trong `State`, dữ liệu đã tải vẫn giữ nguyên trong bộ nhớ. Khi màn hình trên cùng che kín xong (`opaque: true`), Flutter chỉ ẩn phần vẽ của tầng dưới để tiết kiệm GPU.
+- **`showDialog` và `showModalBottomSheet` cũng là một tầng trên cùng stack đó:** Điểm khác duy nhất là `DialogRoute` đặt `opaque: false` (nền mờ bán trong suốt), nên bạn vẫn nhìn xuyên thấy màn hình bên dưới. Đó là lý do đóng dialog cũng dùng chính `Navigator.of(context).pop()`.
+
+Hãy bấm thử các nút trong khung mô phỏng dưới đây để quan sát cột **Screen Stack** thay đổi theo từng lệnh `push`, `showDialog`, `pop`, `pushReplacement` và `pushAndRemoveUntil`:
+
+<NavigationStackVisualizer mode="navigator" />
+
+### Các thao tác stack thường gặp của Navigator
+
+Khi nhìn màn hình dưới dạng một mảng stack (từ đáy sang đỉnh), toàn bộ các phương thức điều hướng phổ biến của `Navigator` trở nên rất dễ nhớ:
+
+| Lệnh gọi trên `Navigator.of(context)` | Stack trước | Stack sau | Tình huống sử dụng điển hình |
 | --- | --- | --- | --- |
-| `Navigator` + `MaterialPageRoute` | Ứng dụng nhỏ không cần deep link; hộp thoại (`showDialog`), bottom sheet, màn hình chọn phụ trợ ngắn hạn | Không đồng bộ đường dẫn Web theo từng màn hình; tự quản lý luồng deep link phức tạp rất vất vả | Dùng cho luồng đơn giản và overlay tạm thời |
-| Named routes (`MaterialApp.routes` / `pushNamed`) | Chỉ giữ lại ở mã nguồn cũ đã viết sẵn | Không tùy biến được stack khi nhận deep link; không hỗ trợ nút Forward trình duyệt | **Tránh chọn làm mặc định** cho dự án mới |
-| `go_router` (`MaterialApp.router`) | Cần đường dẫn kiểu `/tasks/:id`, deep link Android/iOS, chạy Flutter Web, `redirect` kiểm tra đăng nhập | Cần thiết kế cấu trúc URL rõ ràng ngay từ đầu và truyền ID qua path thay vì object trực tiếp | **Mặc định** cho mọi app có deep link hoặc hỗ trợ Web |
+| `push(C)` | `[A, B]` | `[A, B, C]` | Mở màn hình sâu hơn; bấm Back quay lại `B` (giữ nguyên State của `B`) |
+| `pop(result)` | `[A, B, C]` | `[A, B]` | Đóng `C`, gọi `dispose()` trên `C` và trả `result` về `B` |
+| `pushReplacement(C)` | `[Login]` | `[Home]` | Thay tầng đỉnh (hủy `Login`) để bấm Back không quay ngược về trang đăng nhập |
+| `pushAndRemoveUntil(Login, (_) => false)` | `[A, B, C]` | `[Login]` | Xóa sạch toàn bộ stack cũ — chuẩn cho thao tác đăng xuất hoặc xong luồng thanh toán |
+| `popUntil((r) => r.isFirst)` | `[A, B, C, D]` | `[A]` | Đóng liên tục các tầng phía trên để quay thẳng về màn hình gốc ở đáy stack |
 
-Nói gọn một câu: nếu màn hình là hộp thoại tạm thời không cần chia sẻ đường dẫn, dùng `Navigator` (hoặc `showDialog`). Còn ngay khi ứng dụng cần mở màn hình theo địa chỉ `/tasks/:id`, chạy Web hoặc đón deep link từ ngoài, hãy đi thẳng sang `go_router`.
+### Khi ứng dụng có nhiều Navigator lồng nhau
 
-### Vì sao không dùng named routes làm mặc định cho deep link
+Ở ứng dụng cơ bản, bạn chỉ có một `Navigator` gốc do `MaterialApp` tạo ra. Khi một nút bấm gọi `Navigator.of(context)`, Flutter leo ngược lên cây `Element` và lấy `NavigatorState` gần nhất (cơ chế `.of(context)` đã giải thích ở bài [Widget, Element và BuildContext](/docs/giao-dien/widget-tree/)).
 
-Bạn sẽ gặp rất nhiều bài viết cũ hướng dẫn khai báo `routes: {'/details': ...}` trên `MaterialApp` rồi gọi `Navigator.pushNamed(context, '/details')`. Tuy nhiên, chính tài liệu chính thức [Navigation and routing](https://docs.flutter.dev/ui/navigation) của Flutter hiện **không khuyến nghị** named routes cho đa số ứng dụng vì ba lý do thực tế:
+Ở ứng dụng có `BottomNavigationBar` mà mỗi tab cần giữ lịch sử điều hướng riêng (*nested navigation*), mỗi tab sẽ chứa thêm một `Navigator` con. Khi đó:
 
-- **Hành vi deep link bị cố định cứng:** mỗi khi hệ điều hành đẩy một deep link mới lúc ứng dụng đang mở, Flutter luôn **đẩy (push) thêm route mới** lên đỉnh ngăn xếp hiện tại bất kể người dùng đang đứng ở đâu. Bạn không thể dễ dàng thay thế stack cũ thành đúng cấu trúc `[/, /tasks/42]`.
-- **Hỏng nút Forward trên trình duyệt:** ứng dụng dùng named routes không hỗ trợ nút tiến tới (Forward) của trình duyệt trên Flutter Web, nên trải nghiệm Back/Forward bị lệch khỏi thói quen người dùng Web.
-- **Thiếu chuẩn tách tham số URL:** muốn phân tích đường dẫn động như `/tasks/42?tab=comments`, bạn phải tự cắt chuỗi thủ công trong `onGenerateRoute`, rất dễ sót trường hợp biên khi đường dẫn có ký tự mã hóa hoặc thiếu tham số.
+- `Navigator.of(context)` *(mặc định `rootNavigator: false`)* đẩy màn hình vào stack **bên trong tab hiện tại** (thanh tab dưới đáy vẫn giữ nguyên).
+- `Navigator.of(context, rootNavigator: true)` leo lên thẳng `Navigator` **cao nhất** của `MaterialApp` để mở màn hình hoặc hộp thoại phủ toàn màn hình (che cả thanh tab).
 
-Chính vì vậy, đừng dùng named routes làm bước đệm cho deep link. Nếu chưa cần URL, dùng `MaterialPageRoute` cho rõ ràng và an toàn kiểu dữ liệu; khi cần URL, dùng `go_router`.
+## Thực hành Navigator push và pop trả kết quả
 
-## Từ danh sách vào chi tiết bằng Navigator push và pop trả kết quả
-
-Hãy tưởng tượng `Navigator` giống một **chồng đĩa** ở quán ăn. Màn hình gốc (`TaskListPage`) nằm ở đáy chồng. Khi gọi `Navigator.of(context).push(...)`, Flutter đặt một chiếc đĩa mới (`TaskEditorPage`) lên trên cùng; khi gọi `Navigator.of(context).pop(result)`, chiếc đĩa trên cùng được nhấc ra và trả kèm một giá trị về tay người đã gọi `push`. Phép ví von này chỉ dừng lại ở các màn hình độc lập một chiều — khi cần thanh địa chỉ trình duyệt hay nhảy thẳng vào tầng giữa từ bên ngoài, mô hình chồng đĩa thuần túy không còn đủ.
+Khi đã thấy rõ cách stack thêm và gỡ từng tầng, ta đưa nó vào một ví dụ hoàn chỉnh: danh sách công việc (`TaskListPage`) đẩy màn hình sửa (`TaskEditorPage`) lên đỉnh stack, chờ người dùng lưu rồi nhận `TaskItem` đã cập nhật qua `Navigator.pop(result)`.
 
 ### Ví dụ chạy được: sửa công việc và trả dữ liệu về danh sách
 
@@ -236,7 +257,19 @@ class _TaskEditorPageState extends State<TaskEditorPage> {
 - **Chặn bằng `mounted` (hoặc `context.mounted`) ngay sau `await`:** trong lúc màn hình con đang mở, màn hình cha vẫn có thể bị gỡ bỏ (chẳng hạn phiên đăng nhập hết hạn làm cả cây đổi sang màn hình đăng nhập). Nếu gọi `setState` hoặc `ScaffoldMessenger.of(context)` khi widget đã bị gỡ, Flutter sẽ báo lỗi vòng đời.
 - **Nếu cần hỏi xác nhận trước khi thoát màn hình sửa, dùng `PopScope`:** `WillPopScope` đã bị đánh dấu deprecated. Bạn bọc `Scaffold` trong `PopScope(canPop: ...)` với callback `onPopInvokedWithResult` để chặn thao tác Back khi dữ liệu chưa lưu.
 
-Mọi thứ ở đây chạy rất mượt trong phạm vi ứng dụng đóng kín. Nhưng thử đặt câu hỏi tiếp theo: làm sao gửi cho đồng nghiệp một liên kết `/tasks/2?tab=notes` để họ mở đúng công việc số 2 ngay trên trình duyệt hoặc ứng dụng di động? `MaterialPageRoute` chỉ nhận một đối tượng `TaskItem` nằm sẵn trong bộ nhớ, nên nó không có địa chỉ để mở từ ngoài. Đó là lúc `go_router` bước vào.
+## Khi nào Navigator thuần hụt hơi và go_router giải quyết gì
+
+Phép ví von "chồng đĩa" của `Navigator` hoạt động rất mượt khi ứng dụng chỉ đi tuần tự từ màn hình A → B → C bên trong điện thoại. Nhưng ngay khi sản phẩm có một trong hai yêu cầu quen thuộc dưới đây, cách tự đẩy tay từng `MaterialPageRoute` bắt đầu hụt hơi:
+
+1. **Deep link từ bên ngoài:** Bạn gửi đồng nghiệp liên kết `https://app.example/tasks/2?tab=notes` qua email hoặc thông báo đẩy. Khi họ bấm vào, ứng dụng phải nhảy thẳng vào công việc số 2 **và dựng sẵn màn hình danh sách ở tầng dưới** để bấm Back không bị văng ra ngoài. `MaterialPageRoute` trước đó chỉ nhận một đối tượng `TaskItem` nằm sẵn trong bộ nhớ, nên hoàn toàn không có địa chỉ URL để mở từ bên ngoài.
+2. **Flutter Web (F5 và nút Back/Forward trình duyệt):** Trên Web, người dùng kỳ vọng thanh địa chỉ phản ánh đúng màn hình đang xem, tải lại trang bằng F5 vẫn đứng đúng ở `/tasks/2`, và nút Back/Forward của trình duyệt khớp với lịch sử xem trang.
+
+Một hiểu nhầm rất phổ biến là nghĩ `go_router` **thay thế** `Navigator`. Thực tế **không phải**: bên dưới `go_router` vẫn chạy đúng widget `Navigator` và đúng cái Screen Stack bạn vừa thử ở trên để hiển thị màn hình và chạy animation.
+
+Khác biệt duy nhất nằm ở **ai tính ra danh sách tầng trong stack**:
+
+- **Dùng `Navigator` trực tiếp (mệnh lệnh — imperative):** Bạn tự ra từng lệnh sửa stack — *"đẩy B lên, thay B bằng C, gỡ đỉnh"*.
+- **Dùng `go_router` (khai báo — declarative, xây trên `Router` API):** Bạn khai báo **bản đồ URL → cây `GoRoute`**. Khi URL là `/tasks/2?tab=notes`, `go_router` tự tính ra mảng `Page` mong muốn là `[TaskListScreen, TaskDetailScreen(2)]` rồi giao cho `Navigator` tự so sánh với stack cũ để thêm hoặc bớt màn hình cho khớp.
 
 ## Chuyển sang go_router cho đường dẫn /tasks/:id
 
@@ -246,7 +279,7 @@ Mọi thứ ở đây chạy rất mượt trong phạm vi ứng dụng đóng k
 flutter pub add go_router
 ```
 
-Tư duy cốt lõi khi chuyển sang `go_router` là đảo ngược câu hỏi. Thay vì viết "khi bấm nút này, đẩy màn hình kia lên", bạn khai báo **bản đồ đường dẫn**: ứng với `/` thì hiển thị danh sách, ứng với `/tasks/:id` thì hiển thị màn hình chi tiết nằm trên danh sách. Mọi thao tác chuyển trang, gõ URL trên trình duyệt hay nhấn deep link đều đi qua cùng một bộ đối chiếu tuyến duy nhất.
+Thay vì viết "khi bấm nút này, đẩy màn hình kia lên", bạn mô tả cấu trúc tuyến một lần duy nhất: ứng với `/` thì hiện danh sách, ứng với `/tasks/:id` thì hiện màn hình chi tiết nằm trên danh sách. Mọi thao tác bấm trong app, gõ URL trên trình duyệt hay mở từ deep link đều đi qua cùng một bộ đối chiếu tuyến đó.
 
 ### Thay đổi ở điểm khởi chạy và lệnh chuyển màn hình
 
@@ -680,60 +713,15 @@ Nói ngắn gọn: mọi thông tin cần để dựng lại đúng màn hình s
 
 ## Phân biệt context.go, context.push, nút Back và thanh địa chỉ Web
 
-Rất nhiều lỗi khó hiểu khi dùng `go_router` bắt nguồn từ việc coi `context.go()` và `context.push()` giống nhau. Thực tế chúng phục vụ hai mục đích khác hẳn nhau và tác động khác nhau lên cả ngăn xếp lẫn thanh địa chỉ trình duyệt.
+Rất nhiều lỗi khó hiểu khi dùng `go_router` bắt nguồn từ việc coi `context.go()` và `context.push()` giống nhau. Thực tế chúng tác động khác hẳn nhau lên **Screen Stack** của `Navigator` bên dưới lẫn thanh địa chỉ trình duyệt.
 
-### Luồng xử lý của go, push và deep link
+### Mô phỏng go_router điều khiển Screen Stack và URL
 
-Sơ đồ dưới đây mô phỏng ba kịch bản trên cùng một cấu trúc `GoRouter`: đi vào chi tiết bằng `context.go()`, mở màn hình đổi tên bằng `context.push()`, và mở thẳng `/tasks/42` từ deep link. Hãy chuyển từng kịch bản để để ý khối **Thanh địa chỉ & History (Flutter Web)** được kích hoạt ở kịch bản nào và bị bỏ qua ở kịch bản nào.
+Thử bấm lần lượt `context.go`, `context.push`, `Deep link` và `showDialog` trong khung mô phỏng dưới đây. Sau đó hãy bật nút **`Top-level (thử bẫy)`** ở góc trên bên phải rồi bấm `context.pop()` để thấy trực tiếp vì sao cấu trúc cây `GoRoute` quyết định nút Back có nổ `GoError` hay không:
 
-```d2 mode=flow layout=dagre title="Khác biệt luồng xử lý giữa context.go(), context.push() và deep link"
-# @flow
-# scenarios:
-#   - id: go-detail
-#     label: context.go('/tasks/42')
-#     steps:
-#       - edge: "(trigger -> router)[0]"
-#         description: Người dùng chạm vào công việc số 42, gọi context.go('/tasks/42').
-#       - edge: "(router -> stack)[0]"
-#         description: GoRouter đối chiếu cây GoRoute lồng nhau và thay stack hiện tại bằng [/, /tasks/42].
-#       - edge: "(router -> urlbar)[0]"
-#         description: Trên Flutter Web, thanh địa chỉ chuyển thành /tasks/42 và thêm một mục vào lịch sử trình duyệt.
-#   - id: push-rename
-#     label: context.push('/tasks/42/rename')
-#     steps:
-#       - edge: "(trigger -> router)[1]"
-#         description: Từ màn hình chi tiết, người dùng bấm Đổi tiêu đề và gọi await context.push<String>('/tasks/42/rename').
-#       - edge: "(router -> stack)[1]"
-#         description: GoRouter giữ nguyên stack hiện có và đẩy thêm RenameTaskScreen lên đỉnh. Thanh địa chỉ Web mặc định không đổi.
-#       - edge: "(stack -> trigger)[0]"
-#         description: Khi bấm Xác nhận, màn hình con gọi context.pop(newTitle) để trả kết quả về lời gọi await.
-#   - id: deep-link
-#     label: Deep link /tasks/42
-#     steps:
-#       - edge: "(trigger -> router)[2]"
-#         description: Hệ điều hành hoặc trình duyệt mở thẳng đường dẫn /tasks/42 từ bên ngoài ứng dụng.
-#       - edge: "(router -> stack)[0]"
-#         description: Vì tasks/:id là tuyến con của /, GoRouter dựng sẵn cả stack [/, /tasks/42] nên nút Back vẫn quay về danh sách.
-#       - edge: "(router -> urlbar)[0]"
-#         description: Trên Web, đường dẫn /tasks/42 giữ đồng bộ với nút Back và Forward của trình duyệt.
-# @endflow
-direction: down
+<NavigationStackVisualizer mode="go-router" />
 
-trigger: "Nguồn kích hoạt\n(Nút bấm hoặc OS / Trình duyệt)"
-router: "GoRouter\n(Đối chiếu cây GoRoute)"
-stack: "Navigator stack\n(Danh sách Page hiển thị)"
-urlbar: "Thanh địa chỉ & History\n(Flutter Web)"
-
-trigger -> router: "context.go('/tasks/42')"
-trigger -> router: "context.push('/tasks/42/rename')"
-trigger -> router: "Deep link /tasks/42"
-router -> stack: "Dựng lại stack [/, /tasks/42]"
-router -> stack: "Đẩy thêm trang lên đỉnh stack"
-router -> urlbar: "Cập nhật URL & History API"
-stack -> trigger: "context.pop(result) trả Future<T?>"
-```
-
-Nhìn vào kịch bản thứ hai (`context.push`), bạn sẽ thấy khối **Thanh địa chỉ & History** mờ đi vì không nằm trong luồng. Đó không phải lỗi — đây là hành vi mặc định có chủ ý của `go_router` (`GoRouter.optionURLReflectsImperativeAPIs` mặc định là `false`). Một màn hình được `push()` tùy ý lên đỉnh một stack bất kỳ chưa chắc đã có thể mở độc lập bằng deep link, nên `go_router` tránh ghi đè một URL gây hiểu nhầm lên thanh địa chỉ trình duyệt. Tài liệu API chính thức của [`optionURLReflectsImperativeAPIs`](https://pub.dev/documentation/go_router/latest/go_router/GoRouter/optionURLReflectsImperativeAPIs.html) cũng khuyến cáo mạnh không nên bật cờ này lên `true` (cờ chỉ tồn tại để tương thích ngược).
+Hãy để ý khi bạn bấm `context.push('/tasks/42/rename')`, thanh địa chỉ trình duyệt **không đổi**. Đó không phải lỗi — đây là hành vi mặc định có chủ ý của `go_router` (`GoRouter.optionURLReflectsImperativeAPIs` mặc định là `false`). Một màn hình được `push()` tùy ý lên đỉnh một stack bất kỳ chưa chắc đã có thể mở độc lập bằng deep link, nên `go_router` tránh ghi đè một URL gây hiểu nhầm lên thanh địa chỉ trình duyệt. Tài liệu API chính thức của [`optionURLReflectsImperativeAPIs`](https://pub.dev/documentation/go_router/latest/go_router/GoRouter/optionURLReflectsImperativeAPIs.html) cũng khuyến cáo mạnh không nên bật cờ này lên `true` (cờ chỉ tồn tại để tương thích ngược).
 
 ### Bảng so sánh nhanh go, push và Navigator.push
 
@@ -747,11 +735,11 @@ Nhìn vào kịch bản thứ hai (`context.push`), bạn sẽ thấy khối **T
 
 Trong một ứng dụng dùng `go_router`, bạn hoàn toàn có thể phối hợp cả ba: dùng `context.go()` cho điều hướng chính giữa các màn hình có URL, dùng `context.push<T>()` khi cần nhận dữ liệu trả về từ một bước phụ như đổi tiêu đề, và dùng `showDialog` / `showModalBottomSheet` (vốn dùng `Navigator` bên dưới) cho hộp thoại tạm thời.
 
-Chỉ cần nhớ một quy tắc tương tác giữa `Router` và `Navigator`: mọi màn hình do `go_router` dựng đều là **page-backed route** (tạo từ danh sách `Page`), còn hộp thoại từ `showDialog` hay route từ `Navigator.push` là **pageless route** (không gắn với `Page`). Nếu một lệnh `context.go(...)` hoặc deep link mới gỡ bỏ page-backed route bên dưới, toàn bộ pageless route nằm phía trên nó cũng tự động bị đóng theo.
+Chỉ cần nhớ một quy tắc tương tác giữa `Router` và `Navigator`: mọi màn hình do `go_router` dựng đều là **page-backed route** (tạo từ danh sách `Page`), còn hộp thoại từ `showDialog` hay route từ `Navigator.push` là **pageless route** (không gắn với `Page`). Nếu một lệnh `context.go(...)` hoặc deep link mới gỡ bỏ page-backed route bên dưới, toàn bộ pageless route nằm phía trên nó cũng tự động bị đóng theo (bạn có thể kiểm chứng ngay bằng cách bấm `showDialog` rồi bấm `context.go('/')` ở mô phỏng phía trên).
 
 ### Nút Back, tuyến lồng nhau và bẫy context.pop khi mở deep link
 
-Vậy khi người dùng bấm nút Back thì chuyện gì xảy ra? Có hai nút Back cần phân biệt: nút quay lại bên trong ứng dụng (`AppBar` / nút tùy biến gọi `context.pop()`) và nút Back/Forward của trình duyệt Web.
+Khi người dùng bấm nút Back, có hai loại cần phân biệt: nút quay lại bên trong ứng dụng (`AppBar` / nút tùy biến gọi `context.pop()`) và nút Back/Forward của trình duyệt Web.
 
 Với nút Back trong ứng dụng, cấu trúc khai báo `routes` quyết định tất cả:
 
@@ -870,6 +858,32 @@ GoRouter(
 ```
 
 Chú ý hai điểm ở đoạn kiểm tra đăng nhập trên: luôn truyền `refreshListenable` để `GoRouter` tự chạy lại `redirect` ngay khi trạng thái đăng nhập đổi, và luôn có điều kiện thoát trả về `null` (như `!goingToLogin`) để tránh vòng lặp chuyển hướng vô hạn (khi đó `go_router` sẽ dừng và báo lỗi quá giới hạn `redirectLimit`).
+
+## Tổng kết: chọn Navigator, go_router và vì sao tránh named routes
+
+Khi đã nắm rõ cả cơ chế Screen Stack của `Navigator` lẫn cách `go_router` dựng stack theo URL, việc chọn công cụ cho dự án mới trở nên thẳng thắn hơn nhiều.
+
+### So sánh ba cách điều hướng trong Flutter
+
+Gói chính chủ [`go_router`](https://pub.dev/packages/go_router) do đội ngũ Flutter duy trì được xây ngay trên `Router` API để bạn không phải tự viết `RouteInformationParser` hay `RouterDelegate` dài dòng.
+
+| Cách điều hướng | Phù hợp nhất khi | Điểm yếu cần biết | Khuyến nghị mặc định |
+| --- | --- | --- | --- |
+| `Navigator` + `MaterialPageRoute` | Ứng dụng nhỏ không cần deep link; hộp thoại (`showDialog`), bottom sheet, màn hình chọn phụ trợ ngắn hạn | Không đồng bộ đường dẫn Web theo từng màn hình; tự quản lý luồng deep link phức tạp rất vất vả | Dùng cho luồng đơn giản và overlay tạm thời |
+| Named routes (`MaterialApp.routes` / `pushNamed`) | Chỉ giữ lại ở mã nguồn cũ đã viết sẵn | Không tùy biến được stack khi nhận deep link; không hỗ trợ nút Forward trình duyệt | **Tránh chọn làm mặc định** cho dự án mới |
+| `go_router` (`MaterialApp.router`) | Cần đường dẫn kiểu `/tasks/:id`, deep link Android/iOS, chạy Flutter Web, `redirect` kiểm tra đăng nhập | Cần thiết kế cấu trúc URL rõ ràng ngay từ đầu và truyền ID qua path thay vì object trực tiếp | **Mặc định** cho mọi app có deep link hoặc hỗ trợ Web |
+
+Nói gọn một câu: nếu màn hình là hộp thoại tạm thời không cần chia sẻ đường dẫn, dùng `Navigator` (hoặc `showDialog`). Còn ngay khi ứng dụng cần mở màn hình theo địa chỉ `/tasks/:id`, chạy Web hoặc đón deep link từ ngoài, hãy đi thẳng sang `go_router`.
+
+### Vì sao không dùng named routes làm mặc định cho deep link
+
+Bạn sẽ gặp rất nhiều bài viết cũ hướng dẫn khai báo `routes: {'/details': ...}` trên `MaterialApp` rồi gọi `Navigator.pushNamed(context, '/details')`. Tuy nhiên, chính tài liệu chính thức [Navigation and routing](https://docs.flutter.dev/ui/navigation) của Flutter hiện **không khuyến nghị** named routes cho đa số ứng dụng vì ba lý do thực tế:
+
+- **Hành vi deep link bị cố định cứng:** mỗi khi hệ điều hành đẩy một deep link mới lúc ứng dụng đang mở, Flutter luôn **đẩy (push) thêm route mới** lên đỉnh ngăn xếp hiện tại bất kể người dùng đang đứng ở đâu. Bạn không thể dễ dàng thay thế stack cũ thành đúng cấu trúc `[/, /tasks/42]`.
+- **Hỏng nút Forward trên trình duyệt:** ứng dụng dùng named routes không hỗ trợ nút tiến tới (Forward) của trình duyệt trên Flutter Web, nên trải nghiệm Back/Forward bị lệch khỏi thói quen người dùng Web.
+- **Thiếu chuẩn tách tham số URL:** muốn phân tích đường dẫn động như `/tasks/42?tab=comments`, bạn phải tự cắt chuỗi thủ công trong `onGenerateRoute`, rất dễ sót trường hợp biên khi đường dẫn có ký tự mã hóa hoặc thiếu tham số.
+
+Chính vì vậy, đừng dùng named routes làm bước đệm cho deep link. Nếu chưa cần URL, dùng `MaterialPageRoute` cho rõ ràng và an toàn kiểu dữ liệu; khi cần URL, dùng `go_router`.
 
 ## Những lỗi dễ gặp khi điều hướng
 

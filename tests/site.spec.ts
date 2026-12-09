@@ -98,3 +98,57 @@ test('mobile layout stays within the viewport and opens its navigation drawer', 
   await page.getByRole('button', { name: 'Open Sidebar' }).click();
   await expect(page.locator('#nd-sidebar-mobile')).toBeVisible();
 });
+
+test('navigator and go_router screen stack visualizers work and TOC anchors match headings', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/docs/trang-thai-va-dieu-huong/navigator-va-go-router/');
+
+  // Verify every manual TOC anchor resolves to an element in the article.
+  const missingAnchors = await page.evaluate(() => {
+    const tocHeading = document.getElementById('mục-lục');
+    const tocList = tocHeading?.nextElementSibling;
+    if (!tocList) return ['<missing toc list>'];
+    const links = Array.from(tocList.querySelectorAll('a[href^="#"]'));
+    return links
+      .map((a) => decodeURIComponent((a.getAttribute('href') || '').slice(1)))
+      .filter((id) => !document.getElementById(id));
+  });
+  expect(missingAnchors).toEqual([]);
+
+  // Navigator visualizer
+  const navFigure = page.locator('figure', {
+    hasText: 'Mô phỏng Screen Stack của Navigator',
+  });
+  await expect(navFigure).toBeVisible();
+  await expect(navFigure.getByText('Screen Stack (2)')).toBeVisible();
+
+  await navFigure.getByRole('button', { name: /showDialog\(ConfirmDialog\)/ }).click();
+  await expect(navFigure.getByText('Screen Stack (3)')).toBeVisible();
+  await expect(navFigure.getByText('Thấy 1 phần')).toBeVisible();
+
+  await navFigure.getByRole('button', { name: /^pop\(\)/ }).click();
+  await expect(navFigure.getByText('Screen Stack (2)')).toBeVisible();
+  await expect(navFigure.getByText('ConfirmDialog', { exact: true })).toBeVisible(); // shown in dispose()
+
+  // GoRouter visualizer
+  const routerFigure = page.locator('figure', {
+    hasText: 'Mô phỏng go_router điều khiển Screen Stack',
+  });
+  await expect(routerFigure).toBeVisible();
+  await expect(routerFigure.getByText('Screen Stack (2)')).toBeVisible();
+
+  await routerFigure.getByRole('button', { name: /context\.push/ }).click();
+  await expect(routerFigure.getByText('Screen Stack (3)')).toBeVisible();
+  await expect(routerFigure.getByText('URL giữ nguyên')).toBeVisible();
+
+  await routerFigure.getByRole('button', { name: 'Top-level (thử bẫy)' }).click();
+  await expect(routerFigure.getByText('Screen Stack (1)')).toBeVisible();
+  await routerFigure.getByRole('button', { name: /^context\.pop\(\)/ }).click();
+  await expect(routerFigure.getByRole('alert')).toContainText('GoError: There is nothing to pop');
+
+  // Mobile viewport overflow check on the updated lesson
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBe(390);
+});
