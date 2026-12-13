@@ -42,7 +42,7 @@ stage1: "Chặng 1: Cây widget và bố cục hộp" {
 
 stage2: "Chặng 2: Cuộn dài và nhập liệu" {
   b3: "3. Danh sách cuộn và slivers\nKhung tóm tắt + 200 nhiệm vụ: ListView.builder và CustomScrollView"
-  b4: "4. Biểu mẫu và validation\nAddTaskPage: FormKey, controller, focus, chặn submit lặp"
+  b4: "4. Form và validation\nThêm nhiệm vụ: nhập tiêu đề, kiểm tra và lưu"
   b3 -> b4
 }
 
@@ -69,7 +69,7 @@ Nếu bạn đã quen `ListView.builder` và `Form` từ trước nhưng vẫn h
 1. [Widget, Element và BuildContext](/docs/giao-dien/widget-tree/) — Phân biệt widget tree với element tree, xác định phạm vi của `BuildContext`, gắn `Key` đúng chỗ khi đảo thứ tự danh sách nhiệm vụ và soi cây thật bằng Flutter Inspector.
 2. [Constraints và bố cục](/docs/giao-dien/constraints-va-layout/) — Áp dụng quy tắc *Constraints go down. Sizes go up. Parent sets position*, đo `BoxConstraints` trực tiếp bằng `LayoutBuilder` và chọn đúng `Row`, `Column`, `Expanded`, `Flexible`, `Flex`, `Stack`.
 3. [Danh sách cuộn và slivers](/docs/giao-dien/scrolling-va-slivers/) — Đi qua ba mức `SingleChildScrollView`, `ListView.builder` và `CustomScrollView` với slivers cho màn hình 200 nhiệm vụ có header; tránh lỗi chiều cao vô hạn và cái bẫy `shrinkWrap: true`.
-4. [Biểu mẫu và validation](/docs/giao-dien/forms-va-validation/) — Dựng màn hình thêm nhiệm vụ với `GlobalKey<FormState>`, `validator` đồng bộ, biết ô nào cần `TextEditingController` kèm `dispose()`, điều khiển `FocusNode`, chặn gửi lặp và kiểm tra `mounted` sau `await`.
+4. [Form và validation](/docs/giao-dien/forms-va-validation/) — Bắt đầu với ô **Tiêu đề** và nút **Lưu**. Thêm ô **Thời lượng** để xem `Form` kiểm tra cả hai ô và lấy dữ liệu bằng `onSaved`.
 5. [Theme và giao diện thích ứng](/docs/giao-dien/theming-va-responsive/) — Tổ chức màu sáng/tối bằng Material 3 (`ThemeData`, `ColorScheme`, `ThemeExtension`) và đổi bố cục Bảng nhiệm vụ theo breakpoint (ngưỡng bề rộng đổi cấu trúc hiển thị) dựa trên không gian thực tế.
 6. [Animation](/docs/giao-dien/animation/) — Chọn implicit animation cho chuyển trạng thái đơn giản hoặc `AnimationController` khi cần điều khiển tiến trình thêm/xóa thẻ, dọn `Ticker` đúng cách trong `dispose()` và tôn trọng cài đặt giảm chuyển động.
 
@@ -78,7 +78,7 @@ Nếu bạn đã quen `ListView.builder` và `Form` từ trước nhưng vẫn h
 Mỗi người bước vào phần giao diện với một nền tảng khác nhau. Chọn đúng điểm vào giúp bạn tiết kiệm thời gian mà không bị hổng nguyên lý gốc:
 
 - **Mới dựng giao diện Flutter lần đầu:** Học tuần tự từ bài 1 đến bài 6. Đừng bỏ qua bài [Widget, Element và BuildContext](/docs/giao-dien/widget-tree/) và [Constraints và bố cục](/docs/giao-dien/constraints-va-layout/), vì phần lớn lỗi khó hiểu ở danh sách cuộn, form và màn hình responsive đều bắt nguồn từ phạm vi `context` và ràng buộc kích thước.
-- **Đã biết dựng layout cơ bản nhưng hay vướng hiệu năng cuộn hoặc nhập liệu:** Đọc nhanh mục `Key` ở bài 1 và bảng trục bounded/unbounded ở bài 2 để chốt nền, rồi đi vào [Danh sách cuộn và slivers](/docs/giao-dien/scrolling-va-slivers/) và [Biểu mẫu và validation](/docs/giao-dien/forms-va-validation/).
+- **Đã biết dựng layout cơ bản nhưng hay vướng hiệu năng cuộn hoặc nhập liệu:** Đọc nhanh mục `Key` ở bài 1 và bảng trục bounded/unbounded ở bài 2 để chốt nền, rồi đi vào [Danh sách cuộn và slivers](/docs/giao-dien/scrolling-va-slivers/) và [Form và validation](/docs/giao-dien/forms-va-validation/).
 - **Đã làm app một màn hình nhỏ, giờ cần đưa sang dark mode, tablet/web hoặc thêm hiệu ứng:** Đi thẳng vào [Theme và giao diện thích ứng](/docs/giao-dien/theming-va-responsive/) và [Animation](/docs/giao-dien/animation/), rồi quay lại kiểm tra bài 2 nếu gặp lỗi tràn lề khi tăng cỡ chữ.
 
 ### Tra nhanh theo triệu chứng lỗi
@@ -90,7 +90,7 @@ Nếu bạn đang sửa một màn hình thật và gặp đúng triệu chứng
 | Đảo thứ tự hoặc xóa dòng nhưng dấu tick bị bám nhầm dòng khác; `Scaffold.of(context)` báo không tìm thấy `Scaffold` | [Widget, Element và BuildContext](/docs/giao-dien/widget-tree/) | Vị trí `ValueKey` ở phần tử stateful và tầng `BuildContext` bọc bởi `Builder` |
 | Dải sọc vàng-đen `RenderFlex overflowed`, đặt `width`/`height` bị bỏ qua, hoặc `Expanded` văng lỗi | [Constraints và bố cục](/docs/giao-dien/constraints-va-layout/) | Dạng `BoxConstraints` (tight, loose hay unbounded) bằng `LayoutBuilder` |
 | Lỗi `Vertical viewport was given unbounded height` khi đặt `ListView` trong `Column`, hoặc danh sách dài giật vì `shrinkWrap: true` | [Danh sách cuộn và slivers](/docs/giao-dien/scrolling-va-slivers/) | Bọc `Expanded` cho `ListView.builder`, hoặc ghép nhiều vùng cuộn bằng `CustomScrollView` |
-| Bấm Lưu hai lần tạo dữ liệu trùng, mất chữ khi rebuild, hoặc văng lỗi sau `await` khi người dùng bấm Back | [Biểu mẫu và validation](/docs/giao-dien/forms-va-validation/) | Khai báo `GlobalKey<FormState>` ngoài `build()`, cờ khóa submit và kiểm tra `mounted` |
+| Bấm Lưu hai lần tạo dữ liệu trùng, mất chữ khi rebuild, hoặc văng lỗi sau `await` khi người dùng bấm Back | [Form và validation](/docs/giao-dien/forms-va-validation/) | Khai báo `GlobalKey<FormState>` ngoài `build()`, cờ khóa submit và kiểm tra `mounted` |
 | Chữ chìm vào nền khi bật dark mode, giao diện loãng trên màn hình rộng hoặc vỡ khi tăng cỡ chữ lên 200% | [Theme và giao diện thích ứng](/docs/giao-dien/theming-va-responsive/) | Cặp màu `ColorScheme` (`*Container`/`on*Container`) và phân tách `MediaQuery.sizeOf` với `LayoutBuilder` |
 | Rò rỉ `Ticker`, lỗi sau khi đóng màn hình lúc hiệu ứng đang chạy, hoặc thẻ bị xóa biến mất quá đột ngột | [Animation](/docs/giao-dien/animation/) | Gọi `controller.dispose()` trước `super.dispose()`, `orCancel` và kiểm tra `disableAnimations` |
 

@@ -61,7 +61,7 @@ multi_check -> m2: Không
 multi_check -> m3: Có
 ```
 
-Nói gọn lại: nếu màn hình chỉ là một biểu mẫu nhập liệu hoặc một trang chi tiết ngắn, `SingleChildScrollView` + `Column` là đủ rõ ràng và ít mã thừa. Nếu bạn có một danh sách dữ liệu lớn từ API hoặc cơ sở dữ liệu, hãy dùng `ListView.builder` (hoặc `ListView.separated`). Chỉ khi màn hình cần nhiều khối cuộn phối hợp nhịp nhàng — ví dụ thanh `AppBar` thu gọn dần khi vuốt, ghép header + lưới + danh sách trong cùng một nhịp cuộn — bạn mới cần `CustomScrollView` và các sliver.
+Nói gọn lại: nếu màn hình chỉ là một form hoặc một trang chi tiết ngắn, `SingleChildScrollView` + `Column` là đủ rõ ràng và ít mã thừa. Nếu bạn có một danh sách dữ liệu lớn từ API hoặc cơ sở dữ liệu, hãy dùng `ListView.builder` (hoặc `ListView.separated`). Chỉ khi màn hình cần nhiều khối cuộn phối hợp nhịp nhàng — ví dụ thanh `AppBar` thu gọn dần khi vuốt, ghép header + lưới + danh sách trong cùng một nhịp cuộn — bạn mới cần `CustomScrollView` và các sliver.
 
 ### So sánh nhanh ba lựa chọn theo màn hình nhiệm vụ
 
@@ -177,7 +177,7 @@ Callback `onBuilt` rất hữu ích khi học cơ chế cuộn: thay vì đoán 
 
 ## Mức 1: SingleChildScrollView và Column cho nội dung ngắn
 
-Khi bạn chỉ có một header và khoảng 5–15 nhiệm vụ cố định (hoặc một màn hình hồ sơ, biểu mẫu cần tránh tràn màn hình lúc bàn phím bật lên), [`SingleChildScrollView`](https://api.flutter.dev/flutter/widgets/SingleChildScrollView-class.html) bọc quanh `Column` là lựa chọn nhanh và dễ đọc nhất.
+Khi bạn chỉ có một header và khoảng 5–15 nhiệm vụ cố định (hoặc một màn hình hồ sơ, form cần tránh tràn màn hình lúc bàn phím bật lên), [`SingleChildScrollView`](https://api.flutter.dev/flutter/widgets/SingleChildScrollView-class.html) bọc quanh `Column` là lựa chọn nhanh và dễ đọc nhất.
 
 ```dart
 class SimpleTaskScrollScreen extends StatelessWidget {
@@ -847,9 +847,9 @@ Bạn đã nắm chắc phần cuộn và slivers nếu trả lời rõ được
     description="Ôn lại tight, loose và unbounded constraints — gốc rễ của lỗi Vertical viewport was given unbounded height."
   />
   <Card
-    title="Biểu mẫu và validation"
+    title="Form và validation"
     href="/docs/giao-dien/forms-va-validation/"
-    description="Dựng form cuộn được với SingleChildScrollView, quản lý controller, focus và phản hồi lỗi nhập liệu."
+    description="Tạo form thêm nhiệm vụ, báo lỗi dưới ô nhập và lấy dữ liệu khi bấm Lưu."
   />
   <Card
     title="Theme và giao diện thích ứng"
